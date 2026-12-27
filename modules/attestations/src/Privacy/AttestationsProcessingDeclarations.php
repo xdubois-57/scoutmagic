@@ -42,6 +42,7 @@ final class AttestationsProcessingDeclarations implements ProcessingDeclarationP
                 [DataSubjectCategory::Member],
                 [
                     'Nom lu sur l\'attestation et le membre auquel elle est attribuée',
+                    'La section citée par l\'attestation',
                     'L\'attestation elle-même',
                     'L\'état de son envoi par e-mail',
                 ],

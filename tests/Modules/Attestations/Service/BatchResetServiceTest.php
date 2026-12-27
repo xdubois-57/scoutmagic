@@ -76,7 +76,8 @@ class BatchResetServiceTest extends TestCase
             $this->batches,
             $this->lines,
             new BatchVerificationService(
-                $connection, $this->batches, $this->lines, $this->files, $this->fileStorage, $journal
+                $connection, $this->batches, $this->lines, $this->files, $this->fileStorage, $journal,
+                AttestationsTestHelper::functionResolver($this->pdo)
             ),
             $this->documents,
             SchedulerService::forPdo($this->pdo),

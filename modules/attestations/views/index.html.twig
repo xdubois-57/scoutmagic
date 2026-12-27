@@ -23,7 +23,7 @@
                     type: 'select',
                     options: year_options,
                     required: true,
-                    help: "Le site ne déduit aucune date : une attestation fiscale portant sur 2025 se traite en général pendant 2025-2026, mais un rattrapage tombe ailleurs.",
+                    help: "L'année précédente est proposée, car une attestation porte en général sur l'année écoulée. Le site ne déduit aucune date du fichier : vérifiez-la.",
                 } only %}
 
                 {% include 'partials/form_field.html.twig' with {

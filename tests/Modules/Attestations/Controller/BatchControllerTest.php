@@ -26,6 +26,7 @@ use Modules\Attestations\Service\BatchVerificationService;
 use Modules\Attestations\Service\DuplicateDetector;
 use Modules\Attestations\Value\AttestationCategory;
 use Modules\Attestations\Value\MatchState;
+use Modules\Attestations\Value\SectionMention;
 use Core\Http\FlashMessage;
 use Modules\Attestations\Value\BatchStatus;
 use PHPUnit\Framework\Attributes\Group;
@@ -268,7 +269,6 @@ class BatchControllerTest extends TestCase
     {
         $body = $this->body();
 
-        $this->assertStringContainsString('Désélectionner les 4 lignes affichées', $body);
         $this->assertStringContainsString('data-select-label="Sélectionner les {n} lignes affichées"', $body);
         $this->assertStringContainsString('data-deselect-label="Désélectionner les {n} lignes affichées"', $body);
     }
@@ -349,7 +349,7 @@ class BatchControllerTest extends TestCase
             [],
             [
                 'line_id' => (string) $this->lineIds['ambiguous'],
-                'member_id' => (string) $this->memberIds['zoe_b'],
+                'member_id' => [$this->lineIds['ambiguous'] => (string) $this->memberIds['zoe_b']],
                 '_csrf_token' => CsrfGuard::generateToken(),
             ],
             [],
@@ -379,7 +379,7 @@ class BatchControllerTest extends TestCase
             [],
             [
                 'line_id' => (string) $this->lineIds['ambiguous'],
-                'member_id' => (string) $this->memberIds['margaux'],
+                'member_id' => [$this->lineIds['ambiguous'] => (string) $this->memberIds['margaux']],
                 '_csrf_token' => CsrfGuard::generateToken(),
             ],
             [],
@@ -978,7 +978,8 @@ class BatchControllerTest extends TestCase
                     $this->lines,
                     $files,
                     new EncryptedFileStorageService($files, $encryption, $this->storageRoot),
-                    $journal
+                    $journal,
+                    AttestationsTestHelper::functionResolver($this->pdo)
                 ),
                 new BatchPublicationService(
                     $connection,
@@ -998,7 +999,8 @@ class BatchControllerTest extends TestCase
                     $journal
                 ),
                 new DuplicateDetector($this->lines),
-                new ScoutYearService($this->pdo)
+                new ScoutYearService($this->pdo),
+                AttestationsTestHelper::functionResolver($this->pdo)
             )
         );
 
@@ -1020,5 +1022,188 @@ class BatchControllerTest extends TestCase
         $twig->addGlobal('csp_nonce', 'test-nonce');
 
         return $twig;
+    }
+
+    // --- the function each certificate is about (issue #2156) -------------
+
+    /**
+     * Margaux was a Scout in the batch's year and leads since: the screen
+     * reads the batch's year, everywhere.
+     */
+    public function testTheFunctionShownIsTheOneOfTheBatchsYear(): void
+    {
+        $nextYear = AttestationsTestHelper::createScoutYear(
+            $this->pdo,
+            ScoutYearService::nextLabel($this->yearLabel())
+        );
+        $yearId = AttestationsTestHelper::addMemberYear(
+            $this->pdo, $this->memberIds['margaux'], $nextYear, 'Margaux', 'Vandenbrande'
+        );
+        $leader = (int) $this->pdo->query("SELECT id FROM functions WHERE desk_code = 'ANIMU'")->fetchColumn();
+        AttestationsTestHelper::attachMainFunction($this->pdo, $yearId, $leader);
+
+        $row = $this->rowOf('margaux');
+
+        $this->assertStringContainsString('data-function="Scout"', $row);
+        $this->assertMatchesRegularExpression('/Scout — ' . $this->yearLabel() . '\s*</', $row);
+        $this->assertStringNotContainsString(ScoutYearService::nextLabel($this->yearLabel()), $row);
+    }
+
+    /** Two certificates of one person, two sections: two functions, two counts. */
+    public function testTwoCertificatesOfOneMemberCanBeAboutTwoFunctions(): void
+    {
+        $this->giveMargauxASecondFunction();
+        $this->lineIds['camp'] = $this->lineAbout('margaux', 5, SectionMention::of(['SV025L1']));
+
+        $body = $this->body();
+
+        $this->assertStringContainsString('data-function="Scout"', $this->rowOf('margaux', $body));
+        $camp = $this->rowOf('camp', $body);
+        $this->assertStringContainsString('data-function="Candidat intendant"', $camp);
+        $this->assertStringContainsString('Candidat intendant — ' . $this->yearLabel() . ' · Meute Akela', $camp);
+        $this->assertStringNotContainsString('data-line-doubt', $camp);
+        foreach (['Candidat intendant' => 1, 'Scout' => 1] as $label => $count) {
+            $this->assertMatchesRegularExpression(
+                '#data-id="' . $label . '".*?<span class="badge[^"]*">' . $count . '</span>#s',
+                $body
+            );
+        }
+    }
+
+    /** A doubt names no function, says why, stays on screen and stays tickable. */
+    public function testALineWhoseFunctionIsInDoubtSaysSoAndStaysTickable(): void
+    {
+        $this->giveMargauxASecondFunction();
+        AttestationsTestHelper::createSection($this->pdo, 'SV025P1');
+        $cases = [
+            'L&#039;attestation cite plusieurs sections.' => SectionMention::of(['SV025L1', 'SV025P1']),
+            'que le site ne connaît pas.' => SectionMention::of(['SV025B9']),
+            'cite la section SV025P1, où ce membre n&#039;a aucune fonction en ' . $this->yearLabel() . '.'
+                => SectionMention::of(['SV025P1']),
+        ];
+        $position = 5;
+        foreach ($cases as $message => $section) {
+            $this->lineIds[$message] = $this->lineAbout('margaux', $position++, $section);
+        }
+
+        $body = $this->body();
+
+        foreach (array_keys($cases) as $message) {
+            $row = $this->rowOf($message, $body);
+            $this->assertStringContainsString('data-function=""', $row);
+            $this->assertStringContainsString('data-always-visible="1"', $row);
+            $this->assertStringContainsString($message, $row);
+            $this->assertStringContainsString('fonction indéterminée — ' . $this->yearLabel(), $row);
+            $this->assertDoesNotMatchRegularExpression('/<input type="checkbox"[^>]*(checked|disabled)/', $row);
+        }
+        $this->assertStringNotContainsString('data-line-doubt', $this->rowOf('margaux', $body));
+    }
+
+    /** What was ticked in advance is said for a batch that follows the rule, and for no other. */
+    public function testTheScreenSaysOnlyAnimesAreTickedWhenThatIsTrue(): void
+    {
+        $sentence = 'Seules les attestations reconnues d\'animés sont cochées d\'avance';
+        $this->assertStringNotContainsString($sentence, $this->body());
+
+        $this->pdo->exec('UPDATE attestation_batches SET only_animes_ticked = 1');
+        $body = $this->body();
+        $this->assertStringContainsString($sentence, $body);
+        $this->assertStringContainsString('Les lignes décochées sont supprimées à la validation', $body);
+        $this->assertStringNotContainsString('n\'est pas confirmé', $body);
+
+        $this->pdo->exec("UPDATE functions SET confirmed = 0 WHERE desk_code = 'SCOUT'");
+        $this->assertStringContainsString('Le rôle de certaines fonctions n\'est pas confirmé', $this->body());
+    }
+
+    /** « Rattacher » redraws the screen: the ticks set by hand come back with it. */
+    public function testAttachingAMemberKeepsTheTicksOfTheScreen(): void
+    {
+        $this->post('rattacher', [
+            'line_ids' => [(string) $this->lineIds['xavier']],
+            'line_id' => (string) $this->lineIds['ambiguous'],
+            'member_id' => [$this->lineIds['ambiguous'] => (string) $this->memberIds['zoe_a']],
+        ]);
+
+        $this->assertFalse($this->lines->findById($this->lineIds['margaux'])?->isSelected);
+        $this->assertTrue($this->lines->findById($this->lineIds['xavier'])?->isSelected);
+        $this->assertTrue($this->lines->findById($this->lineIds['ambiguous'])?->isSelected);
+        $this->assertCount(4, $this->lines->findByBatch($this->batchId));
+    }
+
+    public function testPressingAttachWithoutChoosingAMemberStillKeepsTheTicks(): void
+    {
+        $this->post('rattacher', [
+            'line_ids' => [(string) $this->lineIds['xavier']],
+            'line_id' => (string) $this->lineIds['ambiguous'],
+            'member_id' => [$this->lineIds['ambiguous'] => ''],
+        ]);
+
+        $this->assertSame(
+            ['type' => 'error', 'message' => 'Choisissez un membre dans la liste proposée.'],
+            FlashMessage::get()
+        );
+        $this->assertFalse($this->lines->findById($this->lineIds['margaux'])?->isSelected);
+        $this->assertTrue($this->lines->findById($this->lineIds['xavier'])?->isSelected);
+        $this->assertNull($this->lines->findById($this->lineIds['ambiguous'])?->memberId);
+    }
+
+    public function testAttachingWithAnUnreadableSelectionChangesNothing(): void
+    {
+        $this->post('rattacher', [
+            'line_ids' => ['2/2'],
+            'line_id' => (string) $this->lineIds['ambiguous'],
+            'member_id' => [$this->lineIds['ambiguous'] => (string) $this->memberIds['zoe_a']],
+        ]);
+
+        $this->assertTrue($this->lines->findById($this->lineIds['margaux'])?->isSelected);
+        $this->assertNull($this->lines->findById($this->lineIds['ambiguous'])?->memberId);
+    }
+
+    private function yearLabel(): string
+    {
+        return (string) ((new ScoutYearService($this->pdo))->findById($this->scoutYearId)['label'] ?? '');
+    }
+
+    /** @param array<string, mixed> $body */
+    private function post(string $action, array $body): void
+    {
+        $this->frontController()->handle(new Request(
+            'POST',
+            '/admin/attestations/' . $this->batchId . '/' . $action,
+            [],
+            $body + ['_csrf_token' => CsrfGuard::generateToken()],
+            [],
+            []
+        ));
+    }
+
+    private function giveMargauxASecondFunction(): void
+    {
+        AttestationsTestHelper::attachFunction(
+            $this->pdo,
+            $this->memberIds['margaux'],
+            $this->scoutYearId,
+            AttestationsTestHelper::createFunction($this->pdo, 'CINT', 'Candidat intendant', 'intendant'),
+            AttestationsTestHelper::createSection($this->pdo, 'SV025L1', 'Meute Akela')
+        );
+    }
+
+    private function lineAbout(string $member, int $position, SectionMention $section): int
+    {
+        return $this->lines->create(
+            $this->batchId,
+            $position,
+            2 * $position - 1,
+            2 * $position,
+            'VANDENBRANDE Margaux',
+            $this->memberIds[$member],
+            MatchState::Matched,
+            $this->createFile(),
+            [],
+            null,
+            null,
+            $section,
+            false
+        );
     }
 }

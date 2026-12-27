@@ -32,6 +32,7 @@ final class AttestationsTestHelper
             published_at TEXT NULL,
             distribution_started_at TEXT NULL,
             notified_at TEXT NULL,
+            only_animes_ticked INTEGER NOT NULL DEFAULT 0,
             created_by INTEGER NULL,
             FOREIGN KEY (scout_year_id) REFERENCES scout_years(id),
             FOREIGN KEY (created_by) REFERENCES user_accounts(id)
@@ -50,6 +51,8 @@ final class AttestationsTestHelper
             is_selected INTEGER NOT NULL DEFAULT 1,
             check_reason TEXT NULL,
             check_page INTEGER NULL,
+            section_code TEXT NULL,
+            several_sections INTEGER NOT NULL DEFAULT 0,
             member_document_id INTEGER NULL,
             delivery_state TEXT NOT NULL DEFAULT \'pending\',
             sent_at TEXT NULL,
@@ -147,10 +150,11 @@ final class AttestationsTestHelper
         \PDO $pdo,
         string $deskCode,
         string $label,
-        string $role = 'identified'
+        string $role = 'identified',
+        bool $confirmed = true
     ): int {
-        $stmt = $pdo->prepare('INSERT INTO functions (desk_code, label, role) VALUES (?, ?, ?)');
-        $stmt->execute([$deskCode, $label, $role]);
+        $stmt = $pdo->prepare('INSERT INTO functions (desk_code, label, role, confirmed) VALUES (?, ?, ?, ?)');
+        $stmt->execute([$deskCode, $label, $role, $confirmed ? 1 : 0]);
 
         return (int) $pdo->lastInsertId();
     }
@@ -185,6 +189,43 @@ final class AttestationsTestHelper
         self::attachMainFunction($pdo, $memberYearId, $functionId);
 
         return $memberId;
+    }
+
+    /** A section as a Desk import creates it: a code, and perhaps a name. */
+    public static function createSection(\PDO $pdo, string $deskCode, ?string $name = null): int
+    {
+        $pdo->prepare('INSERT INTO age_branches (desk_code, label) VALUES (?, ?)')
+            ->execute(['B-' . $deskCode, 'Branche']);
+        $pdo->prepare('INSERT INTO sections (age_branch_id, desk_code, name) VALUES (?, ?, ?)')
+            ->execute([(int) $pdo->lastInsertId(), $deskCode, $name]);
+
+        return (int) $pdo->lastInsertId();
+    }
+
+    /** One function held in a year: in a section or not, main or not. */
+    public static function attachFunction(
+        \PDO $pdo,
+        int $memberId,
+        int $scoutYearId,
+        int $functionId,
+        ?int $sectionId = null,
+        bool $main = false
+    ): void {
+        $stmt = $pdo->prepare('SELECT id FROM member_years WHERE member_id = ? AND scout_year_id = ?');
+        $stmt->execute([$memberId, $scoutYearId]);
+        $pdo->prepare(
+            'INSERT INTO member_functions (member_year_id, function_id, section_id, is_main_function)
+             VALUES (?, ?, ?, ?)'
+        )->execute([(int) $stmt->fetchColumn(), $functionId, $sectionId, $main ? 1 : 0]);
+    }
+
+    public static function functionResolver(\PDO $pdo): \Modules\Attestations\Service\LineFunctionResolver
+    {
+        return new \Modules\Attestations\Service\LineFunctionResolver(
+            new \Modules\Attestations\Repository\MemberFunctionRepository(
+                \Core\Database\Connection::withPdo($pdo)
+            )
+        );
     }
 
     /**

@@ -34,7 +34,8 @@ class BatchVerificationService
         private BatchLineRepository $lines,
         private FileRepository $files,
         private EncryptedFileStorageService $fileStorage,
-        private JournalService $journal
+        private JournalService $journal,
+        private LineFunctionResolver $functions
     ) {
     }
 
@@ -46,6 +47,9 @@ class BatchVerificationService
      * resolving an ambiguity onto somebody who was never a candidate is
      * exactly the wrong-family outcome the ambiguous state exists to
      * prevent.
+     *
+     * The line is then ticked under the same rule as at deposit (issue
+     * #2156): an animé's certificate that nothing holds back, no other.
      *
      * @throws AttestationsException when the line is not in this batch, the
      *                               batch is already published, or the
@@ -74,7 +78,8 @@ class BatchVerificationService
             );
         }
 
-        if (!$this->lines->assignMember($lineId, $memberId)) {
+        $function = $this->functions->resolveLine($batch->scoutYearId, $memberId, $line->section());
+        if (!$this->lines->assignMember($lineId, $memberId, $function->isAnime())) {
             throw new AttestationsException(
                 'Cette ligne vient d\'être rattachée à un membre. Rechargez la page pour voir son état actuel.'
             );
@@ -95,6 +100,40 @@ class BatchVerificationService
             sprintf('Lot %d : ligne %d rattachée à un membre.', $batchId, $lineId),
             ['batch_id' => $batchId, 'line_id' => $lineId, 'member_id' => $memberId]
         );
+    }
+
+    /**
+     * Keep the reader's ticks without publishing anything. The screen is
+     * redrawn after a line is resolved: without this, what they ticked by
+     * hand would be back to what was ticked in advance, and lines meant to
+     * go out would be deleted at publication.
+     *
+     * @param list<int> $selectedLineIds
+     *
+     * @throws AttestationsException when the batch is already published
+     */
+    public function saveSelection(int $batchId, array $selectedLineIds): void
+    {
+        $batch = $this->batches->findById($batchId);
+        if ($batch === null || $batch->status !== BatchStatus::Draft) {
+            throw new AttestationsException(
+                'Ce lot ne peut plus être modifié. Rechargez la page pour voir son état actuel.'
+            );
+        }
+
+        $pdo = $this->connection->getPdo();
+        $pdo->beginTransaction();
+
+        try {
+            $this->lines->applySelection($batchId, $selectedLineIds);
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+
+            throw $e;
+        }
     }
 
     /**

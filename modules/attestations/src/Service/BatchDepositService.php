@@ -15,6 +15,8 @@ use Modules\Attestations\Repository\BatchLineRepository;
 use Modules\Attestations\Repository\BatchRepository;
 use Modules\Attestations\Repository\MemberNameRepository;
 use Modules\Attestations\Value\AttestationCategory;
+use Modules\Attestations\Value\PdfAnalysis;
+use Modules\Attestations\Value\SectionMention;
 
 /**
  * Turns a deposited PDF into a batch: read it, cut it, store each piece,
@@ -76,7 +78,8 @@ class BatchDepositService
         private AttestationPdfReader $reader,
         private AttestationPdfSplitter $splitter,
         private EncryptedFileStorageService $fileStorage,
-        private JournalService $journal
+        private JournalService $journal,
+        private LineFunctionResolver $functions
     ) {
     }
 
@@ -97,6 +100,7 @@ class BatchDepositService
         ?int $createdBy
     ): int {
         $analysis = $this->reader->analyze($pdfPath, $this->members->buildDirectory());
+        $animes = $this->animeCertificates($scoutYearId, $analysis);
 
         $pdo = $this->connection->getPdo();
         $storedFileIds = [];
@@ -137,7 +141,8 @@ class BatchDepositService
                 $analysis->pageCount,
                 $analysis->pagesPerDocument,
                 count($analysis->attestations),
-                $createdBy
+                $createdBy,
+                true
             );
 
             foreach ($analysis->attestations as $index => $attestation) {
@@ -154,7 +159,9 @@ class BatchDepositService
                     $storedFileIds[$index],
                     $memberId === null ? $attestation->memberIds : [],
                     $attestation->check,
-                    $attestation->checkPage
+                    $attestation->checkPage,
+                    $attestation->section,
+                    isset($animes[$index])
                 );
             }
 
@@ -200,6 +207,36 @@ class BatchDepositService
         );
 
         return $batchId;
+    }
+
+    /**
+     * The certificates of animés (issue #2156), the only ones ticked in
+     * advance: a line left unticked is deleted at publication, but one
+     * ticked by mistake reaches somebody.
+     *
+     * @return array<int, true> keyed by position in the analysis
+     */
+    private function animeCertificates(int $scoutYearId, PdfAnalysis $analysis): array
+    {
+        $lines = [];
+        foreach ($analysis->attestations as $index => $attestation) {
+            $memberId = $attestation->matchedMemberId();
+            if ($memberId !== null) {
+                $lines[$index] = [
+                    'memberId' => $memberId,
+                    'section' => $attestation->section ?? SectionMention::none(),
+                ];
+            }
+        }
+
+        $animes = [];
+        foreach ($this->functions->resolve($scoutYearId, $lines) as $index => $function) {
+            if ($function->isAnime()) {
+                $animes[$index] = true;
+            }
+        }
+
+        return $animes;
     }
 
     /**

@@ -11,6 +11,7 @@ namespace Modules\Attestations\Service;
 use Modules\Attestations\Value\LineCheck;
 use Modules\Attestations\Value\PdfAnalysis;
 use Modules\Attestations\Value\ReadAttestation;
+use Modules\Attestations\Value\SectionMention;
 use Smalot\PdfParser\Document;
 use Core\File\PdfTextExtractor;
 use Core\Service\TextNormalizerService;
@@ -96,6 +97,13 @@ class AttestationPdfReader
      */
     private const MAX_PAGE_TEXT = 50_000;
 
+    /**
+     * A section as Desk codes it: the unit (`SV025`), a letter for the
+     * branch, and usually a number. A word glued behind the number is a
+     * column the PDF did not separate. The unit's code alone names no section.
+     */
+    private const SECTION_CODE = '/(?<![\p{L}\d])[A-Z]{2}\d{3}[A-Z](?:\d{1,2}(?!\d)|(?![\p{L}\d]))/u';
+
     /** The words of a surname two families share without being related. */
     private const NAME_PARTICLES = ['de', 'du', 'des', 'van', 'von', 'der', 'den', 'le', 'la', 'd'];
 
@@ -136,6 +144,7 @@ class AttestationPdfReader
         $attestations = [];
         foreach ($readings as $read) {
             [$first, $last] = [$read->firstPage, $read->lastPage];
+            $read = $read->withSection(self::sectionOf($pages, $first, $last, $commonPages));
             [$check, $checkPage] = count($ranges) === 1 && $pageCount > 1
                 ? [LineCheck::SingleDocument, null]
                 : $this->pageToCheck(
@@ -151,6 +160,30 @@ class AttestationPdfReader
         }
 
         return new PdfAnalysis($pageCount, self::mostFrequentSize($ranges), $attestations, count($commonPages));
+    }
+
+    /**
+     * The section a certificate's own pages name, once or on every page. A
+     * page every certificate carries is nobody's, so what it names is not
+     * this member's section.
+     *
+     * @param list<list<string>> $pages
+     * @param array<int, true>   $commonPages
+     */
+    private static function sectionOf(array $pages, int $firstPage, int $lastPage, array $commonPages): SectionMention
+    {
+        $codes = [];
+        for ($page = $firstPage; $page <= $lastPage; $page++) {
+            if (isset($commonPages[$page])) {
+                continue;
+            }
+            foreach ($pages[$page - 1] as $field) {
+                preg_match_all(self::SECTION_CODE, mb_scrub($field, 'UTF-8'), $found);
+                array_push($codes, ...$found[0]);
+            }
+        }
+
+        return SectionMention::of($codes);
     }
 
     /**

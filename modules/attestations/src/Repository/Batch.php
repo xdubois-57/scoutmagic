@@ -36,7 +36,10 @@ final class Batch
         public readonly ?string $publishedAt,
         public readonly ?int $createdBy,
         public readonly ?string $distributionStartedAt = null,
-        public readonly ?string $notifiedAt = null
+        public readonly ?string $notifiedAt = null,
+        // False for a batch deposited before issue #2156: every line it
+        // recognised was ticked.
+        public readonly bool $onlyAnimesTicked = false
     ) {
     }
 

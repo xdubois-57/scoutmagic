@@ -29,7 +29,7 @@ class AttestationPrivacyRepository
      * @param list<int> $memberIds
      * @return list<array{
      *     batch: string, category: string, year: string, read_name: ?string, pages: string,
-     *     delivery_state: string, sent_at: ?string
+     *     section: ?string, delivery_state: string, sent_at: ?string
      * }>
      */
     public function linesOf(array $memberIds): array
@@ -42,11 +42,14 @@ class AttestationPrivacyRepository
             'pages' => $row['first_page'] === $row['last_page']
                 ? (string) $row['first_page']
                 : $row['first_page'] . '-' . $row['last_page'],
+            'section' => (bool) $row['several_sections']
+                ? 'Plusieurs'
+                : ($row['section_code'] === null ? null : (string) $row['section_code']),
             'delivery_state' => (string) $row['delivery_state'],
             'sent_at' => $row['sent_at'] === null ? null : (string) $row['sent_at'],
         ], $this->rows->fetchAll(
             'SELECT b.label, b.category, y.label AS year_label, l.read_name_encrypted, l.first_page, l.last_page,
-                    l.delivery_state, l.sent_at
+                    l.section_code, l.several_sections, l.delivery_state, l.sent_at
              FROM attestation_batch_lines l
              JOIN attestation_batches b ON b.id = l.batch_id
              JOIN scout_years y ON y.id = b.scout_year_id

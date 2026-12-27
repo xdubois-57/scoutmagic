@@ -26,6 +26,9 @@ namespace Modules\Attestations\Value;
  *
  * `$check` is why a line whose member is known is still not ticked in advance
  * (issue #2036), with the page of its own cut PDF it points at.
+ *
+ * `$section` is the section its pages name (issue #2156). It chooses the
+ * function shown, never the member.
  */
 final class ReadAttestation
 {
@@ -48,7 +51,8 @@ final class ReadAttestation
         public readonly array $memberIds,
         public readonly bool $mixedNames = false,
         public readonly ?LineCheck $check = null,
-        public readonly ?int $checkPage = null
+        public readonly ?int $checkPage = null,
+        public readonly ?SectionMention $section = null
     ) {
     }
 
@@ -75,7 +79,23 @@ final class ReadAttestation
             $this->memberIds,
             $this->mixedNames,
             $check,
-            $page
+            $page,
+            $this->section
+        );
+    }
+
+    /** The same reading, with the section its pages name. */
+    public function withSection(SectionMention $section): self
+    {
+        return new self(
+            $this->firstPage,
+            $this->lastPage,
+            $this->readName,
+            $this->memberIds,
+            $this->mixedNames,
+            $this->check,
+            $this->checkPage,
+            $section
         );
     }
 

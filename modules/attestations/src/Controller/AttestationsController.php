@@ -81,25 +81,31 @@ class AttestationsController extends AbstractController
         $category = AttestationCategory::tryFromValue((string) $request->getBody('category', ''));
         $label = trim((string) $request->getBody('label', ''));
 
+        // Every refusal below gives back what was chosen, the year first: the
+        // form's own default would otherwise replace it without a word.
+        $typed = [$scoutYearId, $category?->value, $label];
+
         if ($scoutYearId === null || $category === null || $label === '') {
             return $this->renderWithError(
-                'Choisissez une année scoute, une catégorie et un libellé avant de déposer le fichier.'
+                'Choisissez une année scoute, une catégorie et un libellé avant de déposer le fichier.',
+                ...$typed
             );
         }
 
         if ($this->scoutYears->findById($scoutYearId) === null) {
-            return $this->renderWithError('Cette année scoute n\'existe pas.');
+            return $this->renderWithError('Cette année scoute n\'existe pas.', null, $category->value, $label);
         }
 
         $upload = $this->validatedUpload();
         if (is_string($upload)) {
-            return $this->renderWithError($upload);
+            return $this->renderWithError($upload, ...$typed);
         }
 
         $temporaryPath = $this->moveToTemporaryFile($upload);
         if ($temporaryPath === null) {
             return $this->renderWithError(
-                'Le fichier n\'a pas pu être enregistré sur le serveur. Réessayez dans un instant.'
+                'Le fichier n\'a pas pu être enregistré sur le serveur. Réessayez dans un instant.',
+                ...$typed
             );
         }
 
@@ -112,13 +118,11 @@ class AttestationsController extends AbstractController
                 AuthSession::getUserAccountId()
             );
         } catch (AttestationsException $e) {
-            return $this->renderWithError($e->getMessage(), $scoutYearId, $category->value, $label);
+            return $this->renderWithError($e->getMessage(), ...$typed);
         } catch (\Throwable $e) {
             return $this->renderWithError(
                 UserFacingMessage::from($e, 'Le dépôt a échoué. Réessayez dans un instant.'),
-                $scoutYearId,
-                $category->value,
-                $label
+                ...$typed
             );
         } finally {
             // The deposited file holds every family's certificate in one
@@ -239,18 +243,7 @@ class AttestationsController extends AbstractController
 
         $form = $form + ['scout_year_id' => null, 'category' => null, 'label' => ''];
 
-        // The current year is prefilled, and it is a default rather than a
-        // decision: the site deduces nothing from the file itself, and a
-        // tax certificate covering the year just gone is routinely filed
-        // under the one in progress — which is exactly why the year in
-        // progress is the right guess and why the field stays a choice.
-        //
-        // The CURRENT year (`ScoutYearService::getCurrentYear()`, derived
-        // from today's date) rather than the public one: the public year
-        // lags behind during a transition, and a chef d'unité depositing a
-        // file in February is working in the season they are living, not
-        // in the one the public site still shows.
-        $selectedYear = $form['scout_year_id'] ?? (int) $this->scoutYears->getCurrentYear()['id'];
+        $selectedYear = $form['scout_year_id'] ?? $this->defaultYearId($years);
 
         return [
             'batches' => $this->batches->findRecent(),
@@ -272,5 +265,30 @@ class AttestationsController extends AbstractController
             ),
             'form' => $form,
         ];
+    }
+
+    /**
+     * The year offered first: the one before the year in progress, which is
+     * what a certificate received now is usually about (issue #2156). A
+     * default, never a decision — the file itself says no year.
+     *
+     * Counted from TODAY's year rather than the public one, which lags
+     * behind during a transition. When the year just before does not exist
+     * on this site, the year in progress is offered: an older one would be a
+     * guess, and showing a form is no reason to create a year.
+     *
+     * @param array<int, array{id: int, label: string, start_date: string, end_date: string}> $years
+     */
+    private function defaultYearId(array $years): int
+    {
+        $current = $this->scoutYears->getCurrentYear();
+        $previous = ScoutYearService::previousLabel($current['label']);
+        foreach ($years as $year) {
+            if ($year['label'] === $previous) {
+                return (int) $year['id'];
+            }
+        }
+
+        return (int) $current['id'];
     }
 }

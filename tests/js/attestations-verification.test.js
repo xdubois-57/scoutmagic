@@ -133,6 +133,38 @@ describe('the bulk command', () => {
         expect(rows[2].querySelector('input').checked).toBe(true);
     });
 
+    it('leaves a row in doubt alone while a filter is on, and takes it otherwise', async () => {
+        const api = await loadVerification();
+        renderRows([
+            [1, 'Scout', 0, false, false],
+            [2, '', 1, false, false],
+        ]);
+        const rows = api.rowsOf(document.getElementById('attestations-lines'));
+
+        api.applyFilter(rows, ['Scout']);
+        api.toggleVisible(rows);
+        expect(rows[1].classList.contains('d-none')).toBe(false);
+        expect(rows.map((row) => row.querySelector('input').checked)).toEqual([true, false]);
+
+        api.applyFilter(rows, []);
+        api.toggleVisible(rows);
+        expect(rows.map((row) => row.querySelector('input').checked)).toEqual([true, true]);
+    });
+
+    it('is not moved by filtering alone', async () => {
+        const api = await loadVerification();
+        renderRows([
+            [1, 'Scout', 0, true, false],
+            [2, "Animateur d'unité", 0, false, false],
+        ]);
+        const rows = api.rowsOf(document.getElementById('attestations-lines'));
+
+        api.applyFilter(rows, ["Animateur d'unité"]);
+        api.applyFilter(rows, []);
+
+        expect(rows.map((row) => row.querySelector('input').checked)).toEqual([true, false]);
+    });
+
     it('offers to select when the shown rows are not all ticked', async () => {
         const api = await loadVerification();
         renderStandardBatch();

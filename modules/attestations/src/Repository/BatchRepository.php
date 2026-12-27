@@ -42,13 +42,14 @@ class BatchRepository
         int $pageCount,
         int $pagesPerDocument,
         int $documentCount,
-        ?int $createdBy
+        ?int $createdBy,
+        bool $onlyAnimesTicked = false
     ): int {
         $stmt = $this->connection->getPdo()->prepare(
             'INSERT INTO attestation_batches
                  (scout_year_id, category, label, status, page_count, pages_per_document,
-                  document_count, discarded_count, created_at, created_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)'
+                  document_count, discarded_count, created_at, created_by, only_animes_ticked)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)'
         );
         $stmt->execute([
             $scoutYearId,
@@ -60,6 +61,7 @@ class BatchRepository
             $documentCount,
             AppClock::now()->format('Y-m-d H:i:s'),
             $createdBy,
+            $onlyAnimesTicked ? 1 : 0,
         ]);
 
         return (int) $this->connection->getPdo()->lastInsertId();
@@ -216,7 +218,8 @@ class BatchRepository
             distributionStartedAt: ($row['distribution_started_at'] ?? null) !== null
                 ? (string) $row['distribution_started_at']
                 : null,
-            notifiedAt: ($row['notified_at'] ?? null) !== null ? (string) $row['notified_at'] : null
+            notifiedAt: ($row['notified_at'] ?? null) !== null ? (string) $row['notified_at'] : null,
+            onlyAnimesTicked: (bool) ($row['only_animes_ticked'] ?? false)
         );
     }
 }

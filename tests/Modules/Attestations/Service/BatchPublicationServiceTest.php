@@ -77,7 +77,15 @@ class BatchPublicationServiceTest extends TestCase
             $connection,
             $this->batches,
             $this->lines,
-            new BatchVerificationService($connection, $this->batches, $this->lines, $files, $fileStorage, $journal),
+            new BatchVerificationService(
+                $connection,
+                $this->batches,
+                $this->lines,
+                $files,
+                $fileStorage,
+                $journal,
+                AttestationsTestHelper::functionResolver($this->pdo)
+            ),
             $this->documents,
             SchedulerService::forPdo($this->pdo),
             $journal
@@ -531,7 +539,8 @@ class BatchPublicationServiceTest extends TestCase
                 $this->lines,
                 $files,
                 new EncryptedFileStorageService($files, $encryption, $this->storageRoot),
-                $journal
+                $journal,
+                AttestationsTestHelper::functionResolver($this->pdo)
             ),
             $this->documents,
             $scheduler,

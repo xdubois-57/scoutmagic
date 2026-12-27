@@ -21,9 +21,11 @@
 //     and touches part of it. The label carries the count of visible rows,
 //     recomputed on every filter change.
 //
-//  3. UNRESOLVED ROWS ARE NEVER HIDDEN. A row with no member has no
-//     function, so any function filter would take it away — and it is
-//     exactly the row somebody still has to deal with.
+//  3. UNRESOLVED ROWS ARE NEVER HIDDEN. A row with no member, or whose
+//     function is in doubt, has no function to filter on, so any filter
+//     would take it away — and it is exactly the row somebody still has to
+//     deal with. The bulk command leaves it alone while a filter is on:
+//     « les Scouts » must not tick somebody who may not be one.
 //
 // The counters follow: « N affichées sur M » is about the filter, « N à
 // distribuer » is about the batch, and only the second one decides anything.
@@ -90,6 +92,8 @@
         var shown = 0;
         rows.forEach(function (row) {
             var show = shouldShow(row, selectedFunctions);
+            row.dataset.outsideFilter = selectedFunctions.length > 0
+                && !selectedFunctions.includes(row.dataset.function || '') ? '1' : '0';
             row.classList.toggle(HIDDEN_CLASS, !show);
             if (show) {
                 shown++;
@@ -145,7 +149,8 @@
     }
 
     /**
-     * The rows the bulk command acts on: shown, tickable, and — unless
+     * The rows the bulk command acts on: shown, of a chosen function when a
+     * filter is on, tickable, and — unless
      * already ticked by hand — not held back for a check. Ticking such a row
      * is a decision about that row, after opening its PDF (issue #2036).
      *
@@ -155,7 +160,7 @@
     function bulkRows(rows) {
         return rows.filter(function (row) {
             var box = checkboxOf(row);
-            return isVisible(row) && box !== null && !box.disabled
+            return isVisible(row) && row.dataset.outsideFilter !== '1' && box !== null && !box.disabled
                 && (row.dataset.needsCheck !== '1' || box.checked);
         });
     }

@@ -379,7 +379,15 @@ class SendCertificatesHandlerTest extends TestCase
             $connection,
             $this->batches,
             $this->lines,
-            new BatchVerificationService($connection, $this->batches, $this->lines, $files, $this->fileStorage, $journal),
+            new BatchVerificationService(
+                $connection,
+                $this->batches,
+                $this->lines,
+                $files,
+                $this->fileStorage,
+                $journal,
+                AttestationsTestHelper::functionResolver($this->pdo)
+            ),
             new MemberDocumentRepository($this->pdo),
             SchedulerService::forPdo($this->pdo),
             $journal
