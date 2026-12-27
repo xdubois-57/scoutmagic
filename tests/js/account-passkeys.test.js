@@ -31,6 +31,7 @@ const PAGE = `
     <div id="passkey-add-section">
         <div class="mb-2" id="passkey-label-input" style="display:none;">
             <input type="text" id="passkey-device-label" value="">
+            <div id="passkey-device-label-error" class="d-none"></div>
         </div>
         <button type="button" id="passkey-add-btn"></button>
     </div>
@@ -130,6 +131,7 @@ describe('account-passkeys.js', () => {
     async function clickTwice() {
         addBtn().click();
         await new Promise((resolve) => setTimeout(resolve, 0));
+        document.getElementById('passkey-device-label').value = 'Clé du bureau';
         addBtn().click();
     }
     const deleteBtn = () => document.querySelector('.passkey-delete-btn');
@@ -229,12 +231,17 @@ describe('account-passkeys.js', () => {
             expect(body.response.clientDataJSON).toBe('Hh8');
         });
 
-        it('falls back to « Clé sans nom » when the field was left empty', async () => {
+        it('asks for a name, and sends nothing, when the field was left empty', async () => {
             await boot();
-            await clickTwice();
+            addBtn().click();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            addBtn().click();
+            await new Promise((resolve) => setTimeout(resolve, 0));
 
-            await vi.waitFor(() => expect(requestTo('/account/passkey/register')).not.toBeNull());
-            expect(requestTo('/account/passkey/register').body.device_label).toBe('Clé sans nom');
+            const error = document.getElementById('passkey-device-label-error');
+            expect(error.classList.contains('d-none')).toBe(false);
+            expect(create).not.toHaveBeenCalled();
+            expect(requestTo('/account/passkey/register')).toBeNull();
         });
 
         it('reloads the page once the server confirms', async () => {

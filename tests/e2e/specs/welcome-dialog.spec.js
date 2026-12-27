@@ -141,7 +141,10 @@ test('a first sign-in in the installed application is offered a key, adds it, an
         await expect(dialog.getByRole('button', { name: 'Activer les notifications' })).toHaveCount(0);
 
         // ---- The real ceremony, named ----------------------------------
-        await dialog.getByLabel('Nom de cette clé (facultatif)').fill('Téléphone de Camille');
+        // The name is required (#2110): without one, nothing is registered.
+        await dialog.getByRole('button', { name: 'Configurer une clé numérique' }).click();
+        await expect(dialog.getByText('Donnez un nom à cette clé.')).toBeVisible();
+        await dialog.getByLabel('Nom de cette clé').fill('Téléphone de Camille');
         await dialog.getByRole('button', { name: 'Configurer une clé numérique' }).click();
         await expect(dialog.getByText('C\'est fait : vous pourrez vous connecter avec cette clé.')).toBeVisible();
 

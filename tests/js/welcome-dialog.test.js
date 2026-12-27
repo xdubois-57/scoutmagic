@@ -20,7 +20,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const PASSKEY_SECTION =
     '<section data-welcome-proposal="passkey">' +
     '  <div data-welcome-passkey-form>' +
-    '    <input type="text" id="welcome-passkey-label" value="">' +
+    '    <input type="text" id="welcome-passkey-label" value="Mon appareil">' +
+    '    <div class="d-none" id="welcome-passkey-label-error"></div>' +
     '    <button type="button" data-welcome-passkey-action>Configurer une clé numérique</button>' +
     '  </div>' +
     '  <output class="d-none" data-welcome-passkey-success></output>' +
@@ -324,6 +325,20 @@ describe('welcome-dialog.js — « Bienvenue dans votre application ! »', () =>
 
         close();
         await vi.waitFor(() => expect(declined()).toEqual(['push']));
+    });
+
+    it('asks for a name before anything, and a close then declines the untouched proposal', async () => {
+        renderDialog({ push: false });
+        await load();
+        $('#welcome-passkey-label').value = '   ';
+        click('[data-welcome-passkey-action]');
+
+        await vi.waitFor(() => expect(visible('#welcome-passkey-label-error')).toBe(true));
+        expect(create).not.toHaveBeenCalled();
+        expect(visible('[data-welcome-passkey-form]')).toBe(true);
+
+        close();
+        await vi.waitFor(() => expect(declined()).toEqual(['passkey']));
     });
 
     it('keeps the proposal open after a cancelled prompt — and a close then declines it', async () => {

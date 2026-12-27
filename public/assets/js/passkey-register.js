@@ -28,6 +28,32 @@
 //                                             `/login?` address
 //   {status: 'error', message}              — anything else
 (function () {
+    var MISSING_NAME = 'Donnez un nom à cette clé.';
+
+    /**
+     * The key's name is required in both forms (#2110). Reads it from the
+     * field, and says so beside the field when it is missing — the error
+     * clears as soon as the reader types.
+     *
+     * @param {HTMLInputElement|null} input
+     * @param {Element|null} errorBox the field's own error line
+     * @returns {string} the trimmed name, or '' after marking the field
+     */
+    function readName(input, errorBox) {
+        var name = (input?.value || '').trim();
+        if (name || !input) {
+            return name;
+        }
+        input.classList.add('is-invalid');
+        errorBox?.classList.remove('d-none');
+        input.addEventListener('input', function () {
+            input.classList.remove('is-invalid');
+            errorBox?.classList.add('d-none');
+        }, { once: true });
+        input.focus();
+        return '';
+    }
+
     /**
      * WebAuthn speaks ArrayBuffer; the server speaks base64url. These two
      * are the whole translation.
@@ -129,12 +155,15 @@
     }
 
     /**
-     * @param {string} deviceLabel the key's name; « Clé sans nom » if empty
+     * @param {string} deviceLabel the key's name, required
      * @returns {Promise<PasskeyRegistrationResult>}
      */
     async function register(deviceLabel) {
         var api = window.ScoutMagicApi;
-        var label = (deviceLabel || '').trim() || 'Clé sans nom';
+        var label = (deviceLabel || '').trim();
+        if (!label) {
+            return { status: 'error', message: MISSING_NAME };
+        }
 
         var optRes = await api.getJson('/account/passkey/register-options');
         var refusal = reauthentication(optRes.data);
@@ -184,5 +213,6 @@
         isSupported: isSupported,
         hasPlatformAuthenticator: hasPlatformAuthenticator,
         register: register,
+        readName: readName,
     };
 }());
