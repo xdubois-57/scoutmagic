@@ -12,7 +12,8 @@ use Core\Storage\Location\WebServedArea;
 
 /**
  * Brings the root `.htaccess` of a layout-B installation up to the rules
- * that refuse the project's own files (issue #1271).
+ * that refuse the project's own files (issue #1271) and PHP's error log,
+ * the sensitive extensions, whatever their case (issue #2104).
  *
  * That file is written once, by `bootstrap.php`, and no update ever touched
  * it: a site installed before the rules existed would have kept serving
@@ -61,6 +62,22 @@ RewriteCond %{REQUEST_FILENAME} -f
 RewriteRule ^(sonar-project\.properties|js-typecheck-baseline\.json|[^/]+\.(md|dist))$ - [F,L]
 HTACCESS;
 
+    /** The refusal by file name as every installation before issue #2104 has it. */
+    public const PREVIOUS_DENY_LINE = '<FilesMatch "\\.(key|enc|sql|log|sqlite)$">';
+
+    /**
+     * Its current form (issue #2104): PHP's `error_log`, more extensions,
+     * whatever the case. Replaces the line above, comment included; the
+     * `Require all denied` and `</FilesMatch>` after it are unchanged.
+     */
+    public const DENY_BLOCK = <<<'HTACCESS'
+# Refuse what must never be downloaded, whatever its case (issue #2104):
+# PHP's own error log under its usual relative name, and the files the site
+# or its host may leave in a served directory — keys, encrypted secrets,
+# database dumps, logs, databases, backups and editor swap files.
+<FilesMatch "(?i)^(error_log|.*\.(key|enc|sql|log|sqlite3?|db|bak|swp))$">
+HTACCESS;
+
     public const NOT_APPLICABLE = 'not_applicable';
     public const ABSENT = 'absent';
     public const CURRENT = 'current';
@@ -98,6 +115,40 @@ HTACCESS;
             }
         }
 
+        $rootFiles = self::rootFileEdit($lines, $active);
+        $deny = self::denyEdit($active);
+        if ($rootFiles === self::UNRECOGNISED || $deny === self::UNRECOGNISED) {
+            return self::UNRECOGNISED;
+        }
+        if ($rootFiles === self::CURRENT && $deny === self::CURRENT) {
+            return self::CURRENT;
+        }
+
+        foreach ([$rootFiles, $deny] as $edit) {
+            if (is_array($edit) && $edit[0] >= 0) {
+                $lines[$edit[0]] = $edit[1];
+            }
+        }
+        if (is_array($deny) && $deny[0] < 0) {
+            // Appended, before the final newline when there is one.
+            $last = array_key_last($lines);
+            $ending = $lines[$last] === '' ? [array_pop($lines)] : [];
+            array_push($lines, '', ...explode("\n", $deny[1]), ...$ending);
+        }
+
+        return static::replace($path, implode("\n", $lines)) ? self::UPGRADED : self::UNWRITABLE;
+    }
+
+    /**
+     * The root-file rules of issue #1271: CURRENT, UNRECOGNISED, or the
+     * line to rewrite and what it becomes.
+     *
+     * @param list<string>       $lines
+     * @param array<int, string> $active
+     * @return string|array{0: int, 1: string}
+     */
+    private static function rootFileEdit(array $lines, array $active): string|array
+    {
         $rootRules = self::rootRuleLines();
         $present = count(array_intersect($rootRules, $active));
         $directory = array_keys($active, self::DIRECTORY_RULE, true);
@@ -113,14 +164,50 @@ HTACCESS;
         }
 
         if (count($directory) === 1 && $previous === []) {
-            $lines[$directory[0]] .= "\n" . self::ROOT_FILE_RULES;
-        } elseif (count($previous) === 1 && $directory === []) {
-            $lines[$previous[0]] = self::DIRECTORY_RULE . "\n" . self::ROOT_FILE_RULES;
-        } else {
-            return self::UNRECOGNISED;
+            return [$directory[0], $lines[$directory[0]] . "\n" . self::ROOT_FILE_RULES];
+        }
+        if (count($previous) === 1 && $directory === []) {
+            return [$previous[0], self::DIRECTORY_RULE . "\n" . self::ROOT_FILE_RULES];
         }
 
-        return static::replace($path, implode("\n", $lines)) ? self::UPGRADED : self::UNWRITABLE;
+        return self::UNRECOGNISED;
+    }
+
+    /**
+     * The refusal by file name of issue #2104: CURRENT, or the line to
+     * rewrite and what it becomes (index -1: a block to append). Never
+     * UNRECOGNISED — appending refusals cannot break a host's own lines.
+     *
+     * @param array<int, string> $active
+     * @return string|array{0: int, 1: string}
+     */
+    private static function denyEdit(array $active): string|array
+    {
+        $line = self::denyLine();
+        $current = array_keys($active, $line, true);
+        $previous = array_keys($active, self::PREVIOUS_DENY_LINE, true);
+
+        if ($current !== []) {
+            return self::CURRENT;
+        }
+        if (count($previous) === 1) {
+            return [$previous[0], self::DENY_BLOCK];
+        }
+
+        // No rule of ours to replace — never written, edited by hand (an
+        // extension added), or written twice: a whole block of refusals is
+        // appended, index -1. A second `<FilesMatch>` refusing more is
+        // harmless beside whatever the host kept; leaving the file without
+        // the rules is not.
+        return [-1, self::DENY_BLOCK . "\n    Require all denied\n</FilesMatch>"];
+    }
+
+    /** The `<FilesMatch …>` line of {@see DENY_BLOCK}. */
+    private static function denyLine(): string
+    {
+        $lines = explode("\n", self::DENY_BLOCK);
+
+        return trim($lines[count($lines) - 1]);
     }
 
     /** @return list<string> the `RewriteRule` lines of the root-file block */

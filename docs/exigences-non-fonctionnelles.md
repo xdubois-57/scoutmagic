@@ -121,6 +121,8 @@ on every scheduler pass, and the alert is switched off within days.
 | A portable backup left on the server | present for 7 days | deleted |
 | Age of the last successful off-site backup | 10 days | 3 days |
 | Off-site storage quota used | 90 % | 80 % |
+| A witness file the web server must refuse (issue #2104) | served | every witness refused |
+| The daily self-check of the web server's rules | could not run | ran |
 
 The backup-integrity row is the other one that is not really a level, and
 for a different reason: a backup that cannot be read is not a quantity

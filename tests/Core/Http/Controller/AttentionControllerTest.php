@@ -131,6 +131,39 @@ class AttentionControllerTest extends TestCase
         }
     }
 
+    /**
+     * Issue #2104 — a point meant for a higher role is not shown at all,
+     * whether or not the page has a router: « Règles du serveur web » names
+     * the private files a visitor can download, for superadmins only.
+     */
+    public function testAPointAboveTheReadersRoleIsNotShownAtAll(): void
+    {
+        $service = new AttentionService([
+            new StubAttentionProvider('Cœur', [
+                new AttentionPoint(
+                    'Règles du serveur web : servi : un fichier du dossier storage/',
+                    'Parce que',
+                    roleMin: 'superadmin'
+                ),
+                new AttentionPoint('Un foyer mal classé', 'Parce que'),
+            ]),
+        ]);
+        $request = new Request('GET', '/admin/points-attention', [], [], [], []);
+
+        try {
+            AuthSession::login(1, 'cu@test.com', 'admin');
+            $body = $this->controller($service)->index($request, [])->getBody();
+            $this->assertStringNotContainsString('Règles du serveur web', $body);
+            $this->assertStringContainsString('Un foyer mal classé', $body);
+
+            AuthSession::login(1, 'root@test.com', 'superadmin');
+            $body = $this->controller($service)->index($request, [])->getBody();
+            $this->assertStringContainsString('Règles du serveur web', $body);
+        } finally {
+            AuthSession::logout();
+        }
+    }
+
     public function testADeadlineIsRenderedAsADelay(): void
     {
         $service = new AttentionService([

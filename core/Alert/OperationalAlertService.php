@@ -247,6 +247,9 @@ final class OperationalAlertService
      * the host's exact versions and its advisories: for those the entry says
      * that the alert moved and which one, never the reading itself. The
      * Santé page and the notification, both superadmin only, carry the rest.
+     * The same for the web server's rules (issue #2104,
+     * {@see AlertSurfaces::superadminReadingKeys()}), whose reading names the
+     * private files a visitor can download.
      *
      * @param array<string, mixed> $context
      * @return array{0: string, 1: array<string, mixed>}
@@ -256,6 +259,12 @@ final class OperationalAlertService
         if (in_array($key, AlertSurfaces::superadminOnlyKeys(), true)) {
             return [
                 'Alerte de sécurité de l\'hébergement (détail sur la page Santé)',
+                ['check' => $key],
+            ];
+        }
+        if (in_array($key, AlertSurfaces::superadminReadingKeys(), true)) {
+            return [
+                'Alerte du serveur web (détail dans les points d\'attention des superadmins)',
                 ['check' => $key],
             ];
         }

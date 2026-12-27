@@ -153,6 +153,39 @@ class RunOperationalChecksHandlerTest extends TestCase
     }
 
     /**
+     * Issue #2104 — the web server's rules reach the attention page for
+     * superadmins only; the composition root passes the same keys.
+     */
+    public function testTheWebServerAlertsAreMarkedForSuperadmins(): void
+    {
+        $repository = new OperationalAlertRepository($this->pdo);
+        $repository->markTriggered(\Core\Alert\Check\WebServerRulesCheck::KEY, 'servi : error_log');
+        $repository->markTriggered('disk_usage', '92 %');
+
+        $points = (new OperationalAttentionProvider(
+            $repository,
+            AlertSurfaces::labels(),
+            AlertSurfaces::destinations(),
+            AlertSurfaces::superadminOnlyKeys(),
+            AlertSurfaces::superadminReadingKeys()
+        ))->collect(1);
+
+        $byTitle = [];
+        foreach ($points as $point) {
+            $byTitle[$point->title] = $point->roleMin;
+        }
+        ksort($byTitle);
+        $this->assertSame(
+            ['Espace disque : 92 %' => null, 'Règles du serveur web : servi : error_log' => 'superadmin'],
+            $byTitle
+        );
+        $this->assertStringContainsString(
+            'AlertSurfaces::superadminReadingKeys()',
+            (string) file_get_contents(dirname(__DIR__, 3) . '/public/index.php')
+        );
+    }
+
+    /**
      * Issue #1358 — « Points d'attention » is `role_min: admin`, and a host
      * security reading (the exact PHP version, its count of CVSS ≥ 7
      * advisories) is for superadmins alone, like every other surface of it.

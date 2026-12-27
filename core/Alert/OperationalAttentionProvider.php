@@ -52,12 +52,15 @@ final class OperationalAttentionProvider implements AttentionPointProvider
      * @param string[] $superadminOnlyKeys alerts this page never shows — see
      *        {@see AlertSurfaces::superadminOnlyKeys()}: the page is
      *        `role_min: admin`, and their reading is for superadmins alone.
+     * @param string[] $superadminReadingKeys alerts this page shows to
+     *        superadmins only — see {@see AlertSurfaces::superadminReadingKeys()}.
      */
     public function __construct(
         private readonly OperationalAlertRepository $repository,
         private readonly array $labels = [],
         private readonly array $destinations = [],
-        private readonly array $superadminOnlyKeys = []
+        private readonly array $superadminOnlyKeys = [],
+        private readonly array $superadminReadingKeys = []
     ) {
     }
 
@@ -103,7 +106,8 @@ final class OperationalAttentionProvider implements AttentionPointProvider
                 why: $destination['why'] ?? self::DEFAULT_WHY,
                 actionLabel: $destination['label'] ?? self::DEFAULT_ACTION_LABEL,
                 actionUrl: $destination['path'] ?? self::DEFAULT_ACTION_URL,
-                severity: AttentionPoint::SEVERITY_URGENT
+                severity: AttentionPoint::SEVERITY_URGENT,
+                roleMin: in_array($alert->alertKey, $this->superadminReadingKeys, true) ? 'superadmin' : null
             );
         }
 

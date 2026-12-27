@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Http;
 
 use Core\Journal\JournalService;
+use Core\Storage\Location\WebServedArea;
 
 /**
  * Last-resort handler for uncaught throwables and fatal errors.
@@ -109,6 +110,14 @@ final class ErrorHandler
     private static bool $registered = false;
 
     /**
+     * Set by {@see confineErrorLog()} when no safe destination took: kept
+     * across a later register(), and honoured by this class's own
+     * error_log() calls, which `log_errors = 0` does not stop (review of
+     * PR #2132).
+     */
+    private static bool $loggingOff = false;
+
+    /**
      * The site journal, once the database is up — null before that, and
      * null for ever on an installation whose database never came up. See
      * the class docblock: null is a supported, documented state here, not
@@ -124,6 +133,15 @@ final class ErrorHandler
      */
     private static ?\Closure $terminate = null;
 
+    /** The file {@see confineErrorLog()} points PHP at, under `storage/logs/`. */
+    public const PHP_ERROR_LOG = 'php-errors.log';
+
+    /**
+     * The `<FilesMatch>` pattern of both `.htaccess` files, as PCRE — kept
+     * identical to them by `Tests\Bootstrap\HtaccessDenyRulesTest`.
+     */
+    public const REFUSED_FILE_NAMES = '(?i)^(error_log|.*\.(key|enc|sql|log|sqlite3?|db|bak|swp))$';
+
     /**
      * Arm the handler. Safe to call twice: the first call (before config
      * exists) installs the production-safe defaults; the second, once
@@ -136,7 +154,7 @@ final class ErrorHandler
         // Never leak internals to the browser in production; always keep a
         // server-side log. In debug, let PHP surface detail as usual.
         ini_set('display_errors', $debug ? '1' : '0');
-        ini_set('log_errors', '1');
+        ini_set('log_errors', self::$loggingOff ? '0' : '1');
         error_reporting(E_ALL);
 
         if (self::$registered) {
@@ -146,6 +164,121 @@ final class ErrorHandler
 
         set_exception_handler([self::class, 'handleThrowable']);
         register_shutdown_function([self::class, 'handleShutdown']);
+    }
+
+    /**
+     * Where PHP's own error log goes when the host leaves it to chance
+     * (issue #2104).
+     *
+     * `log_errors` is on (see {@see register()}), and the file it writes is
+     * PHP's `error_log` setting — which this application never set. Shared
+     * hosts often leave it relative (cPanel's `error_log`), so the file
+     * landed beside the entry script, under the document root, where the web
+     * server handed it to anybody: installation paths, exception messages,
+     * traces. The `.htaccess` files now refuse that name too; this is the
+     * other half, so the file is not there to refuse in the first place.
+     *
+     * **Moved when it is empty, relative, or served** — under the document
+     * root by {@see WebServedArea}'s reading of the layout, which already
+     * knows that `storage/` of a layout-B site is refused. An absolute path
+     * outside it, and `syslog`, are the host's choice and are kept. On the
+     * command line an empty setting is kept too: PHP then writes to stderr,
+     * which is where `cron.php` wants a real error to go.
+     *
+     * @param string      $basePath  the installation's root (`dirname()` of `public/`)
+     * @param string|null $publicDir the directory of the front controller, when known
+     * @param (callable(string): bool)|null $apply sets `error_log` and says whether it
+     *        took — {@see applyErrorLog()}; a test plays the locked host with it
+     * @return string|null the path now in use when it was changed (`syslog` when
+     *         no directory can be made under `storage/logs`), null when kept
+     */
+    public static function confineErrorLog(
+        string $basePath,
+        ?string $publicDir = null,
+        ?callable $apply = null
+    ): ?string {
+        $current = trim((string) ini_get('error_log'));
+        if ($current === 'syslog' || ($current === '' && PHP_SAPI === 'cli')) {
+            return null;
+        }
+
+        if ($current !== '' && str_starts_with($current, '/')) {
+            $documentRoot = $_SERVER['DOCUMENT_ROOT'] ?? null;
+            $served = WebServedArea::of(
+                $basePath,
+                $publicDir,
+                is_string($documentRoot) ? $documentRoot : null
+            )->serves($current);
+            if (!$served) {
+                return null;
+            }
+        }
+
+        $directory = rtrim($basePath, '/') . '/storage/logs';
+        if (!is_dir($directory) && !@mkdir($directory, 0750, true) && !is_dir($directory)) {
+            // Nowhere under storage/: the system logger, which no web server
+            // serves. A setting, not `log_errors = 0`, so that explicit
+            // `error_log()` calls follow it too and a later register() —
+            // which turns `log_errors` back on — cannot reopen the served
+            // file (review of PR #2132). Logging goes off only when even
+            // that does not take.
+            $apply ??= self::applyErrorLog(...);
+            if ($apply('syslog')) {
+                return 'syslog';
+            }
+            ini_set('log_errors', '0');
+            self::$loggingOff = true;
+
+            return null;
+        }
+
+        $target = $directory . '/' . self::PHP_ERROR_LOG;
+        if (!($apply ?? self::applyErrorLog(...))($target)) {
+            // Locked by the host (`php_admin_value`, a PHP-FPM pool): its
+            // file stays where it is, and nothing claims it moved. A name
+            // both `.htaccess` files refuse — the usual `error_log` — is
+            // kept, and asked for by the daily self-check; any other name
+            // in the served area would be read by anyone, so logging goes
+            // off, as when nothing under storage/ could be made (review of
+            // PR #2132).
+            if ($current !== '' && !self::refusedByTheRules($current)) {
+                ini_set('log_errors', '0');
+                self::$loggingOff = true;
+            }
+
+            return null;
+        }
+
+        return $target;
+    }
+
+    /**
+     * Sets `error_log` and says whether it took — `ini_set()` refuses a
+     * setting the host locked, and the value is read back rather than the
+     * return trusted.
+     */
+    /**
+     * Whether both `.htaccess` files refuse this file name: a dotfile, or
+     * {@see self::REFUSED_FILE_NAMES}.
+     */
+    private static function refusedByTheRules(string $path): bool
+    {
+        $name = basename($path);
+
+        return str_starts_with($name, '.') || preg_match('/' . self::REFUSED_FILE_NAMES . '/', $name) === 1;
+    }
+
+    /** error_log(), unless {@see confineErrorLog()} found nowhere safe to write. */
+    private static function log(string $message): void
+    {
+        if (!self::$loggingOff) {
+            error_log($message);
+        }
+    }
+
+    private static function applyErrorLog(string $target): bool
+    {
+        return ini_set('error_log', $target) !== false && ini_get('error_log') === $target;
     }
 
     /**
@@ -202,7 +335,7 @@ final class ErrorHandler
         // into support bundles, and a host that freezes
         // zend.exception_ignore_args would make the entry points' ini_set()
         // fail in silence (issue #2020).
-        error_log(
+        self::log(
             'Uncaught ' . $e::class . ': ' . $e->getMessage()
             . ' in ' . $e->getFile() . ':' . $e->getLine()
             . "\n" . implode("\n", self::sanitizeTrace($e))
@@ -354,7 +487,7 @@ final class ErrorHandler
         // the database for more of either. Uncaught THROWABLES, which is
         // what an application fault looks like in practice, are the ones
         // this iteration makes consultable from the site.
-        error_log(
+        self::log(
             'Fatal error: ' . $error['message'] . ' in ' . $error['file'] . ':' . $error['line']
         );
 

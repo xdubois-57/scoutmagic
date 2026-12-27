@@ -54,6 +54,31 @@ class ErrorHandlerTest extends TestCase
     }
 
     /**
+     * Issue #2104 — when confineErrorLog() found nowhere safe to write, the
+     * handler's own error_log() calls stay silent: `log_errors = 0` does
+     * not stop an explicit call (review of PR #2132).
+     */
+    public function testNothingIsLoggedOnceLoggingWasTurnedOff(): void
+    {
+        ErrorHandler::register(false);
+        $off = new \ReflectionProperty(ErrorHandler::class, 'loggingOff');
+        $off->setValue(null, true);
+
+        try {
+            ob_start();
+            ErrorHandler::handleThrowable(new \RuntimeException('needle-that-must-not-be-logged'));
+            ob_end_clean();
+        } finally {
+            $off->setValue(null, false);
+        }
+
+        $this->assertStringNotContainsString(
+            'needle-that-must-not-be-logged',
+            (string) file_get_contents($this->logFile)
+        );
+    }
+
+    /**
      * The server log is copied into support bundles. It carries no call
      * argument even when the host would keep them in the exception.
      */

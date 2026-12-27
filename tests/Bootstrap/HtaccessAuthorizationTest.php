@@ -109,15 +109,14 @@ class HtaccessAuthorizationTest extends TestCase
     }
 
     /**
-     * Layout A serves from `public/`, whose own `.htaccess` has never
-     * denied dotfiles — so there is nothing to except there, and a test
-     * asserting an exception would be asserting a rule that does not
-     * exist.
+     * Layout A serves from `public/`, whose own `.htaccess` denies dotfiles
+     * since issue #2104 — with the same exception, placed the same way, or
+     * CardDAV autodiscovery and ACME would break there with a 403.
      */
-    public function testTheServedDirectoryNeverDeniedDotfilesInTheFirstPlace(): void
+    public function testTheServedDirectoryExceptsTheWellKnownNamespaceToo(): void
     {
-        $this->assertStringNotContainsString(
-            'RewriteRule (^|/)\\. - [F,L]',
+        $this->assertMatchesRegularExpression(
+            '/RewriteCond %\{REQUEST_URI\} !\^\/\\\\\.well-known\/\s*\nRewriteRule \(\^\|\/\)\\\\\. - \[F,L\]/',
             $this->source('file', 'public/.htaccess')
         );
     }
