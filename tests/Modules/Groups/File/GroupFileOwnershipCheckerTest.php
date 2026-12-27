@@ -49,7 +49,12 @@ class GroupFileOwnershipCheckerTest extends TestCase
         $sectionRepo = new GroupSectionRepository($this->pdo);
         $memberRepo = new GroupMemberRepository($this->pdo);
         $access = new GroupAccessService($memberRepo, $sectionRepo, new SectionMembershipRepository($this->pdo), \Tests\Modules\Groups\GroupsTestHelper::archiveRule($this->pdo));
-        $this->groupService = new GroupService($this->groupRepo, $sectionRepo, $memberRepo);
+        $this->groupService = new GroupService(
+            $this->groupRepo,
+            $sectionRepo,
+            $memberRepo,
+            $this->createStub(\Core\Journal\JournalService::class)
+        );
 
         $resolver = $this->createStub(ScoutYearResolver::class);
         $resolver->method('getEffectiveYear')->willReturn(new EffectiveScoutYear($this->currentYearId, '2025-2026', null));

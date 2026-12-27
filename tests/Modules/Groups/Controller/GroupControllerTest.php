@@ -65,6 +65,8 @@ class GroupControllerTest extends TestCase
     private \Modules\Groups\Service\GroupReadStateService $readStateService;
     /** @var MemberProfile[] */
     private array $linkedProfiles = [];
+    /** @var array<int, array<string, mixed>> what the create form's section picker is offered */
+    private array $pickerSections = [];
 
     protected function setUp(): void
     {
@@ -78,7 +80,8 @@ class GroupControllerTest extends TestCase
         $this->groupService = new GroupService(
             $this->groupRepo,
             new GroupSectionRepository($this->pdo),
-            new GroupMemberRepository($this->pdo)
+            new GroupMemberRepository($this->pdo),
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
         );
 
         if (session_status() === PHP_SESSION_NONE) {
@@ -177,7 +180,7 @@ class GroupControllerTest extends TestCase
         $resolver->method('getAuthorizationYear')->willReturn(new EffectiveScoutYear($this->currentYearId, '2025-2026', null));
 
         $sectionService = $this->createStub(SectionService::class);
-        $sectionService->method('getAllWithBranches')->willReturn([]);
+        $sectionService->method('getAllWithBranches')->willReturn($this->pickerSections);
         $sectionService->method('getSection')->willReturn(['id' => $this->sectionId, 'name' => 'Louveteaux', 'desk_code' => 'LOU']);
 
         $twig = TestTwig::create([
@@ -1322,75 +1325,109 @@ class GroupControllerTest extends TestCase
         $this->assertSame([], $this->groupRepo->findAll());
     }
 
-    public function testCreateMakesASectionGroupAndItsCreatorAModerator(): void
+    public function testAChefDuniteCreatesASectionGroupAndModeratesItWithAJournalTrace(): void
     {
-        $chiefMember = GroupsTestHelper::createMember($this->pdo, 'CHIEF2');
-        $token = $this->csrfToken();
-        $_POST = ['name' => 'Louveteaux 2025-2026', 'section_id' => (string) $this->sectionId, '_csrf_token' => $token];
+        $chefDunite = GroupsTestHelper::createMember($this->pdo, 'CU');
+        $_POST = [
+            'name' => 'Louveteaux 2025-2026',
+            'section_id' => (string) $this->sectionId,
+            '_csrf_token' => $this->csrfToken(),
+        ];
 
-        $response = $this->controller([$chiefMember], 'chief')->create($this->postRequest(), []);
+        $response = $this->controller([$chefDunite], 'admin')->create($this->postRequest(), []);
 
         $this->assertSame(302, $response->getStatusCode());
         $groups = $this->groupRepo->findAll();
         $this->assertCount(1, $groups);
         $this->assertSame($this->sectionId, $groups[0]->sectionId);
         $this->assertSame($this->currentYearId, $groups[0]->scoutYearId);
-
-        $row = (new GroupMemberRepository($this->pdo))->find($groups[0]->id, $chiefMember);
+        $row = (new GroupMemberRepository($this->pdo))->find($groups[0]->id, $chefDunite);
         $this->assertNotNull($row);
         $this->assertTrue($row->isModerator);
+        $this->assertSame(
+            ['group_moderator_granted', 'group_section_created'],
+            $this->securityEvents()
+        );
     }
 
     /**
-     * A section has one group per year (issue #1685): a chief asking for
-     * one that already exists is sent to it — no second group, and no
-     * moderator flag for having asked.
+     * Issue #2100: the route's floor is `chief`, which says nothing about
+     * the section. Whoever animates it, another one, a hidden one or the
+     * Staff d'U, a section group is not theirs to create — and no group
+     * exists here yet, the case the one-per-year rule never covered.
+     */
+    public function testBelowChefDuniteNobodyCreatesASectionGroup(): void
+    {
+        $other = GroupsTestHelper::createSection($this->pdo, 'ECL', 'Éclaireurs');
+        $hidden = GroupsTestHelper::createSection($this->pdo, 'CACHE', 'Cachée');
+        $this->pdo->prepare('UPDATE sections SET is_visible = 0 WHERE id = ?')->execute([$hidden]);
+        $staff = GroupsTestHelper::createSection($this->pdo, 'STAFF', 'Staff d\'Unité');
+        $animateur = GroupsTestHelper::createMemberWithPeriod(
+            $this->pdo,
+            'CHIEF-A',
+            $this->sectionId,
+            $this->currentYearId
+        );
+
+        foreach (['chief', 'intendant', 'identified'] as $role) {
+            foreach ([$this->sectionId, $other, $hidden, $staff] as $sectionId) {
+                $_POST = ['name' => 'Pris', 'section_id' => (string) $sectionId, '_csrf_token' => $this->csrfToken()];
+
+                $response = $this->controller([$animateur], $role)->create($this->postRequest(), []);
+
+                $this->assertSame(403, $response->getStatusCode(), $role . ' / section ' . $sectionId);
+            }
+        }
+
+        $this->assertSame([], $this->groupRepo->findAll());
+        $this->assertSame([], $this->securityEvents());
+    }
+
+    public function testTheSectionPickerIsOfferedToTheChefDuniteOnly(): void
+    {
+        $member = GroupsTestHelper::createMember($this->pdo, 'PICK');
+        $this->pickerSections = [['id' => $this->sectionId, 'name' => 'Louveteaux', 'desk_code' => 'LOU']];
+        $page = fn(string $role): string => $this->controller([$member], $role)
+            ->index(new Request('GET', '/groups', [], [], [], []), [])->getBody();
+
+        $this->assertStringNotContainsString('name="section_id"', $page('chief'));
+        $this->assertStringContainsString('name="section_id"', $page('admin'));
+    }
+
+    /**
+     * A section has one group per year (issue #1685): asking for one that
+     * already exists leads to it — no second group, no flag, no line.
      */
     public function testCreatingASectionGroupThatExistsLeadsToItAndGrantsNothing(): void
     {
         $existingId = $this->groupRepo->create('Louveteaux', $this->currentYearId, $this->sectionId, null);
         (new \Modules\Groups\Repository\GroupSectionRepository($this->pdo))->add($existingId, $this->sectionId);
-        $chiefMember = GroupsTestHelper::createMemberWithPeriod(
-            $this->pdo,
-            'CHIEF-AGAIN',
-            $this->sectionId,
-            $this->currentYearId
-        );
-        $_POST = ['name' => 'Louveteaux bis', 'section_id' => (string) $this->sectionId, '_csrf_token' => $this->csrfToken()];
+        $chefDunite = GroupsTestHelper::createMember($this->pdo, 'CU-AGAIN');
+        $_POST = [
+            'name' => 'Louveteaux bis',
+            'section_id' => (string) $this->sectionId,
+            '_csrf_token' => $this->csrfToken(),
+        ];
 
-        $response = $this->controller([$chiefMember], 'chief')->create($this->postRequest(), []);
+        $response = $this->controller([$chefDunite], 'admin')->create($this->postRequest(), []);
 
         $this->assertSame('/groups/' . $existingId, $response->getHeaders()['Location'] ?? null);
         $this->assertCount(1, $this->groupRepo->findAll());
-        $this->assertNull((new GroupMemberRepository($this->pdo))->find($existingId, $chiefMember));
+        $this->assertNull((new GroupMemberRepository($this->pdo))->find($existingId, $chefDunite));
+        $this->assertSame([], $this->securityEvents());
         $this->assertSame(
             'Cette section a déjà son groupe pour cette année : le voici.',
             \Core\Http\FlashMessage::get()['message'] ?? null
         );
     }
 
-    /**
-     * The section picker offers every section, so the existing group may
-     * be one this chief cannot read: they are told it exists and stay on
-     * the list rather than being sent to a 404 — and gain nothing.
-     */
-    public function testCreatingAnotherSectionsExistingGroupStaysOnTheList(): void
+    /** @return string[] */
+    private function securityEvents(): array
     {
-        $otherSection = GroupsTestHelper::createSection($this->pdo, 'ECL', 'Éclaireurs');
-        $existingId = $this->groupRepo->create('Éclaireurs', $this->currentYearId, $otherSection, null);
-        (new \Modules\Groups\Repository\GroupSectionRepository($this->pdo))->add($existingId, $otherSection);
-        $chiefMember = GroupsTestHelper::createMemberWithPeriod($this->pdo, 'CHIEF-ELSE', $this->sectionId, $this->currentYearId);
-        $_POST = ['name' => 'Éclaireurs bis', 'section_id' => (string) $otherSection, '_csrf_token' => $this->csrfToken()];
+        $stmt = $this->pdo->query("SELECT event_type FROM event_log WHERE level = 'security' ORDER BY event_type");
+        \assert($stmt !== false);
 
-        $response = $this->controller([$chiefMember], 'chief')->create($this->postRequest(), []);
-
-        $this->assertSame('/groups', $response->getHeaders()['Location'] ?? null);
-        $this->assertCount(1, $this->groupRepo->findAll());
-        $this->assertNull((new GroupMemberRepository($this->pdo))->find($existingId, $chiefMember));
-        $this->assertSame(
-            'Cette section a déjà son groupe pour cette année.',
-            \Core\Http\FlashMessage::get()['message'] ?? null
-        );
+        return array_map(strval(...), $stmt->fetchAll(\PDO::FETCH_COLUMN));
     }
 
     public function testCreateMakesAYearLessInvitationGroupWhenNoSectionAndNoYearTie(): void

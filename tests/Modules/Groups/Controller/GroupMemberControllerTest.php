@@ -61,7 +61,12 @@ class GroupMemberControllerTest extends TestCase
         $this->groupRepo = new GroupRepository($this->pdo);
         $this->sectionRepo = new GroupSectionRepository($this->pdo);
         $this->memberRepo = new GroupMemberRepository($this->pdo);
-        $this->groupService = new GroupService($this->groupRepo, $this->sectionRepo, $this->memberRepo);
+        $this->groupService = new GroupService(
+            $this->groupRepo,
+            $this->sectionRepo,
+            $this->memberRepo,
+            $this->createStub(\Core\Journal\JournalService::class)
+        );
 
         $this->moderatorId = GroupsTestHelper::createMember($this->pdo, 'MOD');
         // Account 1 is the login every test here signs in as, and the

@@ -109,16 +109,58 @@ class ModeratorBindingServiceTest extends TestCase
         $this->assertSame(0, $service->run());
     }
 
+    /** Issue #2100: a binding is a grant of moderation, written down. */
+    public function testABindingIsJournaledAsSecurity(): void
+    {
+        $this->memberRepo->add($this->groupId, 42, true);
+        $journal = $this->createMock(\Core\Journal\JournalService::class);
+        $journal->expects($this->never())->method('log');
+        $journal->expects($this->once())->method('logWithoutClient')->with(
+            'groups',
+            'group_moderator_granted',
+            'security',
+            $this->anything(),
+            ['group_id' => $this->groupId, 'member_id' => 42, 'user_account_id' => 7]
+        );
+
+        $this->service([42 => [7]], $journal)->run();
+    }
+
+    /** Two page loads at once: only the one that bound the row writes a line. */
+    public function testARowBoundByAnotherPassIsNeitherCountedNorJournaled(): void
+    {
+        $this->memberRepo->add($this->groupId, 42, true);
+        $unbound = $this->memberRepo->findUnboundModerators(10);
+        $this->memberRepo->bindModeratorAccount($this->groupId, 42, 7);
+        $stale = $this->getMockBuilder(GroupMemberRepository::class)
+            ->setConstructorArgs([$this->pdo])
+            ->onlyMethods(['findUnboundModerators'])
+            ->getMock();
+        $stale->expects($this->once())->method('findUnboundModerators')->willReturn($unbound);
+        $journal = $this->createMock(\Core\Journal\JournalService::class);
+        $journal->expects($this->never())->method('logWithoutClient');
+        $resolver = $this->createStub(GroupRecipientResolver::class);
+        $resolver->method('accountIdsForMember')->willReturn([7]);
+
+        $this->assertSame(0, (new ModeratorBindingService($stale, $resolver, $journal))->run());
+    }
+
     /**
      * @param array<int, int[]> $accountsByMember
      */
-    private function service(array $accountsByMember): ModeratorBindingService
-    {
+    private function service(
+        array $accountsByMember,
+        ?\Core\Journal\JournalService $journal = null
+    ): ModeratorBindingService {
         $resolver = $this->createStub(GroupRecipientResolver::class);
         $resolver->method('accountIdsForMember')->willReturnCallback(
             static fn(int $memberId): array => $accountsByMember[$memberId] ?? []
         );
 
-        return new ModeratorBindingService($this->memberRepo, $resolver);
+        return new ModeratorBindingService(
+            $this->memberRepo,
+            $resolver,
+            $journal ?? $this->createStub(\Core\Journal\JournalService::class)
+        );
     }
 }

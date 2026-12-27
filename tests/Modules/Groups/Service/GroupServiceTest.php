@@ -43,7 +43,8 @@ class GroupServiceTest extends TestCase
         $this->service = new GroupService(
             $this->groupRepo,
             new GroupSectionRepository($this->pdo),
-            $this->memberRepo
+            $this->memberRepo,
+            $this->createStub(\Core\Journal\JournalService::class)
         );
 
         $yearId = GroupsTestHelper::createScoutYear($this->pdo, '2025-2026', true);
@@ -143,5 +144,125 @@ class GroupServiceTest extends TestCase
 
         $this->assertNull($this->memberRepo->find($this->groupId, 3));
         $this->assertSame(1, $this->memberRepo->countModerators($this->groupId));
+    }
+
+    /** Issue #2100: every grant of moderation is written down, ids only. */
+    public function testEveryGrantOfModerationIsJournaledAsSecurity(): void
+    {
+        $lines = [];
+        $journal = $this->createMock(\Core\Journal\JournalService::class);
+        $journal->expects($this->exactly(2))->method('log')->willReturnCallback(
+            static function (
+                string $category,
+                string $type,
+                string $level,
+                string $description,
+                array $context = [],
+                ?int $userId = null
+            ) use (&$lines): void {
+                $lines[] = [$category, $type, $level, $context, $userId];
+            }
+        );
+        $service = new GroupService(
+            $this->groupRepo,
+            new GroupSectionRepository($this->pdo),
+            $this->memberRepo,
+            $journal
+        );
+
+        $service->setModerator($this->group(), 4, true, 3, 400, 300);
+        // Revoking and a grant naming no account are no grant.
+        $service->setModerator($this->group(), 4, false, 3, null, 300);
+        $service->setModerator($this->group(), 5, true, 3, null, 300);
+        $created = $service->createInvitationGroup('Camp', null, 6, 600);
+
+        $this->assertSame([
+            ['groups', 'group_moderator_granted', 'security',
+                ['group_id' => $this->groupId, 'member_id' => 4, 'user_account_id' => 400], 300],
+            ['groups', 'group_moderator_granted', 'security',
+                ['group_id' => $created, 'member_id' => 6, 'user_account_id' => 600], 600],
+        ], $lines);
+    }
+
+    /** An invited member named moderator: the existing row takes the grant. */
+    public function testAnInvitedMemberIsGivenTheGrantOnTheirRow(): void
+    {
+        $this->memberRepo->add($this->groupId, 7);
+
+        $this->assertTrue($this->memberRepo->setModerator($this->groupId, 7, true, 3, 700));
+        $this->assertSame(700, $this->memberRepo->find($this->groupId, 7)?->moderatorUserAccountId);
+    }
+
+    /** The line is written inside the grant's transaction: neither stands alone. */
+    public function testAGrantWhoseJournalLineFailsIsUndone(): void
+    {
+        $this->memberRepo->add($this->groupId, 8);
+
+        try {
+            $this->memberRepo->setModerator(
+                $this->groupId,
+                8,
+                true,
+                3,
+                800,
+                static fn() => throw new \RuntimeException('journal down')
+            );
+            $this->fail('the failure must reach the caller');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('journal down', $e->getMessage());
+        }
+
+        $this->assertFalse($this->memberRepo->find($this->groupId, 8)?->isModerator);
+    }
+
+    /** A row added then removed between the two looks: the grant is still written. */
+    public function testAGrantIsNotLostToARowThatCameAndWent(): void
+    {
+        $members = new class ($this->pdo) extends GroupMemberRepository {
+            private bool $raced = false;
+
+            public function add(
+                int $groupId,
+                int $memberId,
+                bool $isModerator = false,
+                ?int $invitedByMemberId = null,
+                ?int $moderatorUserAccountId = null
+            ): bool {
+                if (!$this->raced) {
+                    $this->raced = true;
+
+                    return false;
+                }
+
+                return parent::add($groupId, $memberId, $isModerator, $invitedByMemberId, $moderatorUserAccountId);
+            }
+        };
+
+        $members->setModerator($this->groupId, 9, true, 3, 900);
+
+        $this->assertSame(900, $members->find($this->groupId, 9)?->moderatorUserAccountId);
+    }
+
+    /** The creator's grant and its journal line are committed together. */
+    public function testAnInvitationGroupWhoseJournalLineFailsIsNotCreated(): void
+    {
+        $journal = $this->createStub(\Core\Journal\JournalService::class);
+        $journal->method('log')->willThrowException(new \RuntimeException('journal down'));
+        $service = new GroupService(
+            $this->groupRepo,
+            new GroupSectionRepository($this->pdo),
+            $this->memberRepo,
+            $journal
+        );
+        $before = (int) $this->pdo->query('SELECT COUNT(*) FROM discussion_groups')->fetchColumn();
+
+        try {
+            $service->createInvitationGroup('Intendance', null, 4, 400);
+            $this->fail('the failure must reach the caller');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('journal down', $e->getMessage());
+        }
+
+        $this->assertSame($before, (int) $this->pdo->query('SELECT COUNT(*) FROM discussion_groups')->fetchColumn());
     }
 }

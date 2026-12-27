@@ -63,7 +63,12 @@ final class GroupDelegatedAlbumAccessCheckerTest extends TestCase
         $access = new GroupAccessService($memberRepo, $sectionRepo, new SectionMembershipRepository($this->pdo), \Tests\Modules\Groups\GroupsTestHelper::archiveRule($this->pdo));
 
         $creator = GroupsTestHelper::createMember($this->pdo, 'C1');
-        $this->groupId = (new GroupService($groupRepo, $sectionRepo, $memberRepo))
+        $this->groupId = (new GroupService(
+            $groupRepo,
+            $sectionRepo,
+            $memberRepo,
+            $this->createStub(\Core\Journal\JournalService::class)
+        ))
             ->createSectionGroup('Louveteaux', $sectionId, $yearId, $creator);
         $this->member = GroupsTestHelper::createMemberWithPeriod($this->pdo, 'M1', $sectionId, $yearId);
         $this->moderator = GroupsTestHelper::createMemberWithPeriod($this->pdo, 'M2', $sectionId, $yearId);

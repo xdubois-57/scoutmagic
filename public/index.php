@@ -11683,7 +11683,12 @@ if ($isEnabled('groups')) {
         $sectionMembershipRepository,
         $groupsArchiveRule
     );
-    $groupsService = new \Modules\Groups\Service\GroupService($groupsGroupRepo, $groupsSectionRepo, $groupsMemberRepo);
+    $groupsService = new \Modules\Groups\Service\GroupService(
+        $groupsGroupRepo,
+        $groupsSectionRepo,
+        $groupsMemberRepo,
+        $journalService
+    );
     // Which groups a member belongs to, for the admin member page's
     // « parcours » (ARCHITECTURE.md §7.4). Explicit memberships only,
     // and membership only — never a post, never a count of them.
@@ -11860,7 +11865,8 @@ if ($isEnabled('groups')) {
     // spot as the section-group sync beside it.
     $groupsModeratorBinding = new \Modules\Groups\Service\ModeratorBindingService(
         $groupsMemberRepo,
-        $groupsRecipientResolver
+        $groupsRecipientResolver,
+        $journalService
     );
     $groupsNotificationService = new \Modules\Groups\Service\GroupNotificationService(
         $groupsRecipientResolver,

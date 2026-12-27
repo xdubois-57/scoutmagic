@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Groups\Service;
 
+use Core\Journal\JournalService;
 use Modules\Groups\Repository\GroupMemberRepository;
 
 /**
@@ -43,7 +44,8 @@ class ModeratorBindingService
 
     public function __construct(
         private GroupMemberRepository $memberRepository,
-        private GroupRecipientResolver $recipientResolver
+        private GroupRecipientResolver $recipientResolver,
+        private JournalService $journalService
     ) {
     }
 
@@ -60,7 +62,31 @@ class ModeratorBindingService
                 continue;
             }
 
-            $this->memberRepository->bindModeratorAccount($row->groupId, $row->memberId, $accountIds[0]);
+            // Journaled while the row is locked. False: another page load
+            // bound it since it was read. No client on the line: whoever
+            // opened the group list is not the one granting anything.
+            $journal = function () use ($row, $accountIds): void {
+                $this->journalService->logWithoutClient(
+                    'groups',
+                    'group_moderator_granted',
+                    'security',
+                    'Modération attribuée',
+                    [
+                        'group_id' => $row->groupId,
+                        'member_id' => $row->memberId,
+                        'user_account_id' => $accountIds[0],
+                    ]
+                );
+            };
+            $done = $this->memberRepository->bindModeratorAccount(
+                $row->groupId,
+                $row->memberId,
+                $accountIds[0],
+                $journal
+            );
+            if (!$done) {
+                continue;
+            }
             $bound++;
         }
 
