@@ -5930,6 +5930,17 @@ the message it refused is not counted, nor is a bounce of a message sent
 before the update. What remains possible is a person forging a bounce about
 their OWN address, or about one whose message they were copied on.
 
+**The marker only comes back if it leaves whole** (#2141). PHPMailer encodes a
+long header, at 63 characters over `mail()`, so `MailService` writes the marker,
+`List-Unsubscribe` and `List-Unsubscribe-Post` through
+`Core\Mail\VerbatimHeaderMailer`, and a caller's `Message-ID` as PHPMailer's
+own rather than as a second header. On the way back,
+`Client\ImapMailboxClient` reads a `multipart/report` with the module's own
+parser, which puts the report and the returned headers in the text: the library
+files both as attachments, where the consumer never looks. Folder names stay
+the server's modified UTF-7 wherever they are stored or sent back;
+`Core\Mail\ImapFolderName` decodes them for the screen only.
+
 `SuspendedAddressAttentionProvider` puts the members so cut off on the
 attention page, by name and without the address: the member page has said it
 since #1497, but only to whoever opens it.

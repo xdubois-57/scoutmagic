@@ -277,6 +277,22 @@ describe('inbound-mail-config.js', () => {
             expect(posted().folders).toEqual(['Factures']);
         });
 
+        it('shows an accented folder readable and posts the server spelling', async () => {
+            const path = '[Gmail]/Messages envoy&AOk-s';
+            global.fetch = mockFetch({
+                'test-connexion': { ...LWS, folders: ['&AMk-t&AOk- &- camps'], sent_folder: path },
+            });
+            await boot();
+            fillConnection();
+            checkConnection();
+            await vi.waitFor(() => expect($('mailbox-folders').hidden).toBe(false));
+
+            expect(boxes()[1].value).toBe('&AMk-t&AOk- &- camps');
+            expect(boxes()[1].labels[0].textContent).toBe('Été & camps');
+            expect($('mailbox-sent-folder').options[0].textContent)
+                .toBe('Trouvé automatiquement : [Gmail]/Messages envoyés');
+        });
+
         it('offers the server folders as the sent mail when the server marks none', async () => {
             global.fetch = mockFetch({ 'test-connexion': LWS });
             await boot();

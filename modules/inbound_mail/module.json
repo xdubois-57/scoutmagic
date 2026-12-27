@@ -2,7 +2,7 @@
   "id": "inbound_mail",
   "name": "Courrier entrant",
   "description": "Relève les boîtes mail de l'unité et répartit les messages.",
-  "version": "1.20.0",
+  "version": "1.20.1",
   "privacy": {
     "declarations": "Modules\\InboundMail\\Privacy\\InboundMailProcessingDeclarations",
     "data_provider": "Modules\\InboundMail\\Privacy\\InboundMailPersonalDataProvider"

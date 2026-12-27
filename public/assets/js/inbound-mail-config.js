@@ -257,6 +257,32 @@
     }
 
     /**
+     * A folder as a person reads it. The server spells accents in modified
+     * UTF-7 (RFC 3501 §5.1.3); the value posted stays the server's.
+     *
+     * @param {string} path
+     * @returns {string}
+     */
+    function folderLabel(path) {
+        return path.replace(/&([A-Za-z0-9+,]*)-/g, function (run, encoded) {
+            if (encoded === '') {
+                return '&';
+            }
+            try {
+                var bytes = atob(encoded.replaceAll(',', '/'));
+                var text = '';
+                for (var i = 0; i + 1 < bytes.length; i += 2) {
+                    text += String.fromCharCode((bytes.charCodeAt(i) << 8) | bytes.charCodeAt(i + 1));
+                }
+                return text;
+            } catch {
+                // Not base64: the name is shown as the server wrote it.
+                return run;
+            }
+        });
+    }
+
+    /**
      * @param {string} folderName the path, exactly as the server spells it
      * @param {string} label
      * @param {number} index
@@ -307,12 +333,12 @@
         sentSelect.textContent = '';
         var automatic = document.createElement('option');
         automatic.value = '';
-        automatic.textContent = marked !== null ? 'Trouvé automatiquement : ' + marked : 'Aucun';
+        automatic.textContent = marked !== null ? 'Trouvé automatiquement : ' + folderLabel(marked) : 'Aucun';
         sentSelect.appendChild(automatic);
         candidates.forEach(function (folder) {
             var option = document.createElement('option');
             option.value = folder;
-            option.textContent = folder;
+            option.textContent = folderLabel(folder);
             sentSelect.appendChild(option);
         });
         sentSelect.value = candidates.includes(chosenSent) ? chosenSent : '';
@@ -346,7 +372,7 @@
             locked: true
         }));
         offered.forEach(function (folder, index) {
-            foldersList.appendChild(buildFolderCheckbox(folder, folder, index + 1, {
+            foldersList.appendChild(buildFolderCheckbox(folder, folderLabel(folder), index + 1, {
                 checked: chosenFolders.includes(folder)
             }));
         });
@@ -355,12 +381,12 @@
         /** @type {string[]} */
         var warnings = [];
         if (missing.length > 0) {
-            warnings.push('Introuvable sur ce serveur, donc plus lu après l’enregistrement : ' + missing.join(', ') + '.');
+            warnings.push('Introuvable sur ce serveur, donc plus lu après l’enregistrement : ' + missing.map(folderLabel).join(', ') + '.');
         }
         // A sent folder the server no longer has is replaced by the choice
         // below on saving: said, rather than swapped unseen.
         if (sentSelect && chosenSent !== '' && !candidates.includes(chosenSent)) {
-            warnings.push('Dossier des messages envoyés introuvable sur ce serveur : ' + chosenSent
+            warnings.push('Dossier des messages envoyés introuvable sur ce serveur : ' + folderLabel(chosenSent)
                 + '. L’enregistrement le remplace par le choix ci-dessous.');
         }
         if (foldersMissing) {

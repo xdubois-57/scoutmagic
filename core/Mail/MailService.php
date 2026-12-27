@@ -13,6 +13,9 @@ use PHPMailer\PHPMailer\PHPMailer;
 
 class MailService
 {
+    /** Headers machines read as they are (VerbatimHeaderMailer). */
+    private const VERBATIM_HEADERS = ['List-Unsubscribe', 'List-Unsubscribe-Post'];
+
     public function __construct(
         private string $mode,
         private string $fromAddress,
@@ -353,7 +356,7 @@ class MailService
             throw SuppressedRecipientException::blocked();
         }
 
-        $mail = new PHPMailer(true);
+        $mail = new VerbatimHeaderMailer(true);
 
         try {
             $mail->CharSet = 'UTF-8';
@@ -437,7 +440,15 @@ class MailService
             }
 
             foreach ($extraHeaders as $name => $value) {
-                $mail->addCustomHeader($name, $value);
+                // One Message-ID only (#2141): a custom header would be added
+                // beside the one PHPMailer writes.
+                if (strcasecmp($name, 'Message-ID') === 0) {
+                    $mail->MessageID = $value;
+                } elseif (in_array($name, self::VERBATIM_HEADERS, true)) {
+                    $mail->addVerbatimHeader($name, $value);
+                } else {
+                    $mail->addCustomHeader($name, $value);
+                }
             }
 
             // What a bounce of this message will have to quote back to be
@@ -446,7 +457,7 @@ class MailService
             // own — and it names nobody: a date, a random value and a
             // signature. Absent only where bounces are not handled at all.
             if ($this->sendReceipts !== null) {
-                $mail->addCustomHeader(
+                $mail->addVerbatimHeader(
                     Feedback\Bounce\SendMarker::HEADER,
                     $this->sendReceipts->markerFor($to, new \DateTimeImmutable())
                 );

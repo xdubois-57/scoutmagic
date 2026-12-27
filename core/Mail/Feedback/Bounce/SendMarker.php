@@ -60,11 +60,18 @@ final class SendMarker
      */
     public static function citedIn(string $text): array
     {
-        if (preg_match_all('/(?<![0-9a-f-])' . self::PATTERN . '(?![0-9a-f-])/', $text, $found) === false) {
-            return [];
+        // Read as written, then with folded lines joined: a relay may break
+        // the marker itself across two lines (#2141).
+        $unfolded = (string) preg_replace('/\r?\n[ \t]+/', '', $text);
+
+        $cited = [];
+        foreach ([$text, $unfolded] as $candidate) {
+            if (preg_match_all('/(?<![0-9a-f-])' . self::PATTERN . '(?![0-9a-f-])/', $candidate, $found) > 0) {
+                array_push($cited, ...$found[0]);
+            }
         }
 
-        return array_slice(array_values(array_unique($found[0])), 0, self::MAX_CITED);
+        return array_slice(array_values(array_unique($cited)), 0, self::MAX_CITED);
     }
 
     /**

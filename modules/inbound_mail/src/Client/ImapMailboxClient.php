@@ -557,7 +557,7 @@ class ImapMailboxClient implements IncomingMailboxClientInterface, PruningMailbo
             inReplyTo: self::nonEmptyOrNull((string) $message->getInReplyTo()->first()),
             references: self::splitReferences((string) $message->getReferences()->first()),
             sentAt: self::sentAt($message),
-            bodyText: $message->getTextBody(),
+            bodyText: self::bodyTextOf($message, $header instanceof Header ? $header->raw : '', $folder, $uid),
             bodyHtml: $message->getHTMLBody(),
             attachments: $this->toFetchedAttachments($message),
             // The header block exactly as the receiving server wrote it.
@@ -574,6 +574,23 @@ class ImapMailboxClient implements IncomingMailboxClientInterface, PruningMailbo
             // not what any of those servers did.
             rawHeaders: $header instanceof Header ? $header->raw : ''
         );
+    }
+
+    /**
+     * The readable text. A delivery report (`multipart/report`) is read by
+     * this module's own parser: the library files the report and the
+     * returned headers as attachments, and the bounce consumer reads text
+     * (#2141). Any other message keeps the library's text.
+     */
+    private static function bodyTextOf(Message $message, string $rawHeaders, string $folder, int $uid): string
+    {
+        if (preg_match('~^content-type:\s*multipart/report\b~im', $rawHeaders) !== 1) {
+            return $message->getTextBody();
+        }
+
+        return (new MimeMessageParser())
+            ->parse(rtrim($rawHeaders) . "\r\n\r\n" . $message->getRawBody(), $uid, $folder)
+            ->bodyText;
     }
 
     /**
@@ -686,7 +703,11 @@ class ImapMailboxClient implements IncomingMailboxClientInterface, PruningMailbo
     private function requireFolder(string $folder): Folder
     {
         try {
-            $imapFolder = $this->requireClient()->getFolderByPath($folder);
+            // The stored name is the server's own spelling, already encoded
+            // (#2141); encoding it again finds no accented folder. A name
+            // stored readable is still found by the second look.
+            $imapFolder = $this->requireClient()->getFolderByPath($folder, true)
+                ?? $this->requireClient()->getFolderByPath($folder);
             // INBOX is case-insensitive (RFC 3501 §5.1), and the library
             // compares paths exactly: a server listing « Inbox » must still
             // have its inbox read, now that every box reads it. Every other

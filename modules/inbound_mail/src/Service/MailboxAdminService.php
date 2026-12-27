@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\InboundMail\Service;
 
+use Core\Mail\ImapFolderName;
 use Core\Database\ConstraintViolation;
 use Modules\InboundMail\Api\MailboxPurpose;
 use Modules\InboundMail\Client\MailboxConnectionException;
@@ -526,7 +527,7 @@ class MailboxAdminService
                 continue;
             }
             if (!in_array($folder, $offered, true)) {
-                return 'Le dossier « ' . $folder . ' » ne fait pas partie des dossiers que le serveur propose : '
+                return 'Le dossier « ' . ImapFolderName::display($folder) . ' » ne fait pas partie des dossiers que le serveur propose : '
                     . 'il ne peut pas être lu. Choisissez parmi les dossiers affichés.';
             }
             $others[] = $folder;
