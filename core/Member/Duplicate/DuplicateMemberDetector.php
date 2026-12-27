@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Member\Duplicate;
 
+use Core\Database\ConstraintViolation;
 use Core\Member\NameDobKey;
 
 /**
@@ -130,7 +131,7 @@ class DuplicateMemberDetector
         } catch (\PDOException $e) {
             // An import recording the same pair meanwhile — it takes no
             // lock — hits the unique index: already proposed, carry on.
-            if ($e->getCode() !== '23000' || !$this->repository->hasPair($keptMemberId, $duplicateMemberId)) {
+            if (!ConstraintViolation::isDuplicateKey($e) || !$this->repository->hasPair($keptMemberId, $duplicateMemberId)) {
                 throw $e;
             }
 

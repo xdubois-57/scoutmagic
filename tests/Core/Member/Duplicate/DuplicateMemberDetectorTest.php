@@ -144,7 +144,7 @@ class DuplicateMemberDetectorTest extends TestCase
         $this->assertCount(2, $this->repository->findPending());
     }
 
-    /** Only the unique index is forgiven, even when the pair is there. */
+    /** Only the unique index is forgiven, not another integrity error. */
     public function testAnyOtherWriteErrorStopsTheSearch(): void
     {
         $this->createMember('T001', $this->lastYear, 'Grosjean', 'Pierre', '2010-04-12');
@@ -159,12 +159,15 @@ class DuplicateMemberDetectorTest extends TestCase
 
             public function recordCandidate(int $keptMemberId, int $duplicateMemberId, bool $sameAddress): int
             {
-                throw new \PDOException('disk full');
+                $error = new \PDOException('NOT NULL constraint failed');
+                $error->errorInfo = ['23000', 19, 'NOT NULL constraint failed'];
+
+                throw $error;
             }
         };
 
         $this->expectException(\PDOException::class);
-        $this->expectExceptionMessage('disk full');
+        $this->expectExceptionMessage('NOT NULL constraint failed');
         (new DuplicateMemberDetector($failing))->detectAll();
     }
 
