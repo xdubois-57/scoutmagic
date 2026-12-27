@@ -9,8 +9,9 @@ declare(strict_types=1);
 /**
  * Lets an end-to-end scenario come from somewhere else than this machine.
  *
- * Loaded as `auto_prepend_file` on the `php -S` process scripts/e2e.sh
- * starts, and nowhere else: production has no such seam. The browser of a
+ * Loaded as `auto_prepend_file` on the `php -S` process that scripts/e2e.sh
+ * and scripts/dast.sh start, both replaying the same scenarios, and nowhere
+ * else: production has no such seam. The browser of a
  * run always calls from 127.0.0.1, an address the application firewall
  * never examines (#2108). A scenario that needs an outside visitor sends
  * `X-E2E-Client-Address`, and only an address of the documentation ranges

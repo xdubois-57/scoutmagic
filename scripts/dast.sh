@@ -550,6 +550,9 @@ echo "DAST: starting the application server on 127.0.0.1:${BACKEND_PORT} (${DAST
 # rather than merely unused: PHP_CLI_SERVER_WORKERS forks, and the
 # coverage merge in scripts/e2e-support.php assumes a single process.
 # Coverage of a security scan would not mean anything anyway.
+#
+# auto_prepend_file: the replayed suite is the same one, so a scenario that
+# comes from an outside address needs the same seam as in scripts/e2e.sh.
 PHP_CLI_SERVER_WORKERS="${DAST_WORKERS}" php \
     -d display_errors=0 \
     -d log_errors=1 \
@@ -557,6 +560,7 @@ PHP_CLI_SERVER_WORKERS="${DAST_WORKERS}" php \
     -d upload_max_filesize=100M \
     -d post_max_size=110M \
     -d pcov.enabled=0 \
+    -d "auto_prepend_file=${REPO_ROOT}/scripts/e2e-client-address.php" \
     -d sendmail_path="php '${REPO_ROOT}/scripts/e2e-maildrop.php'" \
     -d openssl.cafile="${E2E_IMAP_CA_BUNDLE}" \
     -S "127.0.0.1:${BACKEND_PORT}" \
