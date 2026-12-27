@@ -720,6 +720,48 @@ class MassMailPageTest extends TestCase
      * value — a disabled control is not submitted, so the lock alone
      * would post nothing at all.
      */
+    /** #2124: with no record linked to the account, a new mailing starts from the Staff d'U. */
+    public function testANewMailingOfAUnitChiefWithNoRecordStartsFromTheStaffDu(): void
+    {
+        $staffId = $this->createStaffDuSection();
+
+        foreach (['superadmin', 'admin'] as $role) {
+            AuthSession::login($this->accountId, 'chief@test.com', $role);
+            $this->assertSame($staffId, $this->proposedSenderSection(), $role);
+        }
+    }
+
+    public function testANewMailingOfAUnitChiefStartsFromTheSectionOfTheirRecord(): void
+    {
+        $this->createStaffDuSection();
+        $this->makeCurrentAccountAChiefOfItsSection();
+
+        foreach (['superadmin', 'admin'] as $role) {
+            AuthSession::login($this->accountId, 'chief@test.com', $role);
+            $this->assertSame($this->sectionId, $this->proposedSenderSection(), $role);
+        }
+    }
+
+    private function createStaffDuSection(): int
+    {
+        $this->pdo->prepare('INSERT INTO age_branches (desk_code, label, sort_order) VALUES (?, ?, ?)')
+            ->execute(['STAFFDU', 'Staff', 50]);
+        $branchId = (int) $this->pdo->lastInsertId();
+        $this->pdo->prepare('INSERT INTO sections (desk_code, age_branch_id, name) VALUES (?, ?, ?)')
+            ->execute(['STAFFDU', $branchId, 'Staff']);
+
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    private function proposedSenderSection(): int
+    {
+        $body = (string) $this->controller->createForm($this->get('/mass-mail/new'), [])->getBody();
+        $this->assertSame(1, preg_match('~<select[^>]*id="mm-section".*?</select>~s', $body, $select));
+        $this->assertSame(1, preg_match('~<option value="(\d+)"[^>]*\sselected~', $select[0], $option));
+
+        return (int) $option[1];
+    }
+
     public function testASectionChiefGetsTheSenderSectionLockedAndStillPostsIt(): void
     {
         $this->makeCurrentAccountAChiefOfItsSection();

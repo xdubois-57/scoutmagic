@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\MassMail\Service;
 
+use Core\Member\MemberProfile;
 use Core\Member\MemberService;
 use Core\Member\SectionService;
 use Core\Security\Role;
@@ -68,7 +69,13 @@ class MergeDraftService implements MassMailDraftInterface
         }
 
         $authorization = $this->buildAuthorization($actorRole, $actorEmail);
-        $senderSectionId = $this->resolveSenderSection($actorEmail);
+        // A chief is locked to their own section; the others start where the
+        // composer would start them.
+        $senderSectionId = $authorization->forcedSenderSectionId
+            ?? DefaultSenderSection::resolve(
+                $this->linkedMembers($actorEmail),
+                $this->sectionService->getAllWithBranches()
+            );
         if ($senderSectionId === null) {
             throw new MassMailException(
                 "Aucune section n'est configurée : impossible de choisir une section expéditrice."
@@ -179,18 +186,19 @@ class MergeDraftService implements MassMailDraftInterface
         );
     }
 
-    /**
-     * The actor's own section — the one a non-admin is locked to, and a
-     * sensible default for an admin, who may change it in the composer.
-     */
+    /** The actor's own section — the one a non-admin is locked to. */
     private function resolveSenderSection(string $actorEmail): ?int
     {
-        $currentYearId = $this->accessService->authorizationYearId();
-
         return SectionPickerHelper::resolveDefault(
             null,
-            $this->memberService->getLinkedMembers($actorEmail, $currentYearId),
+            $this->linkedMembers($actorEmail),
             $this->sectionService->getAllWithBranches()
         );
+    }
+
+    /** @return MemberProfile[] */
+    private function linkedMembers(string $actorEmail): array
+    {
+        return $this->memberService->getLinkedMembers($actorEmail, $this->accessService->authorizationYearId());
     }
 }
