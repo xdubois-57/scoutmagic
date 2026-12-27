@@ -273,7 +273,7 @@ class ImportControllerTest extends TestCase
         $text = (string) preg_replace('/\s+/u', ' ', $body);
 
         $this->assertStringContainsString('1 ligne déjà présente a changé de date', $text);
-        $this->assertStringContainsString('ajusté de +95,00 € en conséquence', $text);
+        $this->assertStringContainsString('Le solde saisi pour le 02/10/2026 a été ajusté de +95,00 €', $text);
     }
 
     public function testAStatementWithoutAnyReferenceIsSaidToBe(): void
@@ -394,6 +394,36 @@ class ImportControllerTest extends TestCase
         $body = $this->controller->history(new Request('GET', '/finance/import/history', [], [], [], []), [])->getBody();
 
         $this->assertStringContainsString('Aucun relevé importé sur ce compte pour le moment.', $body);
+    }
+
+    /** Issue #2113: typed again on the same file, the balance is corrected and the gap shown as for a CODA. */
+    public function testALaterBalanceIsAcceptedAndItsGapShown(): void
+    {
+        $file = [['02/10/2026', '95,00', 'REFERENCE BANQUE : 2', 'Accepté']];
+        $this->controller->upload($this->uploadRequest(1000.0, $this->csv($file)), []);
+
+        $body = $this->controller->upload($this->uploadRequest(1234.5, $this->csv($file)), [])->getBody();
+
+        $text = (string) preg_replace('/\s+/u', ' ', $body);
+        $this->assertStringContainsString('Écart détecté entre le solde fourni et le solde calculé', $text);
+        $this->assertStringContainsString('+234,50 €', $text);
+    }
+
+    /** « 1.234 » was read 1,23 €, and « 3.060,12 » 3,06 €: a reference is never a guess. */
+    public function testAnUnreadableBalanceImportsNothing(): void
+    {
+        $file = $this->tmpCopyOfFixture();
+        $request = new RequestWithInput('POST', '/finance/import', [], [
+            '_csrf_token' => $this->csrfToken(), 'balance' => '1.234',
+        ], [], [], file: [
+            'tmp_name' => $file, 'name' => 'releve.csv', 'error' => UPLOAD_ERR_OK, 'size' => filesize($file),
+        ]);
+
+        $this->assertStringContainsString('n\'est pas lisible', html_entity_decode(
+            $this->controller->upload($request, [])->getBody(),
+            ENT_QUOTES
+        ));
+        $this->assertSame(0, $this->countTransactions());
     }
 
     public function testUploadRejectsMissingBalanceOnFirstImport(): void

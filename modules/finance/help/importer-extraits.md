@@ -7,10 +7,9 @@ role_min: intendant
 discovery: 1
 question: Comment charger le relevé bancaire du mois ?
 question: Qu'est-ce qu'un fichier CODA ?
-question: Pourquoi mon solde ne correspond-il pas à celui de la banque ?
 question: Quels relevés ont déjà été importés, et quand ?
 paths: /finance/import, /finance/import/history
-related: finances, recus, import-bancaire-lignes, import-bancaire-refus
+related: finances, recus, import-bancaire-solde, import-bancaire-lignes, import-bancaire-refus
 ---
 
 Les mouvements n'arrivent jamais à la main : ils viennent du fichier
@@ -35,8 +34,8 @@ ancienne est refusé en entier.
    porte son IBAN, celui que la banque écrit dans le fichier.
 2. **Le solde** : un fichier CODA le donne lui-même pour chaque compte —
    laissez le champ vide. Seul le CSV BNP ne le donne pas : au **premier
-   import** d'un compte, indiquez alors le solde après ce relevé, qui sert de
-   point de départ ; ensuite, il se recalcule depuis les mouvements.
+   import** d'un compte, indiquez alors le solde après ce relevé ; ensuite, seulement
+   pour le corriger.
 3. Touchez « Importer ».
 
 Si le format n'est pas reconnu, la page le dit et propose alors, seulement
@@ -45,13 +44,12 @@ alors, la liste des formats : choisissez-le et déposez le fichier à nouveau.
 La page de résultat détaille, compte par compte, les lignes lues, les
 nouvelles et celles déjà présentes : réimporter une période déjà chargée ne
 crée **aucun doublon**. Si le solde du fichier ne
-correspond pas à celui que le site calcule, la page le signale : vérifiez
-qu'aucune période ne manque.
+correspond pas à celui que le site calcule, la page le signale ;
+un sujet d'aide sur le solde dit pourquoi et comment le corriger.
 
 ## Si quelque chose est écarté ou refusé
 
-La page de résultat nomme ce qui est écarté ou refusé ; deux sujets d'aide
-l'expliquent.
+La page de résultat le nomme ; deux sujets d'aide l'expliquent.
 
 ## Après l'import
 

@@ -17,6 +17,7 @@ use Core\Security\Role;
 use Modules\Finance\Parser\BankStatementParserFactory;
 use Modules\Finance\Repository\Account;
 use Modules\Finance\Api\FinanceException;
+use Modules\Finance\Service\EuroAmount;
 use Modules\Finance\Service\FinanceService;
 use Modules\Finance\Service\ImportService;
 use Modules\Finance\Service\StatementFormatNotRecognized;
@@ -57,7 +58,14 @@ class ImportController extends AbstractController
         $bankCode = trim((string) $request->getBody('bank_code', ''));
         $file = $request->getFile('statement');
         $balanceRaw = trim((string) $request->getBody('balance', ''));
-        $balance = $balanceRaw !== '' ? (float) str_replace(',', '.', $balanceRaw) : null;
+        $balance = $balanceRaw !== '' ? EuroAmount::parseTyped($balanceRaw) : null;
+        if ($balanceRaw !== '' && $balance === null) {
+            // It would become the account's reference: never a guess.
+            return $this->renderResult([
+                'error' => 'Le montant du champ « Solde après ce relevé » n\'est pas lisible :'
+                    . ' écrivez-le comme 1234,56. Rien n\'a été importé.',
+            ]);
+        }
 
         if ($file === null || (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
             return $this->renderResult(['error' => 'Aucun fichier fourni ou erreur lors du téléversement.']);
