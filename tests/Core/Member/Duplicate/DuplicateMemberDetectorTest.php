@@ -117,6 +117,33 @@ class DuplicateMemberDetectorTest extends TestCase
         $this->assertCount(2, $this->repository->findPending());
     }
 
+    /** An import records the pair between the search's check and its insert. */
+    public function testAPairRecordedMeanwhileDoesNotStopTheSearch(): void
+    {
+        $old = $this->createMember('T001', $this->lastYear, 'Grosjean', 'Pierre', '2010-04-12');
+        $new = $this->createMember('T900', $this->thisYear, 'Grosjean', 'Pierre', '2010-04-12');
+        $this->createMember('T002', $this->lastYear, 'Dubois', 'Anne', '2011-01-01');
+        $this->createMember('T901', $this->thisYear, 'Dubois', 'Anne', '2011-01-01');
+        $this->repository->recordCandidate($old, $new, false);
+        $racing = new class ($this->pdo, $this->encryption) extends DuplicateMemberRepository {
+            private bool $missed = false;
+
+            public function hasPair(int $keptMemberId, int $duplicateMemberId): bool
+            {
+                if (!$this->missed) {
+                    $this->missed = true;
+
+                    return false;
+                }
+
+                return parent::hasPair($keptMemberId, $duplicateMemberId);
+            }
+        };
+
+        $this->assertSame(1, (new DuplicateMemberDetector($racing))->detectAll());
+        $this->assertCount(2, $this->repository->findPending());
+    }
+
     public function testSpellingAndCaseDifferencesDoNotHideADuplicate(): void
     {
         $this->createMember('T001', $this->lastYear, 'Grosjean', 'Pierre', '2010-04-12');

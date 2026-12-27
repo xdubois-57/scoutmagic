@@ -119,15 +119,23 @@ class DuplicateMemberDetector
             return 0;
         }
 
-        $this->repository->recordCandidate(
-            $keptMemberId,
-            $duplicateMemberId,
-            // A shared address makes a doubtful pair much more likely to
-            // be one person — and never proves it, since siblings share
-            // one too. Recorded as a hint for whoever decides, never as a
-            // reason to propose the pair in the first place.
-            $this->repository->shareAnAddress($keptMemberId, $duplicateMemberId)
-        );
+        // A shared address makes a doubtful pair much more likely to be one
+        // person — and never proves it, since siblings share one too.
+        // Recorded as a hint for whoever decides, never as a reason to
+        // propose the pair in the first place.
+        $sameAddress = $this->repository->shareAnAddress($keptMemberId, $duplicateMemberId);
+
+        try {
+            $this->repository->recordCandidate($keptMemberId, $duplicateMemberId, $sameAddress);
+        } catch (\PDOException $e) {
+            // An import recording the same pair meanwhile — it takes no
+            // lock — hits the unique index: already proposed, carry on.
+            if (!$this->repository->hasPair($keptMemberId, $duplicateMemberId)) {
+                throw $e;
+            }
+
+            return 0;
+        }
 
         return 1;
     }

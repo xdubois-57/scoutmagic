@@ -155,7 +155,11 @@ class DuplicateMemberRepository
         return $stmt->fetchColumn() !== false;
     }
 
-    /** Whether this pair has already been proposed, in either direction. */
+    /**
+     * Whether this pair has already been proposed, in either direction.
+     *
+     * @phpstan-impure reads the table, which another request may write
+     */
     public function hasPair(int $keptMemberId, int $duplicateMemberId): bool
     {
         $stmt = $this->pdo->prepare(

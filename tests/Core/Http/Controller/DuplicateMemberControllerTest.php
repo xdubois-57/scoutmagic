@@ -171,9 +171,14 @@ final class DuplicateMemberControllerTest extends TestCase
         $this->assertSame(['type' => 'success', 'message' => 'Aucune nouvelle paire détectée.'], FlashMessage::get());
         $this->assertCount(1, $this->duplicates->findPending());
 
-        $line = $this->pdo->query("SELECT context FROM event_log WHERE event_type = 'member_duplicate_search'")
-            ->fetchColumn();
-        $this->assertStringNotContainsString('Grosjean', (string) $line);
+        $lines = $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'member_duplicate_search' ORDER BY id"
+        )->fetchAll(\PDO::FETCH_COLUMN);
+        // Exactly the counts: nothing about anybody.
+        $this->assertSame(
+            [['new_pairs' => 1], ['new_pairs' => 0]],
+            array_map(static fn(string $line): mixed => json_decode($line, true), $lines)
+        );
     }
 
     public function testTheSearchNeedsTheCsrfToken(): void
