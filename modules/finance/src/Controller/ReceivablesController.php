@@ -14,6 +14,7 @@ use Core\Http\Response;
 use Core\Security\AuthSession;
 use Core\Security\Role;
 use Modules\Finance\Api\ReceivableViewer;
+use Modules\Finance\Service\FinanceService;
 use Modules\Finance\Service\ReceivablesOverviewService;
 use Twig\Environment;
 
@@ -21,7 +22,9 @@ class ReceivablesController extends AbstractController
 {
     public function __construct(
         protected Environment $twig,
-        private ReceivablesOverviewService $overviewService
+        private ReceivablesOverviewService $overviewService,
+        /** For the account's label (issue #2159); null names it by its stored name. */
+        private ?FinanceService $financeService = null
     ) {
     }
 
@@ -42,6 +45,8 @@ class ReceivablesController extends AbstractController
         $accountName = $accountId !== null ? $this->overviewService->visibleAccountName($role, $accountId) : null;
         if ($accountName === null) {
             $accountId = null;
+        } else {
+            $accountName = $this->accountLabel($accountId) ?? $accountName;
         }
 
         return $this->render('@finance/receivables.html.twig', [
@@ -60,5 +65,13 @@ class ReceivablesController extends AbstractController
             'focus_source' => (string) $request->getQuery('source', ''),
             'focus_id' => (int) $request->getQuery('id', 0),
         ]);
+    }
+
+    /** The account as every finance page names it: its section's current name for a section's own. */
+    private function accountLabel(?int $accountId): ?string
+    {
+        $account = $accountId !== null ? $this->financeService?->getAccount($accountId) : null;
+
+        return $account === null ? null : $this->financeService->withSectionNames([$account])[0]->label();
     }
 }

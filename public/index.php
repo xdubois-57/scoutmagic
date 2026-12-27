@@ -10745,7 +10745,7 @@ if ($isEnabled('finance')) {
     );
     $frontController->registerController(
         \Modules\Finance\Controller\ReceivablesController::class,
-        new \Modules\Finance\Controller\ReceivablesController($twig, $financeReceivablesOverviewService)
+        new \Modules\Finance\Controller\ReceivablesController($twig, $financeReceivablesOverviewService, $financeService)
     );
 
     // The QR of one receivable, served to a mail client by an
