@@ -1058,6 +1058,65 @@ class MailTransportChainTest extends TestCase
         );
     }
 
+    /**
+     * The local send can stand first (issue #2117). With every circuit
+     * open, D15 keeps the local send wherever it is — not the last entry,
+     * which in this lane is the relay that has been refusing.
+     */
+    public function testACircuitOpenOnEveryEntryStillTriesTheLocalSendWhereverItStands(): void
+    {
+        $relay = $this->addRelay('Relais', 'smtp.relais.test');
+        $this->enable(MailLane::Authentication, [MailProvider::LOCAL_ID, $relay]);
+        $health = new ProviderHealthRepository($this->pdo);
+
+        $refusing = $this->recordingTransport(refuseHosts: ['', 'smtp.relais.test']);
+        for ($i = 0; $i < ProviderHealth::FAILURES_BEFORE_OPEN; $i++) {
+            try {
+                $this->chain($refusing, $health)->deliver($this->message(), MailPurpose::MagicLink);
+            } catch (LaneExhaustedException) {
+                // Expected: nothing was taking messages at that point.
+            }
+        }
+        $this->assertTrue($health->forProvider(MailProvider::LOCAL_ID)->isOpen());
+        $this->assertTrue($health->forProvider($relay)->isOpen());
+
+        $working = $this->recordingTransport();
+        $availability = $this->chain($working, $health)->availability(MailLane::Authentication);
+        $this->assertSame(
+            [MailProvider::LOCAL_ID],
+            array_map(static fn(MailProvider $p): int => $p->id, $availability['candidates'] ?? []),
+            '« Tester une adresse » says the same as the send path.'
+        );
+        $this->chain($working, $health)->deliver($this->message(), MailPurpose::MagicLink);
+
+        $this->assertSame([''], $working->attemptedHosts, 'The local send, never moved to the end for it.');
+    }
+
+    /** A local send put first is tried first, and no relay is touched when it delivers. */
+    public function testALocalSendPutFirstIsTriedFirst(): void
+    {
+        $relay = $this->addRelay('Relais', 'smtp.relais.test');
+        $this->enable(MailLane::Authentication, [MailProvider::LOCAL_ID, $relay]);
+        $transport = $this->recordingTransport();
+
+        $this->chain($transport)->deliver($this->message(), MailPurpose::MagicLink);
+
+        $this->assertSame([''], $transport->attemptedHosts);
+        $this->assertSame(1, $this->counters->totalForProvider(MailProvider::LOCAL_ID));
+    }
+
+    /** A local send put first that fails falls back to the relays behind it, in order. */
+    public function testALocalSendPutFirstThatFailsFallsBackToTheRelays(): void
+    {
+        $relay = $this->addRelay('Relais', 'smtp.relais.test');
+        $this->enable(MailLane::Transactional, [MailProvider::LOCAL_ID, $relay]);
+        $transport = $this->recordingTransport(refuseHosts: ['']);
+
+        $this->chain($transport)->deliver($this->message(), MailPurpose::Ordinary);
+
+        $this->assertSame(['', 'smtp.relais.test'], $transport->attemptedHosts);
+    }
+
     /** A relay that answers is a relay that works, whatever it did before. */
     public function testASuccessClosesTheCircuit(): void
     {

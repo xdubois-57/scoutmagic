@@ -5588,12 +5588,22 @@ are in `MailFailure::RECIPIENT_CODES`.
 longer than the last.
 
 **A lane is never emptied by the breaker.** `withoutOpenCircuits()`
-returns the last candidate when every entry's circuit is open, so the
+returns one candidate when every entry's circuit is open, so the
 chain always tries something. That rule is not a nicety: an
 authentication lane whose providers are all shut out would be a site
 nobody can sign into, produced by the mechanism meant to protect it — and
 the cost of the rule is one attempt against a relay that is probably
 still down.
+
+**The candidate kept is the local send when the lane still has it**
+(issue #2117, maintainer's decision of 26 December 2026), wherever it
+stands, and otherwise the last entry. The local send can now be moved
+anywhere in a lane, first included — the editor's arrows treat it like
+any relay, and keeping it last is advice the page gives, not a rule.
+« The last entry » was the local send only while it could not leave the
+bottom; in a lane that starts with it, the last entry is the relay that
+has been refusing. The chain is never reordered to reach it, and an
+exception (D1) still only reorders what this rule left.
 
 **A message nobody could send is kept rather than lost** (D9, D16, D18,
 `DeferredMailQueue`, `DeferredMailRepository`, `mail_deferred_messages`).
@@ -5643,7 +5653,8 @@ every sender was told their message left, and none of them has. The
 authentication one is the sharpest case there is for routing an alert
 away from e-mail: it fires precisely when nothing on the site can carry a
 message. The lane check deliberately does NOT consult the breaker, for
-the reason above — the chain tries the last entry anyway, so an open
+the reason above — the chain still tries the one candidate D15 keeps
+(the local send if the lane has it, otherwise the last entry), so an open
 circuit is not a missing provider, and counting it as one would raise the
 alarm during exactly the outage the breaker is riding out.
 
@@ -6537,11 +6548,13 @@ asks for the `xn--` form (finding C6).
 **One resolver, on all three lanes, applied after the filtering** (D1).
 `MailTransportChain::preferred()` calls `DomainPreferences::route()` on
 every lane, once `candidates()` has screened it — enabled, configured,
-quota and reserve, then the breaker with its last-candidate rule (D15).
-An exception therefore reorders a vetted list and nothing else: it never
-brings back a relay any of those dropped, a relay it names that is not a
-candidate changes nothing, and a list of one candidate is never
-reordered, so the last candidate stays the last candidate. The three
+quota and reserve, then the breaker with its one-candidate rule (D15:
+the local send if the lane still has it, wherever it stands, otherwise
+the last entry — issue #2117). An exception therefore reorders a vetted
+list and nothing else: it never brings back a relay any of those
+dropped, a relay it names that is not a candidate changes nothing, and a
+list of one candidate is never reordered, so the candidate D15 kept
+stays the one tried. The three
 states of `candidates()` (`null`, `[]`, a list), the suspension and the
 capture all come first and are untouched. The rules are read at most once
 a minute per process (`DomainPreferences::CACHE_SECONDS`), so a mailing
