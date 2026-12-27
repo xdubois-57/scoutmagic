@@ -257,8 +257,8 @@
     }
 
     /**
-     * The server's spelling of a readable name: modified UTF-7 (RFC 3501
-     * §5.1.3), where only what is not printable ASCII is encoded.
+     * The server's spelling of a readable name: modified UTF-7
+     * (RFC 3501 §5.1.3), where only what is not printable ASCII is encoded.
      *
      * @param {string} name
      * @returns {string}
