@@ -82,7 +82,7 @@ describe('passkey-register.js — the shared registration ceremony', () => {
         });
     });
 
-    it.each(['', '   '])('refuses the name « %s » without asking the server anything', async (name) => {
+    it.each(['', '   ', '\u200B\u200C\u200D\u2060'])('refuses the name « %s » without asking the server anything', async (name) => {
         const result = await window.ScoutMagicPasskeys.register(name);
 
         expect(result).toEqual({ status: 'error', message: 'Donnez un nom à cette clé.' });

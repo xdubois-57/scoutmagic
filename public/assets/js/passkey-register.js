@@ -29,6 +29,19 @@
 //   {status: 'error', message}              — anything else
 (function () {
     var MISSING_NAME = 'Donnez un nom à cette clé.';
+    // Something must show: the server's rule (AccountController), so that
+    // the refusal comes before the device's prompt. `trim()` alone keeps
+    // zero-width characters.
+    var VISIBLE = /[\p{L}\p{N}\p{P}\p{S}]/u;
+
+    /**
+     * @param {string|null|undefined} value
+     * @returns {string} the trimmed name, or '' when nothing in it shows
+     */
+    function usableName(value) {
+        var name = (value || '').trim();
+        return VISIBLE.test(name) ? name : '';
+    }
 
     /**
      * The key's name is required in both forms (#2110). Reads it from the
@@ -40,7 +53,7 @@
      * @returns {string} the trimmed name, or '' after marking the field
      */
     function readName(input, errorBox) {
-        var name = (input?.value || '').trim();
+        var name = usableName(input?.value);
         if (name || !input) {
             return name;
         }
@@ -162,7 +175,7 @@
      */
     async function register(deviceLabel) {
         var api = window.ScoutMagicApi;
-        var label = (deviceLabel || '').trim();
+        var label = usableName(deviceLabel);
         if (!label) {
             return { status: 'error', message: MISSING_NAME };
         }
