@@ -115,4 +115,46 @@ final class AttestationsPdfBuilder
 
         return $out;
     }
+
+    /**
+     * A PDF whose objects are given as written: what `build()` cannot say —
+     * images, forms, embedded fonts, annotations, compressed commands.
+     *
+     * Each page is a dictionary's inside, `/Contents` included; `$objects`
+     * are the other objects, by number, from 1000 up so that they never meet
+     * a page's.
+     *
+     * @param list<string>       $pages
+     * @param array<int, string> $objects
+     */
+    public static function buildRaw(array $pages, array $objects): string
+    {
+        $all = [1 => '<< /Type /Catalog /Pages 2 0 R >>'];
+        $kids = [];
+        foreach ($pages as $index => $page) {
+            $kids[] = ($index + 3) . ' 0 R';
+            $all[$index + 3] = '<< /Type /Page /Parent 2 0 R ' . $page . ' >>';
+        }
+        $all[2] = '<< /Type /Pages /MediaBox [0 0 595 842] /Kids [' . implode(' ', $kids) . '] /Count '
+            . count($pages) . ' >>';
+        $all += $objects;
+        ksort($all);
+
+        $pdf = "%PDF-1.4\n";
+        $table = "xref\n0 1\n0000000000 65535 f \n";
+        foreach ($all as $id => $body) {
+            $table .= $id . " 1\n" . sprintf("%010d 00000 n \n", strlen($pdf));
+            $pdf .= $id . " 0 obj\n" . $body . "\nendobj\n";
+        }
+        $start = strlen($pdf);
+
+        return $pdf . $table . "trailer\n<< /Size " . (max(array_keys($all)) + 1)
+            . " /Root 1 0 R >>\nstartxref\n" . $start . "\n%%EOF\n";
+    }
+
+    /** A stream object: its dictionary's inside, and its bytes. */
+    public static function stream(string $bytes, string $entries = ''): string
+    {
+        return '<< ' . $entries . ' /Length ' . strlen($bytes) . " >>\nstream\n" . $bytes . "\nendstream";
+    }
 }

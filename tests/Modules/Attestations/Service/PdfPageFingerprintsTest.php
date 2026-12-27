@@ -1,0 +1,343 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Modules\Attestations\Service;
+
+use Modules\Attestations\Service\PdfPageFingerprints;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use Tests\Modules\Attestations\AttestationsPdfBuilder as Pdf;
+
+/**
+ * What makes two pages « the same page » (issue #2126): all that is drawn,
+ * nothing of the way the file is put together — and no answer when in doubt.
+ */
+class PdfPageFingerprintsTest extends TestCase
+{
+    private const HELVETICA = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+
+    /**
+     * The fingerprints of every page of a file.
+     *
+     * @param list<string>       $pages
+     * @param array<int, string> $objects
+     *
+     * @return list<string|null>
+     */
+    private function fingerprints(array $pages, array $objects): array
+    {
+        $path = (string) tempnam(sys_get_temp_dir(), 'attestations_fingerprint_');
+        file_put_contents($path, Pdf::buildRaw($pages, $objects));
+
+        try {
+            $reader = PdfPageFingerprints::open($path);
+            $this->assertNotNull($reader);
+
+            return array_map(static fn(int $page): ?string => $reader->of($page), range(1, count($pages)));
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    /** One image of four grey points. */
+    private static function image(string $points, string $entries = ''): string
+    {
+        return Pdf::stream($points, '/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 '
+            . '/ColorSpace /DeviceGray ' . $entries);
+    }
+
+    /**
+     * The font of one merged document: its own subset, numbered its own way,
+     * its own drawing of the letters.
+     *
+     * @param array<string, string> $letters code => letter, in hexadecimal
+     */
+    private static function subsetTable(array $letters): string
+    {
+        $lines = '';
+        foreach ($letters as $code => $letter) {
+            $lines .= '<' . $code . '> <' . $letter . ">\n";
+        }
+
+        return Pdf::stream("1 begincodespacerange\n<00> <FF>\nendcodespacerange\n"
+            . count($letters) . " beginbfchar\n" . $lines . "endbfchar\n");
+    }
+
+    public function testTheSamePageBuiltAnotherWayIsTheSamePage(): void
+    {
+        $commands = 'BT /%s 11 Tf 60 800 Td (Organisme de garde) Tj ET q 9 0 0 9 0 0 cm /%s Do Q';
+        $prints = $this->fingerprints(
+            [
+                '/Resources << /Font << /F1 1000 0 R >> /XObject << /Im1 1001 0 R >> >> /Contents 1002 0 R '
+                    . '/StructParents 4',
+                // Other names, another object for each thing, a compressed
+                // stream cut in two, a resource nobody draws, a later date.
+                '/Resources << /Font << /TT7 1010 0 R /Unused 1013 0 R >> /XObject << /X9 1011 0 R >> >> '
+                    . '/Contents [1012 0 R 1014 0 R] /StructParents 9 /LastModified (D:20260101)',
+            ],
+            [
+                1000 => self::HELVETICA,
+                1001 => self::image('abcd'),
+                1002 => Pdf::stream(sprintf($commands, 'F1', 'Im1')),
+                1010 => '<< /BaseFont /Helvetica /Subtype /Type1 /Type /Font /Name /TT7 >>',
+                1011 => self::image('abcd'),
+                1012 => Pdf::stream(
+                    (string) gzcompress('BT  /TT7 11.0 Tf 60 800 Td <4F7267616E69736D65206465206761726465> Tj'),
+                    '/Filter /FlateDecode'
+                ),
+                1013 => '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>',
+                1014 => Pdf::stream('ET q 9 0 0 9 0 0 cm /X9 Do Q'),
+            ]
+        );
+
+        $this->assertNotNull($prints[0]);
+        $this->assertSame($prints[0], $prints[1]);
+    }
+
+    /** @return array<string, array{0: string, 1: array<int, string>}> the second page, and its objects */
+    public static function differentPages(): array
+    {
+        $page = '/Resources << /Font << /F1 1000 0 R >> /XObject << /Im1 1001 0 R >> >> /Contents 1002 0 R';
+        $drawn = 'BT /F1 11 Tf 60 800 Td (Organisme) Tj ET /Im1 Do';
+
+        return [
+            'another image under the same words' => [str_replace('1001', '1011', $page), [1011 => self::image('abcX')]],
+            'an image seen through another mask' => [
+                str_replace('1001', '1011', $page),
+                [1011 => self::image('abcd', '/SMask 1012 0 R'), 1012 => self::image('dcba')],
+            ],
+            'another letter' => [
+                str_replace('1002', '1012', $page),
+                [1012 => Pdf::stream(str_replace('Organisme', 'Organisma', $drawn))],
+            ],
+            'the same words elsewhere on the page' => [
+                str_replace('1002', '1012', $page),
+                [1012 => Pdf::stream(str_replace('60 800', '60 780', $drawn))],
+            ],
+            'one more line drawn' => [
+                str_replace('1002', '1012', $page),
+                [1012 => Pdf::stream($drawn . ' 0 0 m 9 9 l S')],
+            ],
+            'another font' => [
+                str_replace('1000', '1010', $page),
+                [1010 => '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>'],
+            ],
+            'another size of paper' => [$page . ' /MediaBox [0 0 842 595]', []],
+            'a page turned round' => [$page . ' /Rotate 90', []],
+            'a value filled in over the page' => [
+                $page . ' /Annots [<< /Subtype /Widget /Rect [0 0 9 9] /V (39,00) >>]',
+                [],
+            ],
+        ];
+    }
+
+    /** @param array<int, string> $objects */
+    #[DataProvider('differentPages')]
+    public function testAPageThatShowsAnythingElseIsAnotherPage(string $second, array $objects): void
+    {
+        $prints = $this->fingerprints(
+            [
+                '/Resources << /Font << /F1 1000 0 R >> /XObject << /Im1 1001 0 R >> >> /Contents 1002 0 R',
+                $second,
+            ],
+            $objects + [
+                1000 => self::HELVETICA,
+                1001 => self::image('abcd'),
+                1002 => Pdf::stream('BT /F1 11 Tf 60 800 Td (Organisme) Tj ET /Im1 Do'),
+            ]
+        );
+
+        $this->assertNotNull($prints[0]);
+        $this->assertNotNull($prints[1]);
+        $this->assertNotSame($prints[0], $prints[1]);
+    }
+
+    /** A link draws nothing and the cut leaves it out; it may even point at a page. */
+    public function testALinkDoesNotMakeAnotherPage(): void
+    {
+        $page = '/Resources << /Font << /F1 1000 0 R >> >> /Contents 1002 0 R';
+        $prints = $this->fingerprints(
+            [$page, $page . ' /Annots [<< /Subtype /Link /Rect [0 0 9 9] /Dest [3 0 R /Fit] >>]'],
+            [1000 => self::HELVETICA, 1002 => Pdf::stream('BT /F1 11 Tf (Organisme) Tj ET')]
+        );
+
+        $this->assertNotNull($prints[0]);
+        $this->assertSame($prints[0], $prints[1]);
+    }
+
+    /** What a form draws counts, through its own names, at any depth. */
+    public function testAFormIsReadForWhatItDraws(): void
+    {
+        $page = static fn(int $form): string => '/Resources << /XObject << /Fm0 ' . $form . ' 0 R >> >> '
+            . '/Contents 1002 0 R';
+        $form = static fn(string $name, int $image): string => Pdf::stream(
+            '/' . $name . ' Do',
+            '/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << /XObject << /' . $name . ' ' . $image
+                . ' 0 R >> >>'
+        );
+        $prints = $this->fingerprints(
+            [$page(1010), $page(1020), $page(1030)],
+            [
+                1000 => self::image('abcd'),
+                1001 => self::image('abcX'),
+                1002 => Pdf::stream('/Fm0 Do'),
+                1010 => $form('Im0', 1000),
+                1020 => $form('Logo', 1000),
+                1030 => $form('Im0', 1001),
+            ]
+        );
+
+        $this->assertNotNull($prints[0]);
+        $this->assertSame($prints[0], $prints[1]);
+        $this->assertNotSame($prints[0], $prints[2]);
+    }
+
+    /**
+     * What a mail merge does: each document embeds the letters it uses,
+     * numbered in the order it met them. « AB » is written 01 02 in one and
+     * 05 04 in the other.
+     */
+    public function testTheSubsetOfAnEmbeddedFontIsReadLetterByLetter(): void
+    {
+        $page = static fn(int $font, int $contents): string => '/Resources << /Font << /F1 ' . $font
+            . ' 0 R >> >> /Contents ' . $contents . ' 0 R';
+        $font = static fn(string $name, int $table): string => '<< /Type /Font /Subtype /TrueType /BaseFont /'
+            . $name . ' /ToUnicode ' . $table . ' 0 R /FirstChar ' . $table . ' >>';
+        $prints = $this->fingerprints(
+            [$page(1000, 1002), $page(1010, 1012), $page(1010, 1022), $page(1020, 1012)],
+            [
+                1000 => $font('ABCDEF+Arial', 1001),
+                1001 => self::subsetTable(['01' => '0041', '02' => '0042']),
+                1002 => Pdf::stream('BT /F1 11 Tf [<01> -5 <02>] TJ ET'),
+                1010 => $font('GHIJKL+Arial', 1011),
+                1011 => self::subsetTable(['05' => '0041', '04' => '0042']),
+                1012 => Pdf::stream('BT /F1 11 Tf [<05> -5 <04>] TJ ET'),
+                // « AA » in the second document's numbering.
+                1022 => Pdf::stream('BT /F1 11 Tf [<05> -5 <05>] TJ ET'),
+                // The same letters in bold.
+                1020 => $font('GHIJKL+Arial-Bold', 1011),
+            ]
+        );
+
+        $this->assertNotContains(null, $prints);
+        $this->assertSame($prints[0], $prints[1]);
+        $this->assertNotSame($prints[0], $prints[2]);
+        $this->assertNotSame($prints[0], $prints[3]);
+    }
+
+    /** Two-byte codes and ranges, the usual shape of an embedded font. */
+    public function testRangesOfTwoByteCodesAreRead(): void
+    {
+        $table = static fn(string $ranges): string => Pdf::stream(
+            "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n1 beginbfrange\n" . $ranges . "\nendbfrange"
+        );
+        $page = static fn(int $font, int $contents): string => '/Resources << /Font << /F1 ' . $font
+            . ' 0 R >> >> /Contents ' . $contents . ' 0 R';
+        $prints = $this->fingerprints(
+            [$page(1000, 1002), $page(1010, 1012)],
+            [
+                1000 => '<< /Type /Font /Subtype /Type0 /BaseFont /ABCDEF+Arial /ToUnicode 1001 0 R >>',
+                1001 => $table('<0001> <0003> <0041>'),
+                1002 => Pdf::stream('BT /F1 11 Tf <000100020003> Tj ET'),
+                1010 => '<< /Type /Font /Subtype /Type0 /BaseFont /GHIJKL+Arial /ToUnicode 1011 0 R >>',
+                1011 => $table('<0007> <0009> [<0043> <0042> <0041>]'),
+                1012 => Pdf::stream('BT /F1 11 Tf <000900080007> Tj ET'),
+            ]
+        );
+
+        $this->assertNotNull($prints[0]);
+        $this->assertSame($prints[0], $prints[1]);
+    }
+
+    /** The bytes of an image written among the commands are part of the page. */
+    public function testAnImageWrittenAmongTheCommandsCounts(): void
+    {
+        $page = static fn(int $contents): string => '/Resources << >> /Contents ' . $contents . ' 0 R';
+        $image = static fn(string $points): string => Pdf::stream(
+            "q BI /W 2 /H 2 /BPC 8 /CS /G ID " . $points . "\nEI Q"
+        );
+        $prints = $this->fingerprints(
+            [$page(1000), $page(1001), $page(1002)],
+            [1000 => $image('ab(d'), 1001 => $image('ab(d'), 1002 => $image('ab(X')]
+        );
+
+        $this->assertNotNull($prints[0]);
+        $this->assertSame($prints[0], $prints[1]);
+        $this->assertNotSame($prints[0], $prints[2]);
+    }
+
+    /** @return array<string, array{0: string, 1: array<int, string>}> */
+    public static function unreadablePages(): array
+    {
+        $text = Pdf::stream('BT /F1 11 Tf <01> Tj ET');
+        $font = '/Resources << /Font << /F1 1000 0 R >> >> /Contents 1002 0 R';
+        $subset = '<< /Type /Font /Subtype /TrueType /BaseFont /ABCDEF+Arial /ToUnicode 1001 0 R >>';
+
+        return [
+            'no contents' => ['/Resources << >>', []],
+            'contents that are not in the file' => ['/Contents 1999 0 R', []],
+            'a filter this class does not read' => [
+                '/Contents 1000 0 R',
+                [1000 => Pdf::stream('30 20 6D>', '/Filter /ASCIIHexDecode')],
+            ],
+            'commands that inflate without end' => [
+                '/Contents 1000 0 R',
+                [1000 => Pdf::stream((string) gzcompress(str_repeat("0 0 m\n", 1_000_000)), '/Filter /FlateDecode')],
+            ],
+            'a letter the font does not name' => [
+                $font,
+                [1000 => $subset, 1001 => self::subsetTable(['02' => '0042']), 1002 => $text],
+            ],
+            'a letter the font calls unknown' => [
+                $font,
+                [1000 => $subset, 1001 => self::subsetTable(['01' => 'FFFD']), 1002 => $text],
+            ],
+            'text before any font' => ['/Contents 1000 0 R', [1000 => Pdf::stream('BT (Organisme) Tj ET')]],
+            'a form that draws itself' => [
+                '/Resources << /XObject << /Fm0 1000 0 R >> >> /Contents 1002 0 R',
+                [
+                    1000 => Pdf::stream(
+                        '/Fm0 Do',
+                        '/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << /XObject << /Fm0 1000 0 R >> >>'
+                    ),
+                    1002 => Pdf::stream('/Fm0 Do'),
+                ],
+            ],
+            'a note that opens a page' => [
+                '/Contents 1000 0 R /Annots [<< /Subtype /Text /Rect [0 0 9 9] /Dest 3 0 R >>]',
+                [1000 => Pdf::stream('0 0 m 9 9 l S')],
+            ],
+        ];
+    }
+
+    /**
+     * No answer, and the pages after it are still read.
+     *
+     * @param array<int, string> $objects
+     */
+    #[DataProvider('unreadablePages')]
+    public function testAPageItCannotFollowHasNoFingerprint(string $page, array $objects): void
+    {
+        $prints = $this->fingerprints(
+            [$page, '/Contents 1500 0 R'],
+            $objects + [1500 => Pdf::stream('0 0 m 9 9 l S')]
+        );
+
+        $this->assertNull($prints[0]);
+        $this->assertNotNull($prints[1]);
+    }
+
+    public function testAFileThatIsNoPdfGivesNoFingerprint(): void
+    {
+        $path = (string) tempnam(sys_get_temp_dir(), 'attestations_fingerprint_');
+        file_put_contents($path, 'Ceci n\'est pas un PDF.');
+
+        try {
+            $this->assertNull(PdfPageFingerprints::open($path)?->of(1));
+            $this->assertNull(PdfPageFingerprints::open($path . '.absent'));
+        } finally {
+            @unlink($path);
+        }
+    }
+}

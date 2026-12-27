@@ -1,0 +1,552 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Modules\Attestations\Service;
+
+use setasign\Fpdi\PdfParser\PdfParser;
+use setasign\Fpdi\PdfParser\StreamReader;
+use setasign\Fpdi\PdfParser\Type\PdfArray;
+use setasign\Fpdi\PdfParser\Type\PdfBoolean;
+use setasign\Fpdi\PdfParser\Type\PdfDictionary;
+use setasign\Fpdi\PdfParser\Type\PdfHexString;
+use setasign\Fpdi\PdfParser\Type\PdfIndirectObject;
+use setasign\Fpdi\PdfParser\Type\PdfIndirectObjectReference;
+use setasign\Fpdi\PdfParser\Type\PdfName;
+use setasign\Fpdi\PdfParser\Type\PdfNull;
+use setasign\Fpdi\PdfParser\Type\PdfNumeric;
+use setasign\Fpdi\PdfParser\Type\PdfStream;
+use setasign\Fpdi\PdfParser\Type\PdfString;
+use setasign\Fpdi\PdfParser\Type\PdfToken;
+use setasign\Fpdi\PdfParser\Type\PdfType;
+use setasign\Fpdi\PdfReader\PdfReader;
+
+/**
+ * Whether two pages of one PDF show the same thing (issue #2126).
+ *
+ * A fingerprint covers what a page draws and what the cut copies of it: its
+ * size and rotation, every drawing command with its operands, and each
+ * resource those commands use — images byte for byte, colours, patterns,
+ * fonts, nested forms. Pages with one text and another logo, figure or
+ * layout get different fingerprints.
+ *
+ * What is only bookkeeping is left out: object numbers, the names a page
+ * gives its resources, resources it lists and never uses, structure and
+ * modification marks. So is one thing a mail merge changes on every document:
+ * the subset of an embedded font, which holds the letters of that document
+ * and numbers them its own way. Its text is then compared letter by letter,
+ * through the font's own table and under the font's name.
+ *
+ * **The limit that leaves**: the drawing of those letters is not compared. A
+ * font whose table lies about what it draws would pass — it would mislead the
+ * reading of the names just as well.
+ *
+ * **Null is « I cannot tell », never « the same »**: a structure this class
+ * does not follow, a stream too large, a font without a usable table. FPDI's
+ * parser is the one the cut uses, so what it cannot open could not be cut
+ * either.
+ */
+final class PdfPageFingerprints
+{
+    /** What one content stream may inflate to; a page's commands are kilobytes. */
+    private const MAX_CONTENT_BYTES = 2 * 1024 * 1024;
+
+    private const MAX_DEPTH = 40;
+
+    /** Keys that say where an object sits or when it changed, not what it shows. */
+    private const BOOKKEEPING = [
+        'Parent', 'P', 'StructParent', 'StructParents', 'Metadata', 'LastModified', 'PieceInfo', 'NM', 'M',
+        'Length', 'MCID',
+    ];
+
+    /** The resource category the name before each operator belongs to. */
+    private const NAMED_RESOURCES = [
+        'Tf' => 'Font', 'Do' => 'XObject', 'gs' => 'ExtGState', 'cs' => 'ColorSpace', 'CS' => 'ColorSpace',
+        'scn' => 'Pattern', 'SCN' => 'Pattern', 'sh' => 'Shading', 'BDC' => 'Properties', 'DP' => 'Properties',
+    ];
+
+    private PdfReader $reader;
+
+    /** @var array<int, string|null> object number => digest, null while it is being read */
+    private array $digests = [];
+
+    /** @var array<int, string> object number => digest of a form drawn with its own resources */
+    private array $forms = [];
+
+    /** @var array<int, array{0: string, 1: array<string, string>|null, 2: int}> object number => font */
+    private array $fonts = [];
+
+    private function __construct(private PdfParser $parser)
+    {
+        $this->reader = new PdfReader($parser);
+    }
+
+    /** Null when the file cannot be opened: nothing in it can be compared. */
+    public static function open(string $pdfPath): ?self
+    {
+        if (!is_readable($pdfPath)) {
+            return null;
+        }
+
+        try {
+            return new self(new PdfParser(StreamReader::createByFile($pdfPath)));
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** @param int $page 1-based */
+    public function of(int $page): ?string
+    {
+        // An object left half read by a page that failed is no cycle.
+        $this->digests = array_filter($this->digests, is_string(...));
+
+        try {
+            return $this->read($page);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function read(int $number): string
+    {
+        $page = $this->reader->getPage($number);
+        $dictionary = $page->getPageDictionary();
+
+        $parts = [];
+        foreach (['MediaBox', 'CropBox', 'Rotate'] as $key) {
+            $value = $page->getAttribute($key);
+            $parts[] = $key . '=' . ($value === null ? '' : $this->digest($value));
+        }
+        foreach (['UserUnit', 'Group'] as $key) {
+            $parts[] = $key . '=' . $this->digest(PdfDictionary::get($dictionary, $key));
+        }
+        $parts[] = 'Annots=' . $this->annotations(PdfDictionary::get($dictionary, 'Annots'));
+
+        $contents = PdfType::resolve(PdfDictionary::get($dictionary, 'Contents'), $this->parser);
+        $streams = $contents instanceof PdfArray ? $contents->value : [$contents];
+        $commands = '';
+        foreach ($streams as $stream) {
+            $commands .= $this->commandsOf(PdfStream::ensure(PdfType::resolve($stream, $this->parser))) . "\n";
+        }
+
+        $resources = $page->getAttribute('Resources');
+        $parts[] = $this->drawing($commands, $this->dictionary($resources), 0);
+
+        return hash('sha256', implode("\n", $parts));
+    }
+
+    /** What is drawn over the page. A link draws nothing and is not carried into the cut. */
+    private function annotations(PdfType $value): string
+    {
+        $value = PdfType::resolve($value, $this->parser);
+        if ($value instanceof PdfNull) {
+            return '';
+        }
+
+        $digests = [];
+        foreach (PdfArray::ensure($value)->value as $annotation) {
+            $subtype = PdfDictionary::get($this->dictionary($annotation), 'Subtype');
+            if (!$subtype instanceof PdfName || $subtype->value !== 'Link') {
+                $digests[] = $this->digest($annotation);
+            }
+        }
+
+        return implode(',', $digests);
+    }
+
+    private function dictionary(mixed $value): PdfDictionary
+    {
+        $value = $value instanceof PdfType ? PdfType::resolve($value, $this->parser) : null;
+
+        return $value instanceof PdfDictionary ? $value : new PdfDictionary();
+    }
+
+    /** A content stream, inflated within bounds. */
+    private function commandsOf(PdfStream $stream): string
+    {
+        $bytes = (string) $stream->getStream();
+        $filters = array_map(
+            fn(PdfType $filter): PdfType => PdfType::resolve($filter, $this->parser),
+            $this->filtersOf($stream)
+        );
+        foreach ($filters as $filter) {
+            $parameters = PdfType::resolve(PdfDictionary::get($stream->value, 'DecodeParms'), $this->parser);
+            $isPlainFlate = $filter instanceof PdfName
+                && in_array($filter->value, ['FlateDecode', 'Fl'], true)
+                && count($filters) === 1
+                && $parameters instanceof PdfNull;
+            $inflated = $isPlainFlate ? @gzuncompress($bytes, self::MAX_CONTENT_BYTES) : false;
+            if ($inflated === false) {
+                throw new \UnexpectedValueException('A content stream that cannot be read within bounds.');
+            }
+            $bytes = $inflated;
+        }
+        if (strlen($bytes) > self::MAX_CONTENT_BYTES) {
+            throw new \UnexpectedValueException('A content stream larger than a page of commands.');
+        }
+
+        return $bytes;
+    }
+
+    /** @return list<PdfType> */
+    private function filtersOf(PdfStream $stream): array
+    {
+        $value = PdfType::resolve(PdfDictionary::get($stream->value, 'Filter'), $this->parser);
+
+        return match (true) {
+            $value instanceof PdfNull => [],
+            $value instanceof PdfArray => array_values($value->value),
+            default => [$value],
+        };
+    }
+
+    /**
+     * The digest of a sequence of drawing commands, each resource name
+     * replaced by the digest of what it stands for.
+     */
+    private function drawing(string $commands, PdfDictionary $resources, int $depth): string
+    {
+        if ($depth > self::MAX_DEPTH) {
+            throw new \UnexpectedValueException('Forms nested too deep.');
+        }
+        // The bytes of an image written among the commands are not commands:
+        // such a page is compared as it is written, whole.
+        if (preg_match('/(?:^|\s)BI\s/', $commands) === 1) {
+            return hash('sha256', $commands . "\n" . $this->digest($resources));
+        }
+
+        $parser = new PdfParser(StreamReader::createByString($commands . "\n"));
+        $hash = hash_init('sha256');
+        $operands = [];
+        $font = null;
+        $saved = [];
+        while (($value = $parser->readValue()) !== false) {
+            if (!$value instanceof PdfToken) {
+                $operands[] = $value;
+                continue;
+            }
+
+            $operator = $value->value;
+            if ($operator === 'q') {
+                $saved[] = $font;
+            } elseif ($operator === 'Q') {
+                $font = array_pop($saved);
+            } elseif ($operator === 'Tf') {
+                $font = $this->font($operands[0] ?? null, $resources);
+            }
+
+            $written = $this->operands($operator, $operands, $resources, $font, $depth);
+            hash_update($hash, implode(' ', $written) . ' ' . $operator . "\n");
+            $operands = [];
+        }
+
+        return hash_final($hash);
+    }
+
+    /**
+     * @param list<PdfType>                                                $operands
+     * @param array{0: string, 1: array<string, string>|null, 2: int}|null $font
+     *
+     * @return list<string>
+     */
+    private function operands(
+        string $operator,
+        array $operands,
+        PdfDictionary $resources,
+        ?array $font,
+        int $depth
+    ): array {
+        if (in_array($operator, ['Tj', 'TJ', '\'', '"'], true)) {
+            return array_map(fn(PdfType $operand): string => $this->shownText($operand, $font), $operands);
+        }
+
+        $category = self::NAMED_RESOURCES[$operator] ?? null;
+        $written = [];
+        foreach ($operands as $index => $operand) {
+            // The first name of a marked-content command is its tag.
+            $isResource = $category !== null && $operand instanceof PdfName
+                && ($category !== 'Properties' || $index === 1);
+            $written[] = $isResource
+                ? $this->resource($category, $operand, $resources, $font, $depth)
+                : $this->digest($operand);
+        }
+
+        return $written;
+    }
+
+    /** @param array{0: string, 1: array<string, string>|null, 2: int}|null $font */
+    private function resource(
+        string $category,
+        PdfName $name,
+        PdfDictionary $resources,
+        ?array $font,
+        int $depth
+    ): string {
+        if ($category === 'Font') {
+            return (string) ($font[0] ?? '');
+        }
+
+        $value = PdfDictionary::get(
+            $this->dictionary(PdfDictionary::get($resources, $category)),
+            $name->value
+        );
+        $resolved = PdfType::resolve($value, $this->parser);
+        if ($resolved instanceof PdfNull) {
+            // A device colour space, or a name the page never declared.
+            return '/' . $name->value;
+        }
+        if ($category === 'ExtGState' && isset($this->dictionary($resolved)->value['Font'])) {
+            throw new \UnexpectedValueException('A font set by a graphics state.');
+        }
+        $subtype = $category === 'XObject' && $resolved instanceof PdfStream
+            ? PdfDictionary::get($resolved->value, 'Subtype')
+            : null;
+
+        return $resolved instanceof PdfStream && $subtype instanceof PdfName && $subtype->value === 'Form'
+            ? $this->form($value, $resolved, $resources, $depth)
+            : $this->digest($value);
+    }
+
+    private function form(PdfType $reference, PdfStream $form, PdfDictionary $inherited, int $depth): string
+    {
+        // A form without resources of its own draws with its page's, so its
+        // digest is only good for that page.
+        $own = isset($form->value->value['Resources']);
+        $number = $own && $reference instanceof PdfIndirectObjectReference ? (int) $reference->value : null;
+        if ($number !== null && isset($this->forms[$number])) {
+            return $this->forms[$number];
+        }
+
+        $parts = [];
+        foreach (['BBox', 'Matrix', 'Group', 'OC'] as $key) {
+            $parts[] = $this->digest(PdfDictionary::get($form->value, $key));
+        }
+        $parts[] = $this->drawing(
+            $this->commandsOf($form),
+            $own ? $this->dictionary(PdfDictionary::get($form->value, 'Resources')) : $inherited,
+            $depth + 1
+        );
+        $digest = hash('sha256', implode("\n", $parts));
+        if ($number !== null) {
+            $this->forms[$number] = $digest;
+        }
+
+        return $digest;
+    }
+
+    /**
+     * A font as a text command uses it: its digest, and — for the subset of
+     * an embedded font, which differs from one document to the next — the
+     * letter behind each code and the length of a code.
+     *
+     * @return array{0: string, 1: array<string, string>|null, 2: int}
+     */
+    private function font(?PdfType $name, PdfDictionary $resources): array
+    {
+        $fonts = $this->dictionary(PdfDictionary::get($resources, 'Font'));
+        $reference = PdfDictionary::get($fonts, PdfName::ensure($name)->value);
+        $number = $reference instanceof PdfIndirectObjectReference ? (int) $reference->value : null;
+        if ($number !== null && isset($this->fonts[$number])) {
+            return $this->fonts[$number];
+        }
+
+        $dictionary = $this->dictionary($reference);
+        $base = PdfType::resolve(PdfDictionary::get($dictionary, 'BaseFont'), $this->parser);
+        $table = PdfType::resolve(PdfDictionary::get($dictionary, 'ToUnicode'), $this->parser);
+        $isSubset = $base instanceof PdfName && preg_match('/^[A-Z]{6}\+/', $base->value) === 1;
+        if ($isSubset && $table instanceof PdfStream) {
+            [$letters, $length] = self::letters($this->commandsOf($table));
+            $font = [
+                'subset ' . $this->digest(PdfDictionary::get($dictionary, 'Subtype')) . substr($base->value, 7),
+                $letters,
+                $length,
+            ];
+        } else {
+            $font = [$this->digest($reference), null, 1];
+        }
+        if ($number !== null) {
+            $this->fonts[$number] = $font;
+        }
+
+        return $font;
+    }
+
+    /**
+     * A ToUnicode table: the letters (UTF-16, in hexadecimal) behind each
+     * code (in hexadecimal), and how many bytes a code takes.
+     *
+     * @return array{0: array<string, string>, 1: int}
+     */
+    private static function letters(string $table): array
+    {
+        preg_match_all('/begincodespacerange(.*?)endcodespacerange/s', $table, $spaces);
+        preg_match_all('/<\s*([0-9A-Fa-f]+)\s*>/', implode(' ', $spaces[1]), $bounds);
+        $lengths = array_values(array_unique(array_map(strlen(...), $bounds[1])));
+        if (count($lengths) !== 1 || !in_array($lengths[0], [2, 4], true)) {
+            throw new \UnexpectedValueException('A font whose codes have no single length.');
+        }
+        $digits = $lengths[0];
+
+        $letters = [];
+        preg_match_all('/beginbfchar(.*?)endbfchar/s', $table, $blocks);
+        preg_match_all('/<\s*([0-9A-Fa-f]+)\s*>\s*<\s*([0-9A-Fa-f]+)\s*>/', implode(' ', $blocks[1]), $pairs);
+        foreach ($pairs[1] as $index => $code) {
+            $letters[strtoupper($code)] = strtoupper($pairs[2][$index]);
+        }
+
+        preg_match_all('/beginbfrange(.*?)endbfrange/s', $table, $blocks);
+        preg_match_all(
+            '/<\s*([0-9A-Fa-f]+)\s*>\s*<\s*([0-9A-Fa-f]+)\s*>\s*(?:<\s*([0-9A-Fa-f]+)\s*>|\[(.*?)\])/s',
+            implode(' ', $blocks[1]),
+            $ranges,
+            PREG_SET_ORDER
+        );
+        foreach ($ranges as $range) {
+            [$from, $to] = [(int) hexdec($range[1]), (int) hexdec($range[2])];
+            if ($to - $from > 0xFFFF) {
+                throw new \UnexpectedValueException('A range of codes no font has.');
+            }
+            preg_match_all('/<\s*([0-9A-Fa-f]+)\s*>/', $range[4] ?? '', $listed);
+            $first = $range[3];
+            for ($code = $from; $code <= $to; $code++) {
+                $letter = $first !== ''
+                    ? substr($first, 0, -4) . sprintf('%04X', (int) hexdec(substr($first, -4)) + $code - $from)
+                    : ($listed[1][$code - $from] ?? null);
+                if ($letter !== null) {
+                    $letters[sprintf('%0' . $digits . 'X', $code)] = strtoupper($letter);
+                }
+            }
+        }
+
+        // « Unknown », nothing, or a number of the font's own: two different
+        // drawings may share it, so such a code stands for no letter.
+        $letters = array_filter(
+            $letters,
+            static fn(string $letter): bool => preg_match('/^(?:(?!0000|FFFD|E|F[0-8])[0-9A-F]{4})+$/', $letter) === 1
+        );
+
+        return [$letters, intdiv($digits, 2)];
+    }
+
+    /** @param array{0: string, 1: array<string, string>|null, 2: int}|null $font */
+    private function shownText(PdfType $operand, ?array $font): string
+    {
+        if ($operand instanceof PdfArray) {
+            return '[' . implode(' ', array_map(
+                fn(PdfType $item): string => $this->shownText($item, $font),
+                $operand->value
+            )) . ']';
+        }
+        if (!$operand instanceof PdfString && !$operand instanceof PdfHexString) {
+            return $this->digest($operand);
+        }
+        if ($font === null) {
+            throw new \UnexpectedValueException('Text shown before any font is chosen.');
+        }
+
+        $hex = strtoupper(bin2hex(self::bytes($operand)));
+        if ($font[1] === null || $hex === '') {
+            return '(' . $hex . ')';
+        }
+
+        $letters = [];
+        foreach (str_split($hex, $font[2] * 2) as $code) {
+            // A code the table leaves out could draw anything.
+            $letters[] = $font[1][$code] ?? throw new \UnexpectedValueException('A letter the font does not name.');
+        }
+
+        return '(' . implode('.', $letters) . ')';
+    }
+
+    private static function bytes(PdfString|PdfHexString $value): string
+    {
+        if ($value instanceof PdfString) {
+            return PdfString::unescape($value->value);
+        }
+        $hex = (string) preg_replace('/\s+/', '', $value->value);
+
+        return (string) hex2bin(strlen($hex) % 2 === 0 ? $hex : $hex . '0');
+    }
+
+    /**
+     * What a value holds, whatever the object numbers it is spread over.
+     *
+     * Each object is read once for the whole file. One that leads back to
+     * itself, or to a page, says something of its place in the document
+     * rather than of what is drawn: no answer.
+     */
+    private function digest(mixed $value, int $depth = 0): string
+    {
+        if ($depth > self::MAX_DEPTH) {
+            throw new \UnexpectedValueException('Values nested too deep.');
+        }
+        if ($value instanceof PdfIndirectObjectReference) {
+            return $this->digestOfObject((int) $value->value, $depth);
+        }
+        if ($value instanceof PdfIndirectObject) {
+            return $this->digest($value->value, $depth);
+        }
+
+        return match (true) {
+            $value instanceof PdfStream => 'stream ' . $this->digest($value->value, $depth)
+                . hash('sha256', (string) $value->getStream()),
+            $value instanceof PdfDictionary => $this->digestOfDictionary($value, $depth),
+            $value instanceof PdfArray => '[' . implode(' ', array_map(
+                fn(mixed $item): string => $this->digest($item, $depth + 1),
+                $value->value
+            )) . ']',
+            $value instanceof PdfString, $value instanceof PdfHexString => '(' . bin2hex(self::bytes($value)) . ')',
+            $value instanceof PdfName => '/' . PdfName::unescape($value->value),
+            $value instanceof PdfNumeric => (string) round((float) $value->value, 4),
+            $value instanceof PdfBoolean => $value->value ? 'true' : 'false',
+            $value instanceof PdfNull => 'null',
+            default => throw new \UnexpectedValueException('A value of no known kind.'),
+        };
+    }
+
+    private function digestOfObject(int $number, int $depth): string
+    {
+        if (array_key_exists($number, $this->digests)) {
+            return $this->digests[$number]
+                ?? throw new \UnexpectedValueException('An object that leads back to itself.');
+        }
+
+        $this->digests[$number] = null;
+        $object = $this->parser->getIndirectObject($number)->value;
+        $digest = $this->digest($object, $depth + 1);
+        // Whether an optional layer is shown is said elsewhere in the file,
+        // by the layer's own number.
+        $type = $object instanceof PdfDictionary ? PdfDictionary::get($object, 'Type') : null;
+        if ($type instanceof PdfName && in_array($type->value, ['OCG', 'OCMD'], true)) {
+            $digest .= ' layer ' . $number;
+        }
+
+        return $this->digests[$number] = hash('sha256', $digest);
+    }
+
+    private function digestOfDictionary(PdfDictionary $dictionary, int $depth): string
+    {
+        $type = PdfDictionary::get($dictionary, 'Type');
+        $type = $type instanceof PdfName ? $type->value : '';
+        if (in_array($type, ['Page', 'Pages', 'Catalog'], true)) {
+            throw new \UnexpectedValueException('A drawing that refers to a page.');
+        }
+
+        $entries = [];
+        foreach ($dictionary->value as $key => $value) {
+            // `Name` is what an old image or font calls itself on its page.
+            $isLabel = $key === 'Name' && in_array($type, ['XObject', 'Font'], true);
+            if (!$isLabel && !in_array((string) $key, self::BOOKKEEPING, true)) {
+                $entries[(string) $key] = $key . ' ' . $this->digest($value, $depth + 1);
+            }
+        }
+        ksort($entries);
+
+        return '<<' . implode(' ', $entries) . '>>';
+    }
+}

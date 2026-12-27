@@ -21,11 +21,14 @@ final class PdfAnalysis
 {
     /**
      * @param list<ReadAttestation> $attestations in page order
+     * @param int                   $commonPages  pages recognised as printed on every certificate alike,
+     *                                            naming nobody (issue #2126)
      */
     public function __construct(
         public readonly int $pageCount,
         public readonly int $pagesPerDocument,
-        public readonly array $attestations
+        public readonly array $attestations,
+        public readonly int $commonPages = 0
     ) {
     }
 

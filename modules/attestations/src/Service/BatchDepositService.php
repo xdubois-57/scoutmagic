@@ -195,6 +195,7 @@ class BatchDepositService
                 'pages_per_document' => $analysis->pagesPerDocument,
                 'document_count' => count($analysis->attestations),
                 'pending_count' => $analysis->pendingCount(),
+                'common_pages' => $analysis->commonPages,
             ]
         );
 

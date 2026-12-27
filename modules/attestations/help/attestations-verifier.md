@@ -51,7 +51,9 @@ déposer le document, ni destinataire.
 (illisible, sans nom de membre, avec plusieurs noms) ou tout le fichier forme
 une seule attestation. Jamais cochée d'avance, ni par la commande
 d'ensemble : ouvrez le PDF, puis cochez la ligne si tout concerne ce membre.
-Sinon redéposez un fichier corrigé.
+Sinon redéposez un fichier corrigé. Une page générale, strictement identique
+chez au moins trois membres sans nom commun, ne compte pas : le site la
+reconnaît.
 
 Ces lignes restent affichées quel que soit le filtre.
 
