@@ -67,6 +67,29 @@ final class FinanceExportReaderTest extends TestCase
     }
 
     /**
+     * Issue #2159 — a communication the spreadsheet holds as a number comes
+     * back as its digits: never « 1.03195123456E+11 », and no zero the
+     * number dropped is guessed back. A communication written as text, rounded or not, is
+     * kept exactly as written: digits that are gone are never invented.
+     */
+    public function testANumericCommunicationCellIsReadAsItsDigits(): void
+    {
+        $rows = FinanceExportWorkbook::export();
+        $rows[2][6] = 103195123456;        // twelve digits stored as a number
+        $rows[3][6] = 12345678939;         // « 012345678939 » without its zero
+        $rows[4][6] = '1,03195E+11';       // already rounded, as text
+        $rows[] = ['2026-01389', 46360, FinanceExportWorkbook::ACCOUNT, 5, null, 'X', 12345678901, 'VIREMENT',
+            '2026-2027', 'Cotisations', 'x'];
+
+        $lines = $this->convert($rows);
+
+        $this->assertSame('103195123456', $lines[1]['communication']);
+        $this->assertSame('12345678939', $lines[2]['communication'], 'no zero guessed back');
+        $this->assertSame('1,03195E+11', $lines[3]['communication']);
+        $this->assertSame('12345678901', $lines[4]['communication']);
+    }
+
+    /**
      * The example the format document points exporters at
      * (docs/formats/data-migration/finance-movement-notes.md § 6) is this
      * test's workbook, written by FinanceExportWorkbook::write(): it reads

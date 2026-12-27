@@ -187,7 +187,7 @@ class CampaignController extends AbstractController
                 'filter' => $filter,
                 'reminder_available' => $this->reminderService->isAvailable(),
                 'scout_year' => $this->scoutYearLabel($campaign->scoutYearId),
-                'account' => $this->financeService->getAccount($campaign->accountId),
+                'account' => $this->labelled($this->financeService->getAccount($campaign->accountId)),
             ]
         );
     }
@@ -589,5 +589,11 @@ class CampaignController extends AbstractController
         }
 
         return '';
+    }
+
+    /** The account with its section's current name, for its label (issue #2159). */
+    private function labelled(?Account $account): ?Account
+    {
+        return $account === null ? null : $this->financeService->withSectionNames([$account])[0];
     }
 }

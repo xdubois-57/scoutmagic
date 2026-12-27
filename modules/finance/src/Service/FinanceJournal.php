@@ -89,6 +89,8 @@ class FinanceJournal
         $refusedStatus = [];
         $redated = [];
         $redatedLines = [];
+        $labelsRepaired = [];
+        $labelsToCheck = [];
         $openingsAdjusted = [];
         $balanceGaps = [];
         foreach ($result->accounts as $outcome) {
@@ -100,6 +102,9 @@ class FinanceJournal
             $refusedStatus[$outcome->account->id] =
                 count($outcome->unimported) - $withoutReference[$outcome->account->id];
             $redated[$outcome->account->id] = $outcome->linesRedated;
+            // Counts only: the labels are bank data (issue #2159).
+            $labelsRepaired[$outcome->account->id] = $outcome->labelsRepaired;
+            $labelsToCheck[$outcome->account->id] = $outcome->labelsToCheck;
             if ($outcome->balanceDiscrepancy !== null) {
                 $balanceGaps[$outcome->account->id] = (int) round($outcome->balanceDiscrepancy * 100);
             }
@@ -109,6 +114,8 @@ class FinanceJournal
         }
         $withoutReference = array_filter($withoutReference);
         $redated = array_filter($redated);
+        $labelsRepaired = array_filter($labelsRepaired);
+        $labelsToCheck = array_filter($labelsToCheck);
         $refusedStatus = array_filter($refusedStatus);
 
         $this->write(
@@ -120,14 +127,17 @@ class FinanceJournal
                 sprintf(
                     'Extrait bancaire importé : %d compte(s) alimenté(s), %d ligne(s) nouvelle(s), '
                     . '%d déjà présente(s), %d compte(s) écarté(s), %d ligne(s) ignorée(s) sans référence, '
-                    . '%d au statut autre que « Accepté », %d ligne(s) déjà présente(s) dont la date a changé',
+                    . '%d au statut autre que « Accepté », %d ligne(s) déjà présente(s) dont la date a changé, '
+                    . '%d libellé(s) arrondi(s) réparé(s), %d à vérifier',
                     count($result->accounts),
                     $result->linesNew(),
                     $result->linesDuplicate(),
                     count($result->skipped),
                     array_sum($withoutReference),
                     array_sum($refusedStatus),
-                    array_sum($redated)
+                    array_sum($redated),
+                    array_sum($labelsRepaired),
+                    array_sum($labelsToCheck)
                 ),
                 [
                     'import_id' => $importId,
@@ -142,6 +152,8 @@ class FinanceJournal
                     'lines_refused_status' => $refusedStatus,
                     'lines_redated' => $redated,
                     'redated_lines' => $redatedLines,
+                    'labels_repaired' => $labelsRepaired,
+                    'labels_to_check' => $labelsToCheck,
                     'opening_balance_adjusted' => $openingsAdjusted,
                     // Cents between the balance given and the one calculated.
                     'balance_gap_cents' => $balanceGaps,

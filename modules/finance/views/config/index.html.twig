@@ -51,7 +51,7 @@
                     <label class="form-label small" for="danger-movements-account">Compte</label>
                     <select class="form-select form-select-sm" id="danger-movements-account">
                         {% for account in accounts %}
-                            <option value="{{ account.id }}">{{ account.name }}</option>
+                            <option value="{{ account.id }}">{{ account.label }}</option>
                         {% endfor %}
                     </select>
                 </div>

@@ -15,6 +15,7 @@ use Core\Service\DateInput;
 use Modules\Finance\Api\FinanceException;
 use Modules\Finance\Parser\BankStatementParserFactory;
 use Modules\Finance\Parser\ClosingBalance;
+use Modules\Finance\Parser\SpreadsheetRounding;
 use Modules\Finance\Parser\StatementLine;
 use Modules\Finance\Parser\UnimportedLine;
 use Modules\Finance\Repository\Account;
@@ -210,7 +211,9 @@ class ImportService
             }
 
             $outcomes = [];
-            foreach ($written as [$account, $statementImportId, $discrepancy, $unimported, $redated, $adjustments]) {
+            foreach ($written as [
+                $account, $statementImportId, $discrepancy, $unimported, $redated, $adjustments, $repaired, $toCheck,
+            ]) {
                 $statementImport = $this->statementImportRepository->findById($statementImportId);
                 \assert($statementImport !== null);
                 $outcomes[] = new AccountImportOutcome(
@@ -220,7 +223,9 @@ class ImportService
                     $unimported,
                     count($redated),
                     $adjustments,
-                    $redated
+                    $redated,
+                    $repaired,
+                    $toCheck
                 );
             }
 
@@ -328,10 +333,11 @@ class ImportService
      * @return array{
      *     0: Account, 1: int, 2: ?float, 3: list<UnimportedLine>,
      *     4: list<array{id: int, from: string, to: string, amount: float}>,
-     *     5: list<array{date: string, amount: float}>
+     *     5: list<array{date: string, amount: float}>, 6: int, 7: int
      * } the account, its statement import id, its balance discrepancy, its
      *         lines left out, the known ones that changed date and what that
-     *         moved in the balances typed before
+     *         moved in the balances typed before, the rounded labels
+     *         repaired and the ones left to check (issue #2159)
      */
     private function importAccountLines(
         Account $account,
@@ -345,6 +351,8 @@ class ImportService
     ): array {
         $linesNew = 0;
         $linesDuplicate = 0;
+        $labelsRepaired = 0;
+        $labelsToCheck = 0;
         $latestDate = null;
         /** @var list<array{id: int, from: string, to: string, amount: float}> $redated */
         $redated = [];
@@ -386,6 +394,15 @@ class ImportService
                 $linesNew++;
             } else {
                 $linesDuplicate++;
+                // A label a spreadsheet rounded, imported before such files
+                // were refused (issue #2159): the bank's original repairs it
+                // when its digits round to what was kept — the same payment,
+                // the first line of its reference. Any other label stays.
+                if (!isset($seen[$line->bankReference]) && self::isSamePayment($known, $line)) {
+                    $repair = $this->repairRoundedLabel($known->id, $line->label);
+                    $labelsRepaired += (int) ($repair === true);
+                    $labelsToCheck += (int) ($repair === false);
+                }
                 // The bank corrected its day (issue #2073). One reference
                 // twice in a file answers with its first line only, or each
                 // import would swing the date between the two. A different
@@ -489,7 +506,28 @@ class ImportService
             $unimported,
             $redated,
             $typedAdjustments,
+            $labelsRepaired,
+            $labelsToCheck,
         ];
+    }
+
+    /**
+     * True when the movement's rounded label was replaced by the file's,
+     * false when it is rounded but the file's does not round to it (left
+     * as it is, to be checked), null when there was nothing to repair.
+     */
+    private function repairRoundedLabel(int $id, string $label): ?bool
+    {
+        $stored = $this->transactionRepository->lockLabel($id);
+        if ($stored === null || !SpreadsheetRounding::isRounded($stored)) {
+            return null;
+        }
+        if (!SpreadsheetRounding::isRoundingOf($stored, trim($label))) {
+            return false;
+        }
+        $this->transactionRepository->repairLabel($id, trim($label));
+
+        return true;
     }
 
     /**

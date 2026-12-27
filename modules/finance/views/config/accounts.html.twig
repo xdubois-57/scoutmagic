@@ -41,7 +41,7 @@
                 {% for account in accounts %}
                     <tr>
                         <td>
-                            {{ account.name }}
+                            {{ account.label }}
                             {% if account.isDefault %}<span class="badge text-bg-light border">Par défaut</span>{% endif %}
                         </td>
                         <td>{{ account_types[account.accountType] ?? account.accountType }}</td>

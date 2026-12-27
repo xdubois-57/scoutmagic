@@ -318,6 +318,26 @@ final class FinanceExportReader
     }
 
     /**
+     * A communication the spreadsheet stored as a number (issue #2159): its
+     * digits, never a float's « 1.03195123456E+11 ». A leading zero the
+     * number dropped is not put back — a free communication of digits is
+     * as likely as a structured one — and it needs no putting back: the
+     * movements are told apart by the bank text containing these digits.
+     * Anything else, a text cell included, is kept exactly as written.
+     */
+    private static function communication(mixed $value, string $text): string
+    {
+        if (is_float($value) && is_finite($value) && floor($value) === $value && abs($value) < 1e15) {
+            $value = (int) $value;
+        }
+        if (!is_int($value) || $value < 0) {
+            return $text;
+        }
+
+        return (string) $value;
+    }
+
+    /**
      * @param array<int, mixed> $cells
      * @param array<string, int> $columns
      * @return array<string, mixed>
@@ -341,7 +361,10 @@ final class FinanceExportReader
             'date' => self::date($cell(self::COLUMN_DATE)),
             'cents' => self::cents($cell(self::COLUMN_AMOUNT)),
             'counterparty' => $iban(self::COLUMN_COUNTERPARTY),
-            'communication' => $text(self::COLUMN_COMMUNICATION),
+            'communication' => self::communication(
+                $cell(self::COLUMN_COMMUNICATION),
+                $text(self::COLUMN_COMMUNICATION)
+            ),
             'category' => $text(self::COLUMN_CATEGORY),
             'comment' => $text(self::COLUMN_COMMENT),
             'unreadable' => null,

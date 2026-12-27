@@ -28,6 +28,10 @@ use Modules\Finance\Repository\StatementImport;
  * and $typedAdjustments what that moved into (or out of) each balance typed
  * by hand, with its date — empty when nothing crossed one. $redatedLines
  * names each of those lines, with its date before and after (issue #2101).
+ *
+ * $labelsRepaired counts the lines already known whose label a spreadsheet
+ * had rounded and the file gave back exactly; $labelsToCheck the ones still
+ * rounded because the file's label does not round to it (issue #2159).
  */
 final class AccountImportOutcome
 {
@@ -43,7 +47,9 @@ final class AccountImportOutcome
         public readonly array $unimported = [],
         public readonly int $linesRedated = 0,
         public readonly array $typedAdjustments = [],
-        public readonly array $redatedLines = []
+        public readonly array $redatedLines = [],
+        public readonly int $labelsRepaired = 0,
+        public readonly int $labelsToCheck = 0
     ) {
     }
 

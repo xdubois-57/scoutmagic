@@ -46,7 +46,7 @@
         {% for outcome in result.accounts %}
             {% set import = outcome.statementImport %}
             <section class="border rounded-3 p-3 mb-3">
-                <h2 class="h6 mb-2">{{ outcome.account.name }}</h2>
+                <h2 class="h6 mb-2">{{ account_labels[outcome.account.id] ?? outcome.account.name }}</h2>
                 <p class="mb-2">
                     {{ import.linesTotal }} ligne(s) lue(s), {{ import.linesNew }} nouvelle(s),
                     {{ import.linesDuplicate }} déjà présente(s) (ignorée(s)).
@@ -93,6 +93,26 @@
                             {{ adjustment.amount > 0 ? '+' : '' }}{{ adjustment.amount|money }} en conséquence.
                         {% endfor %}
                     </p>
+                {% endif %}
+                {% if outcome.labelsRepaired > 0 %}
+                    <p class="small text-body-secondary mb-2">
+                        {% if outcome.labelsRepaired == 1 %}
+                            1 ligne déjà présente avait un libellé arrondi par un tableur : il a été remplacé par celui de la banque.
+                        {% else %}
+                            {{ outcome.labelsRepaired }} lignes déjà présentes avaient un libellé arrondi par un tableur : il a été remplacé par celui de la banque.
+                        {% endif %}
+                        Les commentaires et les choix faits à la main n'ont pas changé ; comme à chaque import, ce libellé exact peut rapprocher une créance ou un reçu, et donner sa catégorie.
+                    </p>
+                {% endif %}
+                {% if outcome.labelsToCheck > 0 %}
+                    <div class="alert alert-warning mb-2">
+                        {% if outcome.labelsToCheck == 1 %}
+                            1 ligne déjà présente garde un libellé arrondi par un tableur : celui du fichier ne lui correspond pas.
+                        {% else %}
+                            {{ outcome.labelsToCheck }} lignes déjà présentes gardent un libellé arrondi par un tableur : celui du fichier ne leur correspond pas.
+                        {% endif %}
+                        Vérifiez-les dans les mouvements, sans rien réparer à la main.
+                    </div>
                 {% endif %}
                 {% if outcome.balanceDiscrepancy is not null %}
                     <div class="alert alert-warning mb-2">
