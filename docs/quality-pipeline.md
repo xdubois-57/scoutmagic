@@ -291,8 +291,9 @@ with headless Chromium. It exists to catch what PHPUnit structurally cannot:
 Two tiers, `full` a strict superset of `confidence`:
 
 - `npm run e2e` — the confidence tier, every scenario not tagged `@full`. CI
-  runs this on every push. Budget: about 32 minutes of tests when it was
-  split (2026-12-27), so about 11 in each of its three CI parts; see below.
+  runs this on every push. About 32 minutes of tests when it was split
+  (2026-12-27); its three CI jobs then took 8, 15 and 17 minutes, set-up
+  and coverage included. The bound is per part; see below.
 - `npm run e2e:full` — everything, including the per-module boot matrix.
   The release workflow's evidence run does this (`checks.yml`,
   `evidence: true`); it is the release standard, not the push standard.
@@ -309,8 +310,9 @@ with its own database and server, so `workers: 1` still holds inside it;
 `Checks / End-to-end report` then makes one `coverage-e2e.xml` and, on a
 release, one Playwright report of them (`scripts/e2e-merge-parts.sh`, which
 refuses a report holding fewer tests than the suite). A part is bounded at
-40 minutes: when one nears it, add a part in `checks.yml` instead of raising
-the bound. `tests/Architecture/E2ePartsAreCompleteTest.php` fails when the
+40 minutes: when one nears it, look first for a scenario that got slow or
+belongs in `full`, then add a part in `checks.yml`, instead of raising the
+bound. `tests/Architecture/E2ePartsAreCompleteTest.php` fails when the
 list of parts has a hole. **A spec file may not rely on what another file
 left behind**: where the suite is cut moves with every scenario added.
 
