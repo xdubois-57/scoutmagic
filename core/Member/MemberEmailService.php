@@ -223,7 +223,10 @@ class MemberEmailService
      * Member page listing: the Desk address first (synthesized as a
      * virtual, always-'valid' row — id 0 — when it has no status-override
      * row of its own yet), then every
-     * 'manual' secondary address, most recent first. A stale 'desk'-
+     * 'manual' secondary address, most recent first. A `manual` row at the
+     * Desk address is not listed a second time: it is that first line
+     * (asDeskAddress(), issue #2143), and one at the member's current Desk
+     * address is not listed on a past year's record either. A stale 'desk'-
      * sourced row left over from an address Desk no longer imports for
      * this member is never shown here, since it matches neither
      * $deskEmail's blind index nor source 'manual' — and it grants
@@ -237,12 +240,21 @@ class MemberEmailService
         $rows = [];
 
         if ($deskEmail !== null && $deskEmail !== '') {
-            $deskOverride = $this->repository->findByMemberAndEmail($memberId, $deskEmail);
-            $rows[] = $deskOverride ?? $this->virtualDeskRow($memberId, $deskEmail);
+            $override = $this->repository->findByMemberAndEmail($memberId, $deskEmail);
+            // A row still waiting for a confirmation says nothing about an
+            // address Desk vouches for: the line is the one of no row at all.
+            $rows[] = $override === null || $override->isPending()
+                ? $this->virtualDeskRow($memberId, $deskEmail)
+                : $this->asDeskAddress($override);
         }
 
+        $shownAsDesk = $deskEmail !== null && $deskEmail !== ''
+            ? $deskEmail
+            : $this->memberService->currentDeskEmailOf($memberId);
         foreach ($this->repository->findByMember($memberId) as $row) {
-            if ($row->source === MemberEmail::SOURCE_MANUAL) {
+            if ($row->source === MemberEmail::SOURCE_MANUAL
+                && !MemberService::isSameDeskAddress($row->email, $shownAsDesk)
+            ) {
                 $rows[] = $row;
             }
         }
@@ -252,37 +264,42 @@ class MemberEmailService
 
     /**
      * @throws MemberEmailException on an invalid address (format or —
-     *         module addendum, "limit typos" — an unresolvable domain)
+     *         module addendum, "limit typos" — an unresolvable domain), or
+     *         on the member's own Desk address
      * @throws MailException on a confirmation-send failure (the row is
      *         still created/kept either way — "Renvoyer" lets the member
      *         retry)
      */
-    public function addEmail(int $memberId, string $rawEmail, ?int $actorId): MemberEmail
+    public function addEmail(int $memberId, string $rawEmail, ?int $actorId): MemberEmailAddition
     {
         $normalized = strtolower(trim($rawEmail));
         if (filter_var($normalized, FILTER_VALIDATE_EMAIL) === false) {
             throw new MemberEmailException('Adresse email invalide.');
         }
 
+        // The Desk address is the member's by right, whether or not a row
+        // exists for it — most members have none (issue #2143).
+        $deskEmail = $this->memberService->currentDeskEmailOf($memberId);
         $existing = $this->repository->findByMemberAndEmail($memberId, $normalized);
+        if (MemberService::isSameDeskAddress($normalized, $deskEmail)
+            || $existing?->source === MemberEmail::SOURCE_DESK
+        ) {
+            throw new MemberEmailException("C'est déjà votre adresse importée depuis Desk.");
+        }
         if ($existing !== null) {
-            if ($existing->source === MemberEmail::SOURCE_DESK) {
-                throw new MemberEmailException("C'est déjà votre adresse importée depuis Desk.");
-            }
-            if ($existing->isPending() && $this->isCooldownElapsed($existing)) {
-                $this->claimConfirmation($memberId, $actorId);
-                $this->regenerateAndSendConfirmation($existing, $actorId);
-            }
-            return $existing;
+            return $this->addExisting($existing, $actorId);
         }
 
         // Only genuinely new addresses reach here (the $existing branch above
         // already handled a repeat of the same one), so cap the number a
         // member may accumulate before another confirmation email is sent
         // (audit M15).
+        // A row at the Desk address is shown as that address, with no button
+        // to remove it, so it takes no place under the cap.
         $manualCount = count(array_filter(
             $this->repository->findByMember($memberId),
             static fn(MemberEmail $email) => $email->source === MemberEmail::SOURCE_MANUAL
+                && !MemberService::isSameDeskAddress($email->email, $deskEmail)
         ));
         if ($manualCount >= self::MAX_MANUAL_EMAILS) {
             throw new MemberEmailException('Vous avez atteint le nombre maximum d\'adresses email secondaires.');
@@ -346,7 +363,32 @@ class MemberEmailService
 
         $this->sendConfirmationEmail($created->id, $memberId, $normalized, $rawToken, $actorId);
 
-        return $created;
+        return new MemberEmailAddition($created, MemberEmailAdditionOutcome::Added);
+    }
+
+    /**
+     * addEmail() on an address the record already carries: a pending one is
+     * sent its confirmation again once the cooldown allows it, and nothing
+     * else leaves.
+     */
+    private function addExisting(MemberEmail $existing, ?int $actorId): MemberEmailAddition
+    {
+        if (!$existing->isPending()) {
+            return new MemberEmailAddition(
+                $existing,
+                $existing->isInactive()
+                    ? MemberEmailAdditionOutcome::Deactivated
+                    : MemberEmailAdditionOutcome::AlreadyConfirmed
+            );
+        }
+        if (!$this->isCooldownElapsed($existing)) {
+            return new MemberEmailAddition($existing, MemberEmailAdditionOutcome::AwaitingConfirmation);
+        }
+
+        $this->claimConfirmation($existing->memberId, $actorId);
+        $this->regenerateAndSendConfirmation($existing, $actorId);
+
+        return new MemberEmailAddition($existing, MemberEmailAdditionOutcome::ConfirmationResent);
     }
 
     /**
@@ -713,15 +755,19 @@ class MemberEmailService
     {
         $addresses = [];
 
+        $deskRowId = null;
         if ($deskEmail !== null && $deskEmail !== '') {
-            $deskRow = $this->repository->findOrCreateDeskOverride($memberId, $deskEmail);
+            $deskRow = $this->asDeskAddress($this->repository->findOrCreateDeskOverride($memberId, $deskEmail));
+            $deskRowId = $deskRow->id;
             if ($deskRow->isValid()) {
                 $addresses[] = $deskRow;
             }
         }
 
         foreach ($this->repository->findValidByMember($memberId) as $row) {
-            $addresses[] = $row;
+            if ($row->id !== $deskRowId) {
+                $addresses[] = $row;
+            }
         }
 
         return $addresses;
@@ -795,6 +841,36 @@ class MemberEmailService
         } else {
             $notify();
         }
+    }
+
+    /**
+     * The row standing at the member's Desk address, read as that imported
+     * address (issue #2143). It can be a `manual` one — the address typed by
+     * hand before addEmail() refused it, or a secondary address a later
+     * import made the Desk one — and a confirmation that one is still
+     * waiting for holds nothing back: Desk already vouches for the address.
+     * A deactivated row stays deactivated. Nothing is written: should Desk
+     * change the address again, the row is a secondary address as before.
+     */
+    private function asDeskAddress(MemberEmail $row): MemberEmail
+    {
+        if ($row->isDeskSourced()) {
+            return $row;
+        }
+
+        return new MemberEmail(
+            id: $row->id,
+            memberId: $row->memberId,
+            email: $row->email,
+            source: MemberEmail::SOURCE_DESK,
+            status: $row->isPending() ? MemberEmail::STATUS_VALID : $row->status,
+            confirmationTokenHash: null,
+            confirmationExpiresAt: null,
+            lastConfirmationSentAt: null,
+            confirmedAt: $row->confirmedAt,
+            deactivatedAt: $row->deactivatedAt,
+            createdAt: $row->createdAt
+        );
     }
 
     private function virtualDeskRow(int $memberId, string $deskEmail): MemberEmail
@@ -1051,7 +1127,11 @@ class MemberEmailService
     private function requireProvenOwnRow(int $memberId, int $emailId): MemberEmail
     {
         $row = $this->requireOwnRow($memberId, $emailId);
-        if (!$this->controlIsProven($row)) {
+        // A row at the member's current Desk address is proven by Desk's own
+        // word, whoever typed it (issue #2143).
+        if (!$this->controlIsProven($row)
+            && !MemberService::isSameDeskAddress($row->email, $this->memberService->currentDeskEmailOf($memberId))
+        ) {
             // Deliberately the same wording as an id that belongs to
             // nobody: « confirmez d'abord cette adresse » would answer,
             // to whoever asked, that the address exists elsewhere on the

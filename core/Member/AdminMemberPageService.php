@@ -361,7 +361,11 @@ class AdminMemberPageService
             // Desk half of the page — listing it again under « Adresses
             // secondaires » would say the member added an address they
             // never touched.
-            if ($memberEmail->source !== MemberEmail::SOURCE_MANUAL) {
+            // Nor a `manual` row at that same address: it is the Desk line
+            // (issue #2143).
+            if ($memberEmail->source !== MemberEmail::SOURCE_MANUAL
+                || MemberService::isSameDeskAddress($memberEmail->email, $profile->email)
+            ) {
                 continue;
             }
             $state = $this->memberEmailService?->bounceFor($memberEmail);

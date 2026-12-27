@@ -505,8 +505,9 @@ class MassMailServiceTest extends TestCase
 
     /**
      * The estimate reads a member's Desk address the way the freeze does:
-     * group-mail suppression, inactive rows and unconfirmed addresses
-     * are all excluded independently of the login permission.
+     * group-mail suppression and inactive rows exclude it independently of
+     * the login permission, and a pending `manual` row standing there does
+     * not (issue #2143).
      */
     public function testTheEstimateReadsADeskAddressLikeTheSend(): void
     {
@@ -521,13 +522,14 @@ class MassMailServiceTest extends TestCase
         $this->assertSame(0, $this->service->estimateRecipientCount($email->id)['count'], 'Inactif');
 
         // A manual row the member added at their Desk address and never
-        // confirmed is the row the freeze takes for it, whatever its source.
+        // confirmed is the row the freeze takes for it, and holds nothing
+        // back: Desk vouches for the address.
         $pending = $this->createMemberWithEmail('attente@test.be');
         $memberEmails->create(
             $pending, 'attente@test.be', MemberEmail::SOURCE_MANUAL, MemberEmail::STATUS_PENDING, null, null
         );
         $estimate = $this->service->estimateRecipientCount($email->id);
-        $this->assertSame(0, $estimate['count'], 'Pending manual row at the Desk address');
+        $this->assertSame(1, $estimate['count'], 'Pending manual row at the Desk address');
         $this->assertSame(3, $estimate['members']);
 
         $this->service->moveToTest($email->id, null);
