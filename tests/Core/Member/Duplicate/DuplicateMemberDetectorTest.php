@@ -144,6 +144,30 @@ class DuplicateMemberDetectorTest extends TestCase
         $this->assertCount(2, $this->repository->findPending());
     }
 
+    /** Only the unique index is forgiven, even when the pair is there. */
+    public function testAnyOtherWriteErrorStopsTheSearch(): void
+    {
+        $this->createMember('T001', $this->lastYear, 'Grosjean', 'Pierre', '2010-04-12');
+        $this->createMember('T900', $this->thisYear, 'Grosjean', 'Pierre', '2010-04-12');
+        $failing = new class ($this->pdo, $this->encryption) extends DuplicateMemberRepository {
+            private int $asked = 0;
+
+            public function hasPair(int $keptMemberId, int $duplicateMemberId): bool
+            {
+                return $this->asked++ > 0;
+            }
+
+            public function recordCandidate(int $keptMemberId, int $duplicateMemberId, bool $sameAddress): int
+            {
+                throw new \PDOException('disk full');
+            }
+        };
+
+        $this->expectException(\PDOException::class);
+        $this->expectExceptionMessage('disk full');
+        (new DuplicateMemberDetector($failing))->detectAll();
+    }
+
     public function testSpellingAndCaseDifferencesDoNotHideADuplicate(): void
     {
         $this->createMember('T001', $this->lastYear, 'Grosjean', 'Pierre', '2010-04-12');

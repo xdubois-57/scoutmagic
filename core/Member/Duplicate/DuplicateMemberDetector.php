@@ -130,7 +130,7 @@ class DuplicateMemberDetector
         } catch (\PDOException $e) {
             // An import recording the same pair meanwhile — it takes no
             // lock — hits the unique index: already proposed, carry on.
-            if (!$this->repository->hasPair($keptMemberId, $duplicateMemberId)) {
+            if ($e->getCode() !== '23000' || !$this->repository->hasPair($keptMemberId, $duplicateMemberId)) {
                 throw $e;
             }
 
