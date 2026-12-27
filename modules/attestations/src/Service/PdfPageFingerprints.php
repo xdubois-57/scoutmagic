@@ -569,7 +569,8 @@ final class PdfPageFingerprints
     private function widthsByNumber(array $items): PdfCodeRanges
     {
         $widths = new PdfCodeRanges();
-        for ($index = 0; $index + 1 < count($items);) {
+        $index = 0;
+        while ($index + 1 < count($items)) {
             $first = (int) PdfNumeric::ensure(PdfType::resolve($items[$index], $this->parser))->value;
             $next = PdfType::resolve($items[$index + 1], $this->parser);
             if ($next instanceof PdfArray) {
