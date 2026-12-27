@@ -2096,7 +2096,11 @@ function e2eFoldCoverage(string $coverageDir, string $outputPath): bool
 {
     ['lines' => $lines, 'fragments' => $fragments] = e2eReadCoverageFragments($coverageDir);
     if ($lines === []) {
-        fwrite(STDERR, "E2E coverage: no readable fragment in {$coverageDir} — was the server started with the collector?\n");
+        fwrite(
+            STDERR,
+            "E2E coverage: no readable fragment in {$coverageDir} — "
+            . "was the server started with the collector?\n"
+        );
 
         return false;
     }
@@ -2144,7 +2148,11 @@ function e2eMergeCoverage(string $repoRoot, string $coverageDir, string $outputP
 
     ['lines' => $lines, 'fragments' => $fragments] = e2eReadCoverageFragments($coverageDir);
     if ($lines === []) {
-        fwrite(STDERR, "E2E coverage: no readable fragment in {$coverageDir} — was the server started with the collector?\n");
+        fwrite(
+            STDERR,
+            "E2E coverage: no readable fragment in {$coverageDir} — "
+            . "was the server started with the collector?\n"
+        );
 
         return false;
     }
