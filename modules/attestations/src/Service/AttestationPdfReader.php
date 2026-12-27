@@ -82,8 +82,12 @@ class AttestationPdfReader
      */
     private const UNRELATED_MEMBERS = 3;
 
-    /** How many words a member's name is looked for in, inside a sentence. */
-    private const MAX_NAME_WORDS = 6;
+    /**
+     * How many holders of a page are compared three by three: more than
+     * enough to find three strangers, and a bound on the work when a whole
+     * unit shares its names.
+     */
+    private const MAX_HOLDERS = 100;
 
     /** The words of a surname two families share without being related. */
     private const NAME_PARTICLES = ['de', 'du', 'des', 'van', 'von', 'der', 'den', 'le', 'la', 'd'];
@@ -294,8 +298,9 @@ class AttestationPdfReader
                     continue;
                 }
                 $byText[hash('sha256', implode("\n", $fields))][] = $page;
-                if ($read->matchedMemberId() !== null) {
-                    $holders[$page] = (string) $read->readName;
+                $member = $read->matchedMemberId();
+                if ($member !== null) {
+                    $holders[$page] = [$member, self::wordsOfAName((string) $read->readName)];
                 }
             }
         }
@@ -329,27 +334,53 @@ class AttestationPdfReader
         return $common;
     }
 
+    /** @return array<string, true> the words that tell a family, particles left out */
+    private static function wordsOfAName(string $name): array
+    {
+        $words = array_diff(explode(' ', TextNormalizerService::fold($name)), self::NAME_PARTICLES, ['']);
+
+        return array_fill_keys($words, true);
+    }
+
     /**
-     * Whether these pages are held by enough members with no name in common.
+     * Whether UNRELATED_MEMBERS of the members holding these pages have no
+     * name in common, two by two — whatever the order of the certificates.
      *
-     * @param list<int>          $pages
-     * @param array<int, string> $holders page => the name its certificate was matched on
+     * A member counts once, under every name it was read with: the directory
+     * also knows the names somebody had in earlier years.
+     *
+     * @param list<int>                                         $pages
+     * @param array<int, array{0: int, 1: array<string, true>}> $holders page => member and words of its name
      */
     private static function areUnrelated(array $pages, array $holders): bool
     {
-        $seen = [];
-        $members = 0;
+        $names = [];
         foreach ($pages as $page) {
-            $words = array_diff(
-                explode(' ', TextNormalizerService::fold($holders[$page] ?? '')),
-                self::NAME_PARTICLES,
-                ['']
-            );
-            if ($words === [] || array_intersect_key(array_flip($words), $seen) !== []) {
-                continue;
+            [$member, $words] = $holders[$page] ?? [0, []];
+            if ($words !== []) {
+                $names[$member] = ($names[$member] ?? []) + $words;
             }
-            $seen += array_flip($words);
-            if (++$members >= self::UNRELATED_MEMBERS) {
+        }
+
+        return self::hasStrangers(array_slice(array_values($names), 0, self::MAX_HOLDERS), self::UNRELATED_MEMBERS);
+    }
+
+    /**
+     * Whether $count of these names share no word with one another.
+     *
+     * @param list<array<string, true>> $names
+     */
+    private static function hasStrangers(array $names, int $count): bool
+    {
+        if ($count === 0) {
+            return true;
+        }
+        foreach ($names as $index => $name) {
+            $strangers = array_values(array_filter(
+                array_slice($names, $index + 1),
+                static fn(array $other): bool => array_intersect_key($name, $other) === []
+            ));
+            if (count($strangers) >= $count - 1 && self::hasStrangers($strangers, $count - 1)) {
                 return true;
             }
         }
@@ -367,13 +398,8 @@ class AttestationPdfReader
      */
     private static function isAboutSomebody(array $fields, MemberNameDirectory $directory): bool
     {
-        $words = explode(' ', TextNormalizerService::fold(implode(' ', $fields)));
-        foreach (array_keys($words) as $start) {
-            for ($length = 2; $length <= self::MAX_NAME_WORDS; $length++) {
-                if ($directory->lookup(implode(' ', array_slice($words, $start, $length))) !== []) {
-                    return true;
-                }
-            }
+        if ($directory->appearsIn(implode(' ', $fields))) {
+            return true;
         }
 
         $pattern = '/(?<![\d+])(\d{2}[. ]?\d{2}[. ]?\d{2}[- ]?\d{3})[. -]?(\d{2})(?!\d)/';

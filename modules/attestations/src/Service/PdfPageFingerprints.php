@@ -39,7 +39,8 @@ use setasign\Fpdi\PdfReader\PdfReader;
  * modification marks. So is one thing a mail merge changes on every document:
  * the subset of an embedded font, which holds the letters of that document
  * and numbers them its own way. Its text is then compared letter by letter,
- * through the font's own table and under the font's name.
+ * through the font's own table, with the width of each letter and under the
+ * font's name.
  *
  * **The limit that leaves**: the drawing of those letters is not compared. A
  * font whose table lies about what it draws would pass — it would mislead the
@@ -423,6 +424,10 @@ final class PdfPageFingerprints
         $isSubset = $base instanceof PdfName && preg_match('/^[A-Z]{6}\+/', $base->value) === 1;
         if ($isSubset && $table instanceof PdfStream) {
             [$letters, $length] = self::letters($this->commandsOf($table));
+            $widths = $this->widths($dictionary);
+            foreach ($letters as $code => $letter) {
+                $letters[$code] = $letter . '/' . ($widths[(int) hexdec((string) $code)] ?? $widths['']);
+            }
             $font = [
                 'subset ' . $this->digest(PdfDictionary::get($dictionary, 'Subtype')) . substr($base->value, 7),
                 $letters,
@@ -436,6 +441,72 @@ final class PdfPageFingerprints
         }
 
         return $font;
+    }
+
+    /**
+     * How far each code of a font moves the text along, and under '' how far
+     * the codes it does not list do.
+     *
+     * @return array<int|string, string>
+     */
+    private function widths(PdfDictionary $font): array
+    {
+        $descendants = PdfType::resolve(PdfDictionary::get($font, 'DescendantFonts'), $this->parser);
+        if (!$descendants instanceof PdfArray) {
+            $descriptor = $this->dictionary(PdfDictionary::get($font, 'FontDescriptor'));
+            $first = PdfType::resolve(PdfDictionary::get($font, 'FirstChar'), $this->parser);
+            $first = $first instanceof PdfNumeric ? (int) $first->value : 0;
+            $widths = ['' => $this->digest(PdfDictionary::get($descriptor, 'MissingWidth'))];
+            foreach ($this->items(PdfDictionary::get($font, 'Widths')) as $index => $width) {
+                $widths[$first + $index] = $this->digest($width);
+            }
+
+            return $widths;
+        }
+
+        // Under any other encoding a code is not the number of its letter.
+        $encoding = PdfType::resolve(PdfDictionary::get($font, 'Encoding'), $this->parser);
+        if (!$encoding instanceof PdfName || $encoding->value !== 'Identity-H') {
+            throw new \UnexpectedValueException('A font whose letters are numbered through another table.');
+        }
+
+        $descendant = $this->dictionary($descendants->value[0] ?? null);
+        $widths = ['' => $this->digest(PdfDictionary::get($descendant, 'DW'))];
+        // « 5 [500 600] » gives 5 and 6 their widths, « 5 9 500 » all from 5 to 9.
+        $items = $this->items(PdfDictionary::get($descendant, 'W'));
+        $codes = 0;
+        for ($index = 0; $index + 1 < count($items);) {
+            $from = (int) PdfNumeric::ensure(PdfType::resolve($items[$index], $this->parser))->value;
+            $next = PdfType::resolve($items[$index + 1], $this->parser);
+            if ($next instanceof PdfArray) {
+                foreach (array_values($next->value) as $offset => $width) {
+                    $widths[$from + $offset] = $this->digest($width);
+                }
+                $codes += count($next->value);
+                $index += 2;
+            } else {
+                $to = (int) PdfNumeric::ensure($next)->value;
+                $codes += max(0, $to - $from) + 1;
+                $width = $this->digest($items[$index + 2] ?? new PdfNull());
+                for ($code = $from; $code <= $to && $codes <= self::MAX_CODES; $code++) {
+                    $widths[$code] = $width;
+                }
+                $index += 3;
+            }
+            if ($codes > self::MAX_CODES) {
+                throw new \UnexpectedValueException('More widths than a font has letters.');
+            }
+        }
+
+        return $widths;
+    }
+
+    /** @return list<PdfType> */
+    private function items(PdfType $value): array
+    {
+        $value = PdfType::resolve($value, $this->parser);
+
+        return $value instanceof PdfArray ? array_values($value->value) : [];
     }
 
     /**

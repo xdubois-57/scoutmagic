@@ -590,6 +590,8 @@ class AttestationPdfReaderTest extends TestCase
 
     // ── pages every certificate carries (issue #2126) ─────────────────
 
+    private const LONG_NAME_SENTENCE = 'Montant pour Anne Marie Van Den Berg De Smet : 39,00';
+
     private const COMMON = ['Cadre I', 'Organisme de garde', 'Les Scouts ASBL', 'Rue de Dublin 21, 1050 Ixelles'];
 
     /**
@@ -747,6 +749,33 @@ class AttestationPdfReaderTest extends TestCase
                 ],
                 [$unnamed, $unnamed, $unnamed],
             ],
+            'a page naming a member of seven words' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', self::LONG_NAME_SENTENCE]),
+                    ...self::threePages('Sacha MEUNIER', ['Annexe', self::LONG_NAME_SENTENCE]),
+                    ...self::threePages('Timéo ROSKAM', ['Annexe', self::LONG_NAME_SENTENCE]),
+                ],
+                [$unnamed, $unnamed, $unnamed],
+            ],
+            'one member under two names' => [
+                [
+                    ...self::threePages('Alicia DUPONT'),
+                    ...self::threePages('Alicette DURANT'),
+                    ...self::threePages('Sacha MEUNIER'),
+                ],
+                [$unnamed, $unnamed, $unnamed],
+            ],
+            // The first one shares a word with each of the next two; the last
+            // three are strangers all the same.
+            'three strangers behind a common name' => [
+                [
+                    ...self::threePages('Sacha PEETERS'),
+                    ...self::threePages('Sacha MEUNIER'),
+                    ...self::threePages('Alix PEETERS'),
+                    ...self::threePages('Timéo ROSKAM'),
+                ],
+                [$kept, $kept, $kept, $kept],
+            ],
             'a page carrying a national number' => [
                 [
                     ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'N° 85.07.30-033.28']),
@@ -801,10 +830,17 @@ class AttestationPdfReaderTest extends TestCase
     public function testOnlyAPageThatIsReallyNobodysIsLetThrough(array $pages, array $expected): void
     {
         $directory = $this->directory();
-        foreach ([['Alix', 'Peeters'], ['Billie', 'Peeters'], ['Charlie', 'Peeters'],
-            ['Lou', 'De Smet'], ['Noa', 'De Wolf'], ['Sam', 'De Backer']] as $index => [$first, $last]) {
+        $people = [
+            ['Alix', 'Peeters'], ['Billie', 'Peeters'], ['Charlie', 'Peeters'], ['Sacha', 'Peeters'],
+            ['Anne Marie', 'Van Den Berg De Smet'], ['Lou', 'De Smet'], ['Noa', 'De Wolf'], ['Sam', 'De Backer'],
+        ];
+        foreach ($people as $index => [$first, $last]) {
             $directory->add(20 + $index, $first, $last);
         }
+
+        // The same person, before and after a change of name.
+        $directory->add(50, 'Alicia', 'Dupont');
+        $directory->add(50, 'Alicette', 'Durant');
 
         $this->assertSame($expected, $this->checksOf($pages, $directory));
     }

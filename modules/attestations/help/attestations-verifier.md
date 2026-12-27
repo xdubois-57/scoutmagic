@@ -51,7 +51,8 @@ déposer le document, ni destinataire.
 une seule attestation. Jamais cochée d'avance, ni par la commande
 d'ensemble : ouvrez le PDF, puis cochez la ligne si tout concerne ce membre.
 Sinon redéposez un fichier corrigé. Une page identique chez au moins trois
-membres sans nom commun ne compte pas.
+membres sans nom commun, sans nom de membre ni numéro national, ne compte
+pas.
 
 Ces lignes restent affichées quel que soit le filtre.
 
@@ -70,8 +71,7 @@ année est signalé sous sa ligne, sans blocage : ce peut être une correction.
 
 > Les lignes non cochées sont supprimées à la publication, y compris celles
 > qui n'ont pas de membre. Le lot conserve leur nombre, pas leur contenu,
-> et le fichier d'origine n'existe plus : pour les récupérer, il faut
-> redéposer un fichier.
+> et le fichier d'origine n'existe plus : redéposez-le pour les récupérer.
 
 « Publier » dépose ensuite les attestations sur les pages des membres ; voir
 **Distribuer un lot d'attestations**.

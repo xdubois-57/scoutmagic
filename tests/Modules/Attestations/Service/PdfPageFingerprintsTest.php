@@ -224,21 +224,23 @@ class PdfPageFingerprintsTest extends TestCase
     {
         $page = static fn(int $font, int $contents): string => '/Resources << /Font << /F1 ' . $font
             . ' 0 R >> >> /Contents ' . $contents . ' 0 R';
-        $font = static fn(string $name, int $table): string => '<< /Type /Font /Subtype /TrueType /BaseFont /'
-            . $name . ' /ToUnicode ' . $table . ' 0 R /FirstChar ' . $table . ' >>';
+        $font = static fn(string $name, int $table, string $widths): string => '<< /Type /Font /Subtype /TrueType '
+            . '/BaseFont /' . $name . ' /ToUnicode ' . $table . ' 0 R /FirstChar 1 /Widths [' . $widths . '] >>';
         $prints = $this->fingerprints(
-            [$page(1000, 1002), $page(1010, 1012), $page(1010, 1022), $page(1020, 1012)],
+            [$page(1000, 1002), $page(1010, 1012), $page(1010, 1022), $page(1020, 1012), $page(1030, 1012)],
             [
-                1000 => $font('ABCDEF+Arial', 1001),
+                1000 => $font('ABCDEF+Arial', 1001, '500 600'),
                 1001 => self::subsetTable(['01' => '0041', '02' => '0042']),
                 1002 => Pdf::stream('BT /F1 11 Tf [<01> -5 <02>] TJ ET'),
-                1010 => $font('GHIJKL+Arial', 1011),
+                1010 => $font('GHIJKL+Arial', 1011, '0 0 0 600 500'),
                 1011 => self::subsetTable(['05' => '0041', '04' => '0042']),
                 1012 => Pdf::stream('BT /F1 11 Tf [<05> -5 <04>] TJ ET'),
                 // « AA » in the second document's numbering.
                 1022 => Pdf::stream('BT /F1 11 Tf [<05> -5 <05>] TJ ET'),
                 // The same letters in bold.
-                1020 => $font('GHIJKL+Arial-Bold', 1011),
+                1020 => $font('GHIJKL+Arial-Bold', 1011, '0 0 0 600 500'),
+                // The same letters, one of them wider.
+                1030 => $font('GHIJKL+Arial', 1011, '0 0 0 700 500'),
             ]
         );
 
@@ -246,6 +248,7 @@ class PdfPageFingerprintsTest extends TestCase
         $this->assertSame($prints[0], $prints[1]);
         $this->assertNotSame($prints[0], $prints[2]);
         $this->assertNotSame($prints[0], $prints[3]);
+        $this->assertNotSame($prints[0], $prints[4]);
     }
 
     /** Two-byte codes and ranges, the usual shape of an embedded font. */
@@ -256,13 +259,17 @@ class PdfPageFingerprintsTest extends TestCase
         );
         $page = static fn(int $font, int $contents): string => '/Resources << /Font << /F1 ' . $font
             . ' 0 R >> >> /Contents ' . $contents . ' 0 R';
+        $font = static fn(string $subset, int $table, string $widths): string => '<< /Type /Font /Subtype /Type0 '
+            . '/BaseFont /' . $subset . '+Arial /Encoding /Identity-H /ToUnicode ' . $table . ' 0 R '
+            . '/DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /DW 1000 /W [' . $widths . '] >>] >>';
         $prints = $this->fingerprints(
-            [$page(1000, 1002), $page(1010, 1012)],
+            [$page(1000, 1002), $page(1010, 1012), $page(1020, 1012)],
             [
-                1000 => '<< /Type /Font /Subtype /Type0 /BaseFont /ABCDEF+Arial /ToUnicode 1001 0 R >>',
+                1000 => $font('ABCDEF', 1001, '1 [500 600 500]'),
                 1001 => $table('<0001> <0003> <0041>'),
                 1002 => Pdf::stream('BT /F1 11 Tf <000100020003> Tj ET'),
-                1010 => '<< /Type /Font /Subtype /Type0 /BaseFont /GHIJKL+Arial /ToUnicode 1011 0 R >>',
+                1010 => $font('GHIJKL', 1011, '7 9 500 8 [600]'),
+                1020 => $font('GHIJKL', 1011, '7 9 500'),
                 1011 => $table('<0007> <0009> [<0043> <0042> <0041>]'),
                 1012 => Pdf::stream('BT /F1 11 Tf <000900080007> Tj ET'),
             ]
@@ -270,6 +277,9 @@ class PdfPageFingerprintsTest extends TestCase
 
         $this->assertNotNull($prints[0]);
         $this->assertSame($prints[0], $prints[1]);
+        // One letter of another width.
+        $this->assertNotNull($prints[2]);
+        $this->assertNotSame($prints[0], $prints[2]);
     }
 
     /**
@@ -387,6 +397,26 @@ class PdfPageFingerprintsTest extends TestCase
             'a letter the font does not name' => [
                 $font,
                 [1000 => $subset, 1001 => self::subsetTable(['02' => '0042']), 1002 => $text],
+            ],
+            'a font numbered through another table' => [
+                $font,
+                [
+                    1000 => str_replace('/Subtype', '/DescendantFonts [<< >>] /Encoding /H /Subtype', $subset),
+                    1001 => self::subsetTable(['01' => '0041']),
+                    1002 => $text,
+                ],
+            ],
+            'widths without end' => [
+                $font,
+                [
+                    1000 => str_replace(
+                        '/Subtype',
+                        '/DescendantFonts [<< /W [0 999999999 500] >>] /Encoding /Identity-H /Subtype',
+                        $subset
+                    ),
+                    1001 => self::subsetTable(['01' => '0041']),
+                    1002 => $text,
+                ],
             ],
             'a letter the font calls unknown' => [
                 $font,
