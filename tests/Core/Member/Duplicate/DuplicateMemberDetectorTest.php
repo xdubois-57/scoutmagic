@@ -71,6 +71,106 @@ class DuplicateMemberDetectorTest extends TestCase
         $this->assertSame($new, $pending[0]['duplicate_member_id']);
     }
 
+    /** Issue #2128: the later season imported first. */
+    public function testAFullSearchFindsAPairWhateverTheImportOrder(): void
+    {
+        $new = $this->createMember('T900', $this->thisYear, 'Grosjean', 'Pierre', '2010-04-12');
+        $old = $this->createMember('T001', $this->lastYear, 'Grosjean', 'Pierre', '2010-04-12');
+
+        // The import of the older season looks for nothing before it.
+        $this->assertSame(0, $this->detector->detect([$old], $this->lastYear));
+        $this->assertSame(1, $this->detector->detectAll());
+
+        $pending = $this->repository->findPending();
+        $this->assertSame($old, $pending[0]['kept_member_id']);
+        $this->assertSame($new, $pending[0]['duplicate_member_id']);
+    }
+
+    public function testAFullSearchLeavesAloneWhatIsNotOnePerson(): void
+    {
+        // One member over two years, a namesake born another day, one with
+        // no birth date, and a fiche already merged away.
+        $member = $this->createMember('T001', $this->lastYear, 'Grosjean', 'Pierre', '2010-04-12');
+        $this->createMember('T001', $this->thisYear, 'Grosjean', 'Pierre', '2010-04-12');
+        $this->createMember('T002', $this->thisYear, 'Grosjean', 'Pierre', '2011-04-12');
+        $this->createMember('T003', $this->thisYear, 'Dubois', 'Anne', null);
+        $this->createMember('T004', $this->lastYear, 'Dubois', 'Anne', null);
+        $merged = $this->createMember('T005', $this->lastYear, 'Grosjean', 'Pierre', '2010-04-12');
+        $this->pdo->prepare('UPDATE members SET merged_into_member_id = ? WHERE id = ?')->execute([$member, $merged]);
+
+        $this->assertSame(0, $this->detector->detectAll());
+        $this->assertSame([], $this->repository->findPending());
+    }
+
+    public function testAFullSearchProposesEveryPairOfThreeOnceAndKeepsDecisions(): void
+    {
+        $first = $this->createMember('T001', $this->lastYear, 'Grosjean', 'Pierre', '2010-04-12');
+        $second = $this->createMember('T002', $this->thisYear, 'Grosjean', 'Pierre', '2010-04-12');
+        $this->createMember('T003', $this->thisYear, 'Grosjean', 'Pierre', '2010-04-12');
+        // Decided before, recorded the other way round.
+        $decided = $this->repository->recordCandidate($second, $first, false);
+        $this->repository->decide($decided, 'distinct', null);
+
+        $this->assertSame(2, $this->detector->detectAll());
+        $this->assertSame(0, $this->detector->detectAll());
+        $this->assertSame('distinct', $this->repository->findById($decided)['status'] ?? null);
+        $this->assertCount(2, $this->repository->findPending());
+    }
+
+    /** An import records the pair between the search's check and its insert. */
+    public function testAPairRecordedMeanwhileDoesNotStopTheSearch(): void
+    {
+        $old = $this->createMember('T001', $this->lastYear, 'Grosjean', 'Pierre', '2010-04-12');
+        $new = $this->createMember('T900', $this->thisYear, 'Grosjean', 'Pierre', '2010-04-12');
+        $this->createMember('T002', $this->lastYear, 'Dubois', 'Anne', '2011-01-01');
+        $this->createMember('T901', $this->thisYear, 'Dubois', 'Anne', '2011-01-01');
+        $this->repository->recordCandidate($old, $new, false);
+        $racing = new class ($this->pdo, $this->encryption) extends DuplicateMemberRepository {
+            private bool $missed = false;
+
+            public function hasPair(int $keptMemberId, int $duplicateMemberId): bool
+            {
+                if (!$this->missed) {
+                    $this->missed = true;
+
+                    return false;
+                }
+
+                return parent::hasPair($keptMemberId, $duplicateMemberId);
+            }
+        };
+
+        $this->assertSame(1, (new DuplicateMemberDetector($racing))->detectAll());
+        $this->assertCount(2, $this->repository->findPending());
+    }
+
+    /** Only the unique index is forgiven, not another integrity error. */
+    public function testAnyOtherWriteErrorStopsTheSearch(): void
+    {
+        $this->createMember('T001', $this->lastYear, 'Grosjean', 'Pierre', '2010-04-12');
+        $this->createMember('T900', $this->thisYear, 'Grosjean', 'Pierre', '2010-04-12');
+        $failing = new class ($this->pdo, $this->encryption) extends DuplicateMemberRepository {
+            private int $asked = 0;
+
+            public function hasPair(int $keptMemberId, int $duplicateMemberId): bool
+            {
+                return $this->asked++ > 0;
+            }
+
+            public function recordCandidate(int $keptMemberId, int $duplicateMemberId, bool $sameAddress): int
+            {
+                $error = new \PDOException('NOT NULL constraint failed');
+                $error->errorInfo = ['23000', 19, 'NOT NULL constraint failed'];
+
+                throw $error;
+            }
+        };
+
+        $this->expectException(\PDOException::class);
+        $this->expectExceptionMessage('NOT NULL constraint failed');
+        (new DuplicateMemberDetector($failing))->detectAll();
+    }
+
     public function testSpellingAndCaseDifferencesDoNotHideADuplicate(): void
     {
         $this->createMember('T001', $this->lastYear, 'Grosjean', 'Pierre', '2010-04-12');

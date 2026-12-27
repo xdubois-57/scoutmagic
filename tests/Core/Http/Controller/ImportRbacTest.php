@@ -65,6 +65,7 @@ class ImportRbacTest extends TestCase
         $router->addRoute('GET', '/admin/points-attention', ImportStubController::class, 'index', 'admin');
         $router->addRoute('GET', '/admin/doublons', ImportStubController::class, 'index', 'admin');
         $router->addRoute('POST', '/admin/doublons/{id}/fusionner', ImportStubController::class, 'import', 'admin');
+        $router->addRoute('POST', '/admin/doublons/rechercher', ImportStubController::class, 'import', 'admin');
         $fc = new FrontController($router, $this->twig, $this->config);
         $fc->registerController(ImportStubController::class, new ImportStubController($this->twig));
 
@@ -190,6 +191,38 @@ class ImportRbacTest extends TestCase
             0,
             ImportStubController::$writesReached,
             'the refusal must happen before the write, not after it'
+        );
+    }
+
+    public function testTheDuplicateSearchIsDeniedToChief(): void
+    {
+        $this->startTestSession();
+        AuthSession::login(1, 'c@test.com', 'chief');
+        $response = $this->buildFrontController()->handle(
+            new Request('POST', '/admin/doublons/rechercher', [], [], [], [])
+        );
+        $this->assertSame(403, $response->getStatusCode());
+        $this->assertSame(0, ImportStubController::$writesReached);
+    }
+
+    public function testTheDuplicateSearchAllowsAdmin(): void
+    {
+        $this->startTestSession();
+        AuthSession::login(1, 'a@test.com', 'admin');
+        $response = $this->buildFrontController()->handle(
+            new Request('POST', '/admin/doublons/rechercher', [], [], [], [])
+        );
+        $this->assertSame(200, $response->getStatusCode());
+    }
+
+    /** The role the composition root really gives the search route. */
+    public function testTheSearchRouteIsRegisteredForAdmins(): void
+    {
+        $index = (string) file_get_contents(dirname(__DIR__, 4) . '/public/index.php');
+
+        $this->assertMatchesRegularExpression(
+            "#'/admin/doublons/rechercher',\s+[\\\\\w]+DuplicateMemberController::class,\s+'search',\s+'admin',#",
+            $index
         );
     }
 

@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Member\Duplicate;
 
+use Core\Database\AdvisoryLock;
 use Core\Member\NameDobKey;
 use Core\Security\EncryptionService;
 
@@ -16,8 +17,8 @@ use Core\Security\EncryptionService;
  * reads the detector needs.
  *
  * The decrypting reads are the expensive part of this feature, which is
- * why they run once per import rather than once per page view (see
- * {@see DuplicateMemberDetector}).
+ * why they run once per import, or when somebody asks for a full search,
+ * rather than once per page view (see {@see DuplicateMemberDetector}).
  */
 class DuplicateMemberRepository
 {
@@ -89,6 +90,49 @@ class DuplicateMemberRepository
     }
 
     /**
+     * Decrypted identities from every scout year, one row per member and
+     * year, the identities whose history starts earliest first (then the
+     * lowest id). Merged-away identities are excluded.
+     *
+     * @return array<int, array{member_id: int, first_name: string, last_name: string, birth_date: ?string}>
+     */
+    public function findAllIdentities(): array
+    {
+        $stmt = $this->pdo->query(
+            'SELECT my.member_id, my.first_name_encrypted, my.last_name_encrypted, my.birth_date_encrypted
+             FROM member_years my
+             JOIN members m ON m.id = my.member_id
+             JOIN (SELECT y.member_id, MIN(sy.start_date) AS first_seen
+                     FROM member_years y
+                     JOIN scout_years sy ON sy.id = y.scout_year_id
+                    GROUP BY y.member_id) f ON f.member_id = my.member_id
+             WHERE m.merged_into_member_id IS NULL
+             ORDER BY f.first_seen, my.member_id'
+        );
+
+        return $stmt === false ? [] : $this->hydrateIdentities($stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * Runs $search alone: null, and nothing run, when another connection
+     * is already searching.
+     *
+     * @param callable(): int $search
+     */
+    public function exclusively(callable $search): ?int
+    {
+        if (!AdvisoryLock::acquire($this->pdo, 'member_duplicate_search')) {
+            return null;
+        }
+
+        try {
+            return $search();
+        } finally {
+            AdvisoryLock::release($this->pdo, 'member_duplicate_search');
+        }
+    }
+
+    /**
      * Whether two identities have ever shared a normalised address.
      *
      * Compared through the blind index already on `member_addresses`
@@ -111,7 +155,11 @@ class DuplicateMemberRepository
         return $stmt->fetchColumn() !== false;
     }
 
-    /** Whether this pair has already been proposed, in either direction. */
+    /**
+     * Whether this pair has already been proposed, in either direction.
+     *
+     * @phpstan-impure reads the table, which another request may write
+     */
     public function hasPair(int $keptMemberId, int $duplicateMemberId): bool
     {
         $stmt = $this->pdo->prepare(

@@ -5990,6 +5990,13 @@ $router->addRoute(
 );
 $router->addRoute(
     'POST',
+    '/admin/doublons/rechercher',
+    \Core\Http\Controller\DuplicateMemberController::class,
+    'search',
+    'admin',
+);
+$router->addRoute(
+    'POST',
     '/admin/doublons/{id}/fusionner',
     \Core\Http\Controller\DuplicateMemberController::class,
     'merge',
@@ -15714,6 +15721,8 @@ $frontController->registerController(
         $memberMergeService,
         new \Core\Import\ImportReportRepository($pdo, $encryptionService),
         $scoutYearResolver,
+        $duplicateMemberDetector,
+        $journalService,
         $moduleManager->getEnabledMemberMergeStays()
     )
 );

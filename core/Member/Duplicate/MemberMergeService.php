@@ -52,6 +52,15 @@ class MemberMergeService
     }
 
     /**
+     * Whether both identities have a row in one same scout year — a pair
+     * {@see merge()} refuses, and the page says so beforehand.
+     */
+    public function sharesAScoutYear(int $keptMemberId, int $duplicateMemberId): bool
+    {
+        return $this->repository->sharedScoutYears($keptMemberId, $duplicateMemberId) > 0;
+    }
+
+    /**
      * Repoint everything the duplicate carries onto the kept identity,
      * mark it merged, and register its Desk id as an alias.
      *
@@ -93,7 +102,7 @@ class MemberMergeService
         // also collide head-on with member_years' (member, year) unique
         // index. Refused rather than half-applied — the real duplicate
         // this feature is about is strictly inter-year.
-        if ($this->repository->sharedScoutYears($keptMemberId, $duplicateMemberId) > 0) {
+        if ($this->sharesAScoutYear($keptMemberId, $duplicateMemberId)) {
             throw new MergeException(
                 'Ces deux fiches sont présentes la même année scoute : Desk les considère comme deux '
                 . "personnes distinctes. La fusion ne concerne qu'une fiche recréée d'une année à l'autre."

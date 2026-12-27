@@ -26,6 +26,13 @@ Après chaque import, le site compare les fiches créées ce jour-là aux
 années précédentes, sur le nom, le prénom **et** la date de naissance. Les
 trois ensemble : des jumeaux partagent un nom et une date de naissance.
 
+Les imports faits dans le désordre (une migration, par exemple, où
+2026-2027 est entré avant 2025-2026) échappent à cette comparaison. Le
+bouton **« Rechercher les doublons »**, en haut de la page, compare alors
+les fiches de toutes les années, avec les mêmes trois critères. Il ajoute
+les paires nouvelles à la liste et dit combien il en a trouvé ; il ne
+fusionne rien et ne repropose pas une paire déjà tranchée.
+
 Il vous propose des paires. Il ne décide jamais : deux personnes peuvent
 porter le même nom, le même prénom et la même date de naissance. Quand les
 deux fiches ont partagé une adresse, la page vous le signale — c'est un
@@ -48,6 +55,9 @@ paire.
 > Une fusion ne se défait pas. Vérifiez les deux fiches avant de
 > confirmer — c'est la raison pour laquelle la page vous montre d'abord ce
 > qui va bouger.
+
+Deux fiches présentes la même année scoute peuvent apparaître : elles ne
+se fusionnent pas, puisque Desk les compte comme deux personnes.
 
 ## Après la fusion
 
