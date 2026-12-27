@@ -572,10 +572,9 @@ final class PdfPageFingerprints
     private function shownText(PdfType $operand, ?array $font): string
     {
         if ($operand instanceof PdfArray) {
-            return '[' . implode(' ', array_map(
-                fn(PdfType $item): string => $this->shownText($item, $font),
-                $operand->value
-            )) . ']';
+            $items = array_map(fn(PdfType $item): string => $this->shownText($item, $font), $operand->value);
+
+            return '[' . implode(' ', $items) . ']';
         }
         if (!$operand instanceof PdfString && !$operand instanceof PdfHexString) {
             return $this->digest($operand);
@@ -631,10 +630,7 @@ final class PdfPageFingerprints
             $value instanceof PdfStream => 'stream ' . $this->digest($value->value, $depth)
                 . $this->digestOfBytes($value),
             $value instanceof PdfDictionary => $this->digestOfDictionary($value, $depth),
-            $value instanceof PdfArray => '[' . implode(' ', array_map(
-                fn(mixed $item): string => $this->digest($item, $depth + 1),
-                $value->value
-            )) . ']',
+            $value instanceof PdfArray => $this->digestOfArray($value, $depth),
             $value instanceof PdfString, $value instanceof PdfHexString => '(' . bin2hex(self::bytes($value)) . ')',
             $value instanceof PdfName => '/' . PdfName::unescape($value->value),
             $value instanceof PdfNumeric => (string) round((float) $value->value, 4),
@@ -642,6 +638,13 @@ final class PdfPageFingerprints
             $value instanceof PdfNull => 'null',
             default => throw new \UnexpectedValueException('A value of no known kind.'),
         };
+    }
+
+    private function digestOfArray(PdfArray $array, int $depth): string
+    {
+        $items = array_map(fn(mixed $item): string => $this->digest($item, $depth + 1), $array->value);
+
+        return '[' . implode(' ', $items) . ']';
     }
 
     /** The bytes of a stream that is no drawing commands, as they are written. */

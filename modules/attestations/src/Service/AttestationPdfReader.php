@@ -344,7 +344,9 @@ class AttestationPdfReader
 
     /**
      * Whether UNRELATED_MEMBERS of the members holding these pages have no
-     * name in common, two by two — whatever the order of the certificates.
+     * name in common, two by two. The order of the certificates only matters
+     * past MAX_HOLDERS members, where a trio can be missed: the page is then
+     * still to check.
      *
      * A member counts once, under every name it was read with: the directory
      * also knows the names somebody had in earlier years.
