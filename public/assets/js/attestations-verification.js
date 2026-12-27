@@ -34,6 +34,7 @@
     var LIST_ID = 'attestations-lines';
     var VISIBLE_COUNT_ID = 'attestations-visible-count';
     var SELECTED_COUNT_ID = 'attestations-selected-count';
+    var PUBLISH_COUNT_ID = 'attestations-publish-count';
     var PENDING_COUNT_ID = 'attestations-pending-count';
     var TOGGLE_ID = 'attestations-toggle-visible';
     var HIDDEN_CLASS = 'd-none';
@@ -111,9 +112,10 @@
      * @param {HTMLElement[]} rows
      * @param {HTMLElement|null} visibleEl
      * @param {HTMLElement|null} selectedEl
+     * @param {HTMLElement|null} [publishEl] the same number, in « Publier N »
      * @returns {void}
      */
-    function refreshCounters(rows, visibleEl, selectedEl) {
+    function refreshCounters(rows, visibleEl, selectedEl, publishEl) {
         var visible = rows.filter(isVisible).length;
         var total = rows.length;
         var selected = rows.filter(function (row) {
@@ -127,6 +129,9 @@
         }
         if (selectedEl) {
             selectedEl.textContent = String(selected);
+        }
+        if (publishEl) {
+            publishEl.textContent = String(selected);
         }
     }
 
@@ -224,12 +229,13 @@
         var rows = rowsOf(/** @type {HTMLElement} */ (list));
         var visibleEl = document.getElementById(VISIBLE_COUNT_ID);
         var selectedEl = document.getElementById(SELECTED_COUNT_ID);
+        var publishEl = document.getElementById(PUBLISH_COUNT_ID);
         var pendingEl = document.getElementById(PENDING_COUNT_ID);
         var toggle = document.getElementById(TOGGLE_ID);
         var filter = document.getElementById(FILTER_ID);
 
         function refresh() {
-            refreshCounters(rows, visibleEl, selectedEl);
+            refreshCounters(rows, visibleEl, selectedEl, publishEl);
             refreshPending(rows, pendingEl);
             if (toggle) {
                 refreshToggleLabel(/** @type {HTMLElement} */ (toggle), rows);

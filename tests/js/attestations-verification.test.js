@@ -328,3 +328,23 @@ describe('wiring', () => {
         expect(document.getElementById('attestations-selected-count').textContent).toBe('2');
     });
 });
+
+describe('the publish button', () => {
+    it('carries the number of ticked rows, and follows each tick', async () => {
+        renderRows([
+            [1, 'Scout', 0, true, false],
+            [2, "Animateur d'unité", 0, false, false],
+        ]);
+        document.body.insertAdjacentHTML('beforeend', '<span id="attestations-publish-count">9</span>');
+        await loadVerification();
+        const publish = document.getElementById('attestations-publish-count');
+        expect(publish.textContent).toBe('1');
+
+        const box = document.querySelectorAll('.attestations-line-check')[1];
+        box.checked = true;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+
+        expect(publish.textContent).toBe('2');
+        expect(document.getElementById('attestations-selected-count').textContent).toBe('2');
+    });
+});
