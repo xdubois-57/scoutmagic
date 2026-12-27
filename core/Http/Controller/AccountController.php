@@ -514,13 +514,15 @@ class AccountController extends AbstractController
             return $guard;
         }
 
-        $deviceLabel = $body['device_label'] ?? 'Clé sans nom';
+        $deviceLabel = $body['device_label'] ?? '';
         if (!is_string($deviceLabel)) {
             return $this->malformedPasskeyRequest();
         }
+        // The name is required (#2110), here as in both forms: it is how the
+        // holder tells a key they did not add from their own.
         $deviceLabel = trim($deviceLabel);
         if ($deviceLabel === '') {
-            $deviceLabel = 'Clé sans nom';
+            return $this->json(['success' => false, 'error' => 'Donnez un nom à cette clé.'], 400);
         }
 
         try {
