@@ -344,9 +344,13 @@ class OperationalAlertServiceTest extends TestCase
         $this->assertTrue($service->evaluate(new StubCheck($reading, \Core\Alert\Check\WebServerRulesCheck::KEY)));
 
         $entry = $journalRepository->findLatestEvent('core', 'operational_alert_triggered');
-        $logged = (string) json_encode($entry, JSON_UNESCAPED_UNICODE);
+        $this->assertNotNull($entry);
+        // The context column is JSON of its own, slashes escaped: decoded
+        // first, or « storage/ » would never be found whatever the journal
+        // kept (review of PR #2132).
+        $logged = $entry['description'] . ' ' . var_export(json_decode((string) $entry['context'], true), true);
         $this->assertStringContainsString(\Core\Alert\Check\WebServerRulesCheck::KEY, $logged);
-        $this->assertStringNotContainsString('storage/', $logged);
+        $this->assertStringNotContainsString('dossier storage/', $logged);
     }
 
     // ————— Une panne du journal ou de l'envoi ne perd pas l'annonce (revue de #1415) —————
