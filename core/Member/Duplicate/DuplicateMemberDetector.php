@@ -131,7 +131,9 @@ class DuplicateMemberDetector
         } catch (\PDOException $e) {
             // An import recording the same pair meanwhile — it takes no
             // lock — hits the unique index: already proposed, carry on.
-            if (!ConstraintViolation::isDuplicateKey($e) || !$this->repository->hasPair($keptMemberId, $duplicateMemberId)) {
+            $alreadyThere = ConstraintViolation::isDuplicateKey($e)
+                && $this->repository->hasPair($keptMemberId, $duplicateMemberId);
+            if (!$alreadyThere) {
                 throw $e;
             }
 
