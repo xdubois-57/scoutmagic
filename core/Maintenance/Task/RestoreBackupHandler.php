@@ -29,6 +29,7 @@ use Core\Maintenance\Remote\RemoteBackupDestination;
 use Core\Maintenance\Remote\RemotePassphrase;
 use Core\Maintenance\RequesterNotice;
 use Core\Maintenance\Restore\RestoreStateSnapshot;
+use Core\Maintenance\Restore\UploadedBackup;
 use Core\Maintenance\RestoreArchiveCheck;
 use Core\Maintenance\VersionFile;
 use Core\Scheduler\PassEnd;
@@ -62,7 +63,10 @@ use Core\Storage\Location\Restore\StorageBindingSnapshot;
  *   Core\Maintenance\BackupService::createFullBackup() (database.sql
  *   bundled inside alongside core/modules/public/storage), previously
  *   downloaded from this same site. Validated (openable, contains
- *   database.sql) before anything else runs.
+ *   database.sql) before anything else runs, then read for what it is
+ *   (Restore\UploadedBackup, issue #2139): a configuration goes through
+ *   ConfigOnlyRestore, an export and another installation's backup are
+ *   refused before the safety copy.
  *
  * Like Task\InstallUpdateHandler, a safety backup of the CURRENT state is
  * taken first and used to roll back automatically if the restore itself
@@ -89,6 +93,9 @@ class RestoreBackupHandler implements TaskHandlerInterface
 
     private const TYPE_COMPLETED = 'core.restore_completed';
     private const TYPE_FAILED = 'core.restore_failed';
+
+    /** The journal's `scope` of a restore that brought back the configuration alone. */
+    public const CONFIGURATION_SCOPE = 'configuration';
 
     /**
      * The types written encrypted, read only when the archive itself
@@ -256,14 +263,52 @@ class RestoreBackupHandler implements TaskHandlerInterface
         // safety copy.** A refusal raised after it is answered with a
         // rollback, which replaces the database and the files to undo a
         // restore that never started.
+        $uploadRefusal = null;
         try {
             [$restoreDbDumpPath, $restoreZipPath, $password, $extractedUploadDbDump] =
                 $this->resolveSource($payload, $pdo, $context->storagePath, $context->encryption);
-            if ($restoreZipPath !== null && !$this->isConfigOnly($payload, $backupRepository)) {
+            // An uploaded archive is what it holds, never what it is called
+            // (issue #2139): « Configuration seule » goes through
+            // ConfigOnlyRestore as from the list, an export and another
+            // installation's backup are refused here, before anything is
+            // written.
+            $configOnly = $this->isConfigOnly($payload, $backupRepository);
+            if (($payload['source'] ?? 'server') === 'upload' && $restoreZipPath !== null) {
+                $uploaded = UploadedBackup::inspect($restoreZipPath, $restoreDbDumpPath);
+                $configOnly = $uploaded->isConfiguration();
+                $uploadRefusal = $uploaded->refusal($context->encryption);
+            }
+            if ($uploadRefusal === null && $restoreZipPath !== null && !$configOnly) {
                 $backupService->assertArchiveReadsWhole($restoreZipPath, $password);
             }
         } catch (\Throwable $e) {
             $this->refuseSource($context, $payload, $requestedBy, $e);
+            if ($uploadedTempPath !== null) {
+                @unlink($uploadedTempPath);
+            }
+            if ($extractedUploadDbDump !== null) {
+                @unlink($extractedUploadDbDump);
+            }
+
+            return;
+        }
+        if ($uploadRefusal !== null) {
+            [$reason, $sentence] = $uploadRefusal;
+            $context->journal->log(
+                'core',
+                'backup_restore_refused',
+                'warning',
+                'Restauration refusée : l\'archive téléversée ne peut pas être restaurée sur ce serveur',
+                ['source' => 'upload', 'reason' => $reason],
+                $requestedBy
+            );
+            RequesterNotice::sendAboutRestore(
+                $context,
+                $requestedBy,
+                self::TYPE_FAILED,
+                'Restauration impossible',
+                $sentence
+            );
             if ($uploadedTempPath !== null) {
                 @unlink($uploadedTempPath);
             }
@@ -280,7 +325,7 @@ class RestoreBackupHandler implements TaskHandlerInterface
         // deleted here. An off-site send under way would otherwise carry on
         // against a database about to be replaced. Not for « Configuration
         // seule », which replaces no database.
-        if (!$this->isConfigOnly($payload, $backupRepository)) {
+        if (!$configOnly) {
             $this->interruptRemoteSend($context, $requestedBy);
         }
 
@@ -301,7 +346,8 @@ class RestoreBackupHandler implements TaskHandlerInterface
             try {
                 // Steps 2-5: restore DB, restore files, migrate schema (the
                 // restored DB may be older than the current code).
-                if ($this->isConfigOnly($payload, $backupRepository)) {
+                $restoredFrom = $this->restoredFrom($payload, $backupRepository);
+                if ($configOnly) {
                     // « Configuration seule » brings back the settings and
                     // the modules' enabled state, nothing else (#847, part
                     // 2): the database is not replaced, no file is
@@ -320,7 +366,6 @@ class RestoreBackupHandler implements TaskHandlerInterface
                     // safety copy, so its row is part of them.
                     $stateHold = RestoreStateSnapshot::holdAside($pdo, $context->storagePath);
                     $todaysTasks = $this->oneShotTasks($pdo);
-                    $restoredFrom = $this->restoredFrom($payload, $backupRepository);
 
                     // Another database from here (issue #1440): no task of
                     // this pass may run after this one, and the rows it
@@ -370,6 +415,7 @@ class RestoreBackupHandler implements TaskHandlerInterface
                         'restore_state_hold' => $stateHold,
                         'restored_journal_max_id' => $restoredJournalMaxId,
                         'restored_from' => $restoredFrom,
+                        'configuration' => $configOnly,
                     ]
                 );
 
@@ -975,7 +1021,8 @@ class RestoreBackupHandler implements TaskHandlerInterface
     /**
      * Whether this payload names a « Configuration seule » backup of this
      * server — the one restore that touches only `settings` and
-     * `module_registry` (ConfigOnlyRestore).
+     * `module_registry` (ConfigOnlyRestore). An upload has no row to ask:
+     * its content answers instead (UploadedBackup::isConfiguration()).
      *
      * @param array<string, mixed> $payload
      */
@@ -1173,6 +1220,7 @@ class RestoreBackupHandler implements TaskHandlerInterface
             'restore_state_hold' => $payload['restore_state_hold'] ?? null,
             'restored_journal_max_id' => $payload['restored_journal_max_id'] ?? 0,
             'restored_from' => $payload['restored_from'] ?? null,
+            'configuration' => ($payload['configuration'] ?? false) === true,
         ];
     }
 
@@ -1495,7 +1543,8 @@ class RestoreBackupHandler implements TaskHandlerInterface
                 $source,
                 $requestedBy,
                 $safetyBackupId,
-                is_string($payload['restored_from'] ?? null) ? (string) $payload['restored_from'] : null
+                is_string($payload['restored_from'] ?? null) ? (string) $payload['restored_from'] : null,
+                ($payload['configuration'] ?? false) === true
             );
             if (is_string($payload['restore_state_hold'] ?? null)) {
                 @unlink((string) $payload['restore_state_hold']);
@@ -1722,7 +1771,8 @@ class RestoreBackupHandler implements TaskHandlerInterface
         string $source,
         ?int $requestedBy,
         int $safetyBackupId = 0,
-        ?string $restoredFrom = null
+        ?string $restoredFrom = null,
+        bool $configuration = false
     ): void {
         // The resumed pass has finished migrating the restored schema.
         // Use fresh settings, not the pre-restore request's cached values.
@@ -1761,12 +1811,16 @@ class RestoreBackupHandler implements TaskHandlerInterface
         // asked for and could not throw to the rollback (issue #1229): written
         // before them, « Sauvegarde restaurée » stayed in the journal beside a
         // failure and a failed rollback when one of them refused.
+        // « Configuration » said in both, whichever way the archive came
+        // (issue #2139): the operator reads what came back, not only that
+        // something did.
         $context->journal->log(
             'core',
             'backup_restored',
             'info',
-            'Sauvegarde restaurée',
-            ['source' => $source, 'restored_from' => $restoredFrom],
+            $configuration ? 'Configuration restaurée' : 'Sauvegarde restaurée',
+            ['source' => $source, 'restored_from' => $restoredFrom]
+                + ($configuration ? ['scope' => self::CONFIGURATION_SCOPE] : []),
             $requestedBy
         );
 
@@ -1775,10 +1829,26 @@ class RestoreBackupHandler implements TaskHandlerInterface
             $requestedBy,
             self::TYPE_COMPLETED,
             'Restauration terminée',
-            $restoredFrom !== null
-                ? 'Restauration terminée. Le site est revenu à la sauvegarde du ' . $restoredFrom . '.'
-                : 'La restauration de la sauvegarde est terminée.'
+            self::completedSentence($restoredFrom, $configuration)
         );
+    }
+
+    /**
+     * « Restauration terminée », said the same way to the requester and on
+     * the page whoever ran it lands on ({@see
+     * \Core\Http\Controller\MaintenanceController}).
+     */
+    public static function completedSentence(?string $restoredFrom, bool $configuration): string
+    {
+        if ($configuration) {
+            return 'Restauration terminée. Seuls les réglages et l\'état des modules ont été repris '
+                . 'de la sauvegarde' . ($restoredFrom !== null ? ' du ' . $restoredFrom : '')
+                . ' : les membres, les finances et le reste du site n\'ont pas bougé.';
+        }
+
+        return $restoredFrom !== null
+            ? 'Restauration terminée. Le site est revenu à la sauvegarde du ' . $restoredFrom . '.'
+            : 'La restauration de la sauvegarde est terminée.';
     }
 
     /**

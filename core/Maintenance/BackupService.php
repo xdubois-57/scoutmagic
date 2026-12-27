@@ -760,8 +760,15 @@ class BackupService implements BackupServiceInterface
         $leaving = FileManifest::read($this->basePath);
 
         try {
-            $extracted = $zip->extractTo($this->basePath);
+            // Every entry but the database export (issue #2139): extracted
+            // whole, the archive left a complete copy of the site's data at
+            // its root — refused by the shipped `.htaccess` under Apache,
+            // served by anything else. The restore reads the dump from the
+            // archive itself, never from there.
+            $entries = $this->entriesToExtract($zip);
+            $extracted = $entries === [] || $zip->extractTo($this->basePath, $entries);
             $zip->close();
+            LeftoverDatabaseDump::remove($this->basePath);
 
             if (!$extracted) {
                 throw new BackupException('L\'extraction de l\'archive a échoué (mot de passe incorrect ?).');
@@ -792,6 +799,24 @@ class BackupService implements BackupServiceInterface
         // goes, which is the honest cost of not having the list.
         clearstatcache(true);
         OpcodeCache::reset();
+    }
+
+    /**
+     * Every entry of the archive but its database export.
+     *
+     * @return list<string>
+     */
+    private function entriesToExtract(\ZipArchive $zip): array
+    {
+        $entries = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $name = (string) $zip->getNameIndex($i);
+            if ($name !== RestoreArchiveCheck::DATABASE_MEMBER) {
+                $entries[] = $name;
+            }
+        }
+
+        return $entries;
     }
 
     /**

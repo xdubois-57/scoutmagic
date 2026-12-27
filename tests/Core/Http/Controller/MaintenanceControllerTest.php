@@ -2969,6 +2969,26 @@ class MaintenanceControllerTest extends TestCase
         );
     }
 
+    /** A configuration restore says what came back, uploaded or from the list (issue #2139). */
+    public function testAConfigurationRestoreSaysOnlyTheConfigurationCameBack(): void
+    {
+        (new JournalService(new JournalRepository($this->pdo)))->log(
+            'core',
+            'backup_restored',
+            'info',
+            'Configuration restaurée',
+            ['source' => 'upload', 'restored_from' => null, 'scope' => 'configuration']
+        );
+
+        $body = $this->page('recentBackupsPage');
+
+        $this->assertStringContainsString(
+            'Restauration terminée. Seuls les réglages et l&#039;état des modules ont été repris de la sauvegarde : '
+            . 'les membres, les finances et le reste du site n&#039;ont pas bougé.',
+            $body
+        );
+    }
+
     /** An hour later, the message is gone. */
     public function testAnOldRestoreIsNoLongerAnnounced(): void
     {
