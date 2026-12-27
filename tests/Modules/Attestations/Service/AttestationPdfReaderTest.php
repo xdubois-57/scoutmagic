@@ -9,7 +9,9 @@ use Modules\Attestations\Service\AttestationsException;
 use Modules\Attestations\Service\MemberNameDirectory;
 use Modules\Attestations\Value\LineCheck;
 use Modules\Attestations\Value\MatchState;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Tests\Modules\Attestations\AttestationsPdfBuilder;
 use Tests\Modules\Attestations\AttestationsTestHelper;
 
 /**
@@ -584,5 +586,365 @@ class AttestationPdfReaderTest extends TestCase
     {
         $this->expectException(AttestationsException::class);
         $this->reader->analyze(sys_get_temp_dir() . '/attestations_no_such_file.pdf', $this->directory());
+    }
+
+    // ── pages every certificate carries (issue #2126) ─────────────────
+
+    private const LONG_NAME_SENTENCE = 'Montant pour Anne Marie Van Den Berg De Smet : 39,00';
+
+    private const COMMON = ['Cadre I', 'Organisme de garde', 'Les Scouts ASBL', 'Rue de Dublin 21, 1050 Ixelles'];
+
+    /** @return list<string> */
+    private static function endlessText(): array
+    {
+        return array_fill(0, 1_000, str_repeat('mot ', 15));
+    }
+
+    /**
+     * The federation's shape: a letter naming the member, a page about the
+     * organisation, the member's own figures.
+     *
+     * @param list<string> $common
+     *
+     * @return list<list<string>>
+     */
+    private static function threePages(string $name, array $common = self::COMMON): array
+    {
+        return [
+            ['Chers parents,', $name],
+            $common,
+            ['Cadre II', 'Reference : ' . strlen($name), $name],
+        ];
+    }
+
+    /**
+     * @param list<list<string>|null> $pages
+     *
+     * @return list<array{0: LineCheck|null, 1: int|null}>
+     */
+    private function checksOf(array $pages, ?MemberNameDirectory $directory = null): array
+    {
+        $path = AttestationsTestHelper::writeTemporaryPdf($pages);
+
+        try {
+            return array_map(
+                static fn($read): array => [$read->check, $read->checkPage],
+                $this->reader->analyze($path, $directory ?? $this->directory())->attestations
+            );
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    public function testAPageEveryCertificateCarriesHoldsNobodyBack(): void
+    {
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            ...self::threePages('VANDENBRANDE Margaux'),
+            ...self::threePages('Sacha MEUNIER'),
+            ...self::threePages('Timéo ROSKAM'),
+        ]);
+
+        try {
+            $analysis = $this->reader->analyze($path, $this->directory());
+        } finally {
+            @unlink($path);
+        }
+
+        $this->assertSame(0, $analysis->pendingCount());
+        $this->assertSame([1, 2, 3], $analysis->matchedMemberIds());
+        $this->assertSame(3, $analysis->commonPages);
+        $this->assertSame(
+            ['1–3', '4–6', '7–9'],
+            array_map(static fn($read): string => $read->pageRangeLabel(), $analysis->attestations)
+        );
+    }
+
+    /** Certificates of several lengths, the page at another place in each (issue #1931). */
+    public function testTheCommonPageIsKnownWhereverItSits(): void
+    {
+        $this->assertSame(
+            [[null, null], [null, null], [null, null]],
+            $this->checksOf([
+                ['Chers parents,', 'VANDENBRANDE Margaux'],
+                self::COMMON,
+                ['Chers parents,', 'Sacha MEUNIER'],
+                ['Cadre II', 'Sacha MEUNIER'],
+                self::COMMON,
+                ...self::threePages('Timéo ROSKAM'),
+            ])
+        );
+    }
+
+    /** @return array<string, array{0: list<list<string>|null>, 1: list<array{0: LineCheck|null, 1: int|null}>}> */
+    public static function pagesStillToCheck(): array
+    {
+        $unnamed = [LineCheck::UnnamedPage, 2];
+        $kept = [null, null];
+
+        return [
+            'one word apart in each' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux', [...self::COMMON, 'Montant : 39,00']),
+                    ...self::threePages('Sacha MEUNIER', [...self::COMMON, 'Montant : 41,00']),
+                    ...self::threePages('Timéo ROSKAM', [...self::COMMON, 'Montant : 43,00']),
+                ],
+                [$unnamed, $unnamed, $unnamed],
+            ],
+            'two certificates only' => [
+                [...self::threePages('VANDENBRANDE Margaux'), ...self::threePages('Sacha MEUNIER')],
+                [$unnamed, $unnamed],
+            ],
+            'one of a kind among common ones' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux'),
+                    ...self::threePages('Sacha MEUNIER'),
+                    ...self::threePages('Timéo ROSKAM'),
+                    ...self::threePages('Alix PEETERS', ['Cadre I', 'Une annexe à part']),
+                ],
+                [$kept, $kept, $kept, $unnamed],
+            ],
+            'three times in one certificate' => [
+                [
+                    ['Chers parents,', 'VANDENBRANDE Margaux'],
+                    self::COMMON,
+                    self::COMMON,
+                    self::COMMON,
+                    ['Chers parents,', 'Sacha MEUNIER'],
+                ],
+                [$unnamed, $kept],
+            ],
+            'the same certificate three times' => [
+                [
+                    ...self::threePages('Sacha MEUNIER'),
+                    ...self::threePages('Sacha MEUNIER'),
+                    ...self::threePages('Sacha MEUNIER'),
+                ],
+                [$unnamed, $unnamed, $unnamed],
+            ],
+            'certificates nobody could be matched to' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux'),
+                    ...self::threePages('Sacha MEUNIER'),
+                    ...self::threePages('MARTIN Alice'),
+                    ...self::threePages('Zoé HERREMANS'),
+                ],
+                [$unnamed, $unnamed, [LineCheck::UnnamedPage, 1], $unnamed],
+            ],
+            'brothers and sisters, a page about their parents' => [
+                [
+                    ...self::threePages('Alix PEETERS', ['Debiteur', 'Annexe commune']),
+                    ...self::threePages('Billie PEETERS', ['Debiteur', 'Annexe commune']),
+                    ...self::threePages('Charlie PEETERS', ['Debiteur', 'Annexe commune']),
+                    ...self::threePages('Sacha MEUNIER', ['Debiteur', 'Autre annexe']),
+                ],
+                [$unnamed, $unnamed, $unnamed, $unnamed],
+            ],
+            'families sharing no more than « de »' => [
+                [
+                    ...self::threePages('Lou DE SMET'),
+                    ...self::threePages('Noa DE WOLF'),
+                    ...self::threePages('Sam DE BACKER'),
+                ],
+                [$kept, $kept, $kept],
+            ],
+            'a page naming a member inside a sentence' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'Que Zoé Herremans campe.']),
+                    ...self::threePages('Sacha MEUNIER', ['Annexe', 'Que Zoé Herremans campe.']),
+                    ...self::threePages('Timéo ROSKAM', ['Annexe', 'Que Zoé Herremans campe.']),
+                ],
+                [$unnamed, $unnamed, $unnamed],
+            ],
+            'a page naming a member of seven words' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', self::LONG_NAME_SENTENCE]),
+                    ...self::threePages('Sacha MEUNIER', ['Annexe', self::LONG_NAME_SENTENCE]),
+                    ...self::threePages('Timéo ROSKAM', ['Annexe', self::LONG_NAME_SENTENCE]),
+                ],
+                [$unnamed, $unnamed, $unnamed],
+            ],
+            'one member under two names' => [
+                [
+                    ...self::threePages('Alicia DUPONT'),
+                    ...self::threePages('Alicette DURANT'),
+                    ...self::threePages('Sacha MEUNIER'),
+                ],
+                [$unnamed, $unnamed, $unnamed],
+            ],
+            // The first one shares a word with each of the next two; the last
+            // three are strangers all the same.
+            'three strangers behind a common name' => [
+                [
+                    ...self::threePages('Sacha PEETERS'),
+                    ...self::threePages('Sacha MEUNIER'),
+                    ...self::threePages('Alix PEETERS'),
+                    ...self::threePages('Timéo ROSKAM'),
+                ],
+                [$kept, $kept, $kept, $kept],
+            ],
+            'a page carrying a national number' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'N° 85.07.30-033.28']),
+                    ...self::threePages('Sacha MEUNIER', ['Annexe', 'N° 85.07.30-033.28']),
+                    ...self::threePages('Timéo ROSKAM', ['Annexe', 'N° 85.07.30-033.28']),
+                ],
+                [$unnamed, $unnamed, $unnamed],
+            ],
+            'a national number with spaces round its dash' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'N° 85.07.30 - 033.28']),
+                    ...self::threePages('Sacha MEUNIER', ['Annexe', 'N° 85.07.30 - 033.28']),
+                    ...self::threePages('Timéo ROSKAM', ['Annexe', 'N° 85.07.30 - 033.28']),
+                ],
+                [$unnamed, $unnamed, $unnamed],
+            ],
+            'a national number with a long dash' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'N° 85.07.30 – 033.28']),
+                    ...self::threePages('Sacha MEUNIER', ['Annexe', 'N° 85.07.30 – 033.28']),
+                    ...self::threePages('Timéo ROSKAM', ['Annexe', 'N° 85.07.30 – 033.28']),
+                ],
+                [$unnamed, $unnamed, $unnamed],
+            ],
+            'a national number after another number' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'Page 12 85.07.30-033.28']),
+                    ...self::threePages('Sacha MEUNIER', ['Annexe', 'Page 12 85.07.30-033.28']),
+                    ...self::threePages('Timéo ROSKAM', ['Annexe', 'Page 12 85.07.30-033.28']),
+                ],
+                [$unnamed, $unnamed, $unnamed],
+            ],
+            'a page with more text than a page can hold' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux', self::endlessText()),
+                    ...self::threePages('Sacha MEUNIER', self::endlessText()),
+                    ...self::threePages('Timéo ROSKAM', self::endlessText()),
+                ],
+                [$unnamed, $unnamed, $unnamed],
+            ],
+            'a telephone number of as many digits' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'GSM 32475123456']),
+                    ...self::threePages('Sacha MEUNIER', ['Annexe', 'GSM 32475123456']),
+                    ...self::threePages('Timéo ROSKAM', ['Annexe', 'GSM 32475123456']),
+                ],
+                [$kept, $kept, $kept],
+            ],
+            'pages without text, however alike' => [
+                [
+                    ['Chers parents,', 'VANDENBRANDE Margaux'], [],
+                    ['Chers parents,', 'Sacha MEUNIER'], [],
+                    ['Chers parents,', 'Timéo ROSKAM'], [],
+                ],
+                [[LineCheck::UnreadablePage, 2], [LineCheck::UnreadablePage, 2], [LineCheck::UnreadablePage, 2]],
+            ],
+            'another trouble after the common page' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux'),
+                    ...self::threePages('Sacha MEUNIER'),
+                    ...self::threePages('Timéo ROSKAM'),
+                    ['Attestation', 'MARTIN Alice'],
+                ],
+                [$kept, $kept, [LineCheck::UnnamedPage, 4]],
+            ],
+            'another trouble before the common page' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux'),
+                    ...self::threePages('Sacha MEUNIER'),
+                    ['Chers parents,', 'Timéo ROSKAM'],
+                    ['Attestation', 'MARTIN Alice'],
+                    self::COMMON,
+                ],
+                [$kept, $kept, $unnamed],
+            ],
+        ];
+    }
+
+    /**
+     * @param list<list<string>|null>                      $pages
+     * @param list<array{0: LineCheck|null, 1: int|null}>  $expected
+     */
+    #[DataProvider('pagesStillToCheck')]
+    public function testOnlyAPageThatIsReallyNobodysIsLetThrough(array $pages, array $expected): void
+    {
+        $directory = $this->directory();
+        $people = [
+            ['Alix', 'Peeters'], ['Billie', 'Peeters'], ['Charlie', 'Peeters'], ['Sacha', 'Peeters'],
+            ['Anne Marie', 'Van Den Berg De Smet'], ['Lou', 'De Smet'], ['Noa', 'De Wolf'], ['Sam', 'De Backer'],
+        ];
+        foreach ($people as $index => [$first, $last]) {
+            $directory->add(20 + $index, $first, $last);
+        }
+
+        // The same person, before and after a change of name.
+        $directory->add(50, 'Alicia', 'Dupont');
+        $directory->add(50, 'Alicette', 'Durant');
+
+        $this->assertSame($expected, $this->checksOf($pages, $directory));
+    }
+
+    /** The same words over another drawing are another page: the text alone proves nothing. */
+    public function testTheSameTextOverAnotherDrawingIsStillToCheck(): void
+    {
+        $objects = [1000 => '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'];
+        $pages = [];
+        foreach (['VANDENBRANDE Margaux', 'Sacha MEUNIER', 'Tim\\351o ROSKAM'] as $index => $name) {
+            $texts = [
+                'BT /F1 11 Tf 60 800 Td (Chers parents,) Tj ET BT /F1 11 Tf 60 780 Td (' . $name . ') Tj ET',
+                'BT /F1 11 Tf 60 800 Td (Cadre I) Tj ET 0 0 ' . (10 + $index) . ' 9 re f',
+            ];
+            foreach ($texts as $position => $text) {
+                $number = 1001 + 2 * $index + $position;
+                $objects[$number] = AttestationsPdfBuilder::stream($text);
+                $pages[] = '/Resources << /Font << /F1 1000 0 R >> >> /Contents ' . $number . ' 0 R';
+            }
+        }
+
+        $path = (string) tempnam(sys_get_temp_dir(), 'attestations_drawing_');
+        file_put_contents($path, AttestationsPdfBuilder::buildRaw($pages, $objects));
+        try {
+            $analysis = $this->reader->analyze($path, $this->directory());
+        } finally {
+            @unlink($path);
+        }
+
+        $this->assertSame([1, 2, 3], $analysis->matchedMemberIds());
+        $this->assertSame(3, $analysis->pendingCount());
+        $this->assertSame(0, $analysis->commonPages);
+    }
+
+    /** The batch of the ticket: 127 certificates, 381 pages, all ready. */
+    public function testABatchOfTheUsualSizeIsReadyInReasonableTime(): void
+    {
+        $directory = new MemberNameDirectory();
+        $pages = [];
+        for ($i = 0; $i < 127; $i++) {
+            $surname = 'Nom' . chr(97 + intdiv($i, 26)) . chr(97 + $i % 26);
+            $first = 'Prenom' . chr(97 + $i % 26) . chr(97 + intdiv($i, 26));
+            $directory->add($i + 1, $first, $surname);
+            array_push($pages, ...self::threePages(
+                $first . ' ' . $surname,
+                array_map(static fn(int $line): string => 'Ligne commune numéro ' . $line, range(1, 60))
+            ));
+        }
+        $path = AttestationsTestHelper::writeTemporaryPdf($pages);
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+        $start = microtime(true);
+
+        try {
+            $analysis = $this->reader->analyze($path, $directory);
+        } finally {
+            @unlink($path);
+        }
+
+        $this->assertSame(381, $analysis->pageCount);
+        $this->assertCount(127, $analysis->attestations);
+        $this->assertSame(0, $analysis->pendingCount());
+        $this->assertSame(127, $analysis->commonPages);
+        // Wide bounds: what they catch is a comparison of every page with
+        // every other, not a slow machine.
+        $this->assertLessThan(30.0, microtime(true) - $start);
+        $this->assertLessThan(96 * 1024 * 1024, memory_get_peak_usage() - $before);
     }
 }

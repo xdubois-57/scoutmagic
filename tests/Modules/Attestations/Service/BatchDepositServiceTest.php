@@ -317,6 +317,44 @@ class BatchDepositServiceTest extends TestCase
         ];
     }
 
+    /**
+     * Issue #2126 from the outside: a page every certificate carries holds
+     * nobody back. The lines are ticked, each certificate belongs to its
+     * member at once, and the common page is still in every cut, in its place.
+     */
+    public function testCertificatesSharingACommonPageAreReadyAndKeepIt(): void
+    {
+        $pages = [];
+        foreach (['VANDENBRANDE Margaux', 'Sacha MEUNIER', 'Timéo ROSKAM'] as $name) {
+            array_push($pages, ['Chers parents,', $name], ['Cadre I', 'Organisme'], ['Cadre II', $name]);
+        }
+        $path = AttestationsTestHelper::writeTemporaryPdf($pages);
+
+        try {
+            $lines = $this->lines->findByBatch($this->deposit($path));
+        } finally {
+            @unlink($path);
+        }
+
+        $this->assertCount(3, $lines);
+        foreach ($lines as $line) {
+            $this->assertTrue($line->isSelected);
+            $this->assertNull($line->check);
+            $this->assertSame([$line->memberId, 'identified'], $this->ownerAndFloor($line->fileId));
+        }
+
+        $cut = (new Parser())->parseContent($this->fileStorage->retrieve((int) $lines[1]->fileId));
+        $this->assertSame(
+            ['Chers parents,', 'Cadre I', 'Cadre II'],
+            array_map(static fn($page): string => $page->getTextArray()[0], $cut->getPages())
+        );
+
+        $context = $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'attestation_batch_created'"
+        )->fetchColumn();
+        $this->assertSame(3, json_decode((string) $context, true)['common_pages']);
+    }
+
     /** A member assigned by hand to a held-back line does not tick it. */
     public function testAssigningAMemberDoesNotTickAHeldBackLine(): void
     {

@@ -41,6 +41,9 @@ final class MemberNameDirectory
     /** @var array<string, array<int, true>> folded name => set of members.id */
     private array $byName = [];
 
+    /** How many words the longest name has. */
+    private int $longest = 0;
+
     /**
      * Both orders, always. Desk holds first and last name in separate
      * columns; a certificate prints them in whichever order its template
@@ -54,6 +57,7 @@ final class MemberNameDirectory
                 continue;
             }
             $this->byName[$key][$memberId] = true;
+            $this->longest = max($this->longest, substr_count($key, ' ') + 1);
         }
     }
 
@@ -72,6 +76,24 @@ final class MemberNameDirectory
         sort($ids);
 
         return $ids;
+    }
+
+    /**
+     * Whether a member's name is anywhere in this text, inside a sentence
+     * included, however many words it has.
+     */
+    public function appearsIn(string $text): bool
+    {
+        $words = explode(' ', self::key($text));
+        foreach (array_keys($words) as $start) {
+            for ($length = 2; $length <= $this->longest; $length++) {
+                if (isset($this->byName[implode(' ', array_slice($words, $start, $length))])) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /** True when nothing was ever added — a site with no roster at all. */

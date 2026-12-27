@@ -13,6 +13,7 @@ use Modules\Attestations\Value\PdfAnalysis;
 use Modules\Attestations\Value\ReadAttestation;
 use Smalot\PdfParser\Document;
 use Core\File\PdfTextExtractor;
+use Core\Service\TextNormalizerService;
 use Smalot\PdfParser\Parser;
 
 /**
@@ -52,6 +53,11 @@ use Smalot\PdfParser\Parser;
  * one, or a file of several pages in which nothing marks a second certificate
  * (a cover letter on page 1).
  *
+ * **A page every certificate carries is nobody's** (issue #2126). A following
+ * page naming no member holds its line back unless the very same page — all
+ * that it draws, not its text alone — is in the certificates of several
+ * unrelated members of this file ({@see commonPages()}).
+ *
  * **Matching runs over every text field of the certificate's pages**, not
  * just the first: the name sits wherever the template put it, and the only
  * thing this document carries is the name — no Desk identifier, no date of
@@ -68,6 +74,30 @@ class AttestationPdfReader
      * only to notice a second member (a conflict), never to name the first.
      */
     private const MAX_FIELDS_PER_PAGE = 40;
+
+    /**
+     * How many members sharing no name must carry a page before it is
+     * nobody's. More than one: brothers and sisters can hold the same page
+     * about their parents.
+     */
+    private const UNRELATED_MEMBERS = 3;
+
+    /**
+     * How many holders of a page are compared three by three: more than
+     * enough to find three strangers, and a bound on the work when a whole
+     * unit shares its names.
+     */
+    private const MAX_HOLDERS = 100;
+
+    /**
+     * How many bytes of text a page may hold and still be searched for a
+     * name: many times what fits on one. A longer page is not cut short, for
+     * a name could be in the part left out: it stays to check.
+     */
+    private const MAX_PAGE_TEXT = 50_000;
+
+    /** The words of a surname two families share without being related. */
+    private const NAME_PARTICLES = ['de', 'du', 'des', 'van', 'von', 'der', 'den', 'le', 'la', 'd'];
 
     public function __construct(private ?Parser $parser = null)
     {
@@ -97,16 +127,30 @@ class AttestationPdfReader
             static fn(array $range): bool => self::namesAMember($pages[$range[0] - 1], $directory)
         ) !== [];
 
+        $readings = array_map(
+            fn(array $range): ReadAttestation => $this->readOne($pages, $range[0], $range[1], $directory),
+            $ranges
+        );
+        $commonPages = self::commonPages($pdfPath, $pages, $readings, $directory);
+
         $attestations = [];
-        foreach ($ranges as [$first, $last]) {
-            $read = $this->readOne($pages, $first, $last, $directory);
+        foreach ($readings as $read) {
+            [$first, $last] = [$read->firstPage, $read->lastPage];
             [$check, $checkPage] = count($ranges) === 1 && $pageCount > 1
                 ? [LineCheck::SingleDocument, null]
-                : $this->pageToCheck($pages, $first, $last, $directory, $boilerplate, $namesOnFirstPages);
+                : $this->pageToCheck(
+                    $pages,
+                    $first,
+                    $last,
+                    $directory,
+                    $boilerplate,
+                    $namesOnFirstPages,
+                    $commonPages
+                );
             $attestations[] = $check === null ? $read : $read->toCheck($check, $checkPage);
         }
 
-        return new PdfAnalysis($pageCount, self::mostFrequentSize($ranges), $attestations);
+        return new PdfAnalysis($pageCount, self::mostFrequentSize($ranges), $attestations, count($commonPages));
     }
 
     /**
@@ -184,6 +228,7 @@ class AttestationPdfReader
      *
      * @param list<list<string>>  $pages
      * @param array<string, true> $boilerplate fields printed on several certificates
+     * @param array<int, true>    $commonPages pages of the file that are nobody's
      *
      * @return array{0: LineCheck|null, 1: int|null}
      */
@@ -193,7 +238,8 @@ class AttestationPdfReader
         int $lastPage,
         MemberNameDirectory $directory,
         array $boilerplate,
-        bool $namesOnFirstPages
+        bool $namesOnFirstPages,
+        array $commonPages
     ): array {
         foreach (array_slice($pages, $firstPage - 1, $lastPage - $firstPage + 1) as $index => $fields) {
             $page = $index + 1;
@@ -211,6 +257,9 @@ class AttestationPdfReader
                 }
                 continue;
             }
+            if (isset($commonPages[$firstPage + $index])) {
+                continue;
+            }
             if (!self::namesAMember($fields, $directory)) {
                 return [LineCheck::UnnamedPage, $page];
             }
@@ -220,6 +269,166 @@ class AttestationPdfReader
         }
 
         return [null, null];
+    }
+
+    /**
+     * The following pages, 1-based in the file, that belong to no member in
+     * particular: naming none, and drawn exactly alike in the certificates of
+     * at least UNRELATED_MEMBERS members whose names have no word in common.
+     *
+     * The text is compared first, because it is already read: a page is only
+     * fingerprinted when enough other certificates hold the same words. Every
+     * page is looked at once, never against each other.
+     *
+     * Only a certificate matched to one member counts, and a member once:
+     * the same certificate deposited twice proves nothing. The page is then
+     * nobody's wherever it sits, in a certificate held back for another
+     * reason too — that reason stands.
+     *
+     * @param list<list<string>>     $pages
+     * @param list<ReadAttestation>  $readings
+     *
+     * @return array<int, true>
+     */
+    private static function commonPages(
+        string $pdfPath,
+        array $pages,
+        array $readings,
+        MemberNameDirectory $directory
+    ): array {
+        $byText = [];
+        $holders = [];
+        foreach ($readings as $read) {
+            for ($page = $read->firstPage + 1; $page <= $read->lastPage; $page++) {
+                $fields = $pages[$page - 1];
+                if ($fields === []) {
+                    continue;
+                }
+                $byText[hash('sha256', implode("\n", $fields))][] = $page;
+                $member = $read->matchedMemberId();
+                if ($member !== null) {
+                    $holders[$page] = [$member, self::wordsOfAName((string) $read->readName)];
+                }
+            }
+        }
+
+        $candidates = array_filter(
+            $byText,
+            static fn(array $same): bool => self::areUnrelated($same, $holders)
+                && !self::isAboutSomebody($pages[$same[0] - 1], $directory)
+        );
+        $fingerprints = $candidates === [] ? null : PdfPageFingerprints::open($pdfPath);
+        if ($fingerprints === null) {
+            return [];
+        }
+
+        $common = [];
+        foreach ($candidates as $same) {
+            $byDrawing = [];
+            foreach ($same as $page) {
+                $fingerprint = $fingerprints->of($page);
+                if ($fingerprint !== null) {
+                    $byDrawing[$fingerprint][] = $page;
+                }
+            }
+            foreach ($byDrawing as $alike) {
+                if (self::areUnrelated($alike, $holders)) {
+                    $common += array_fill_keys($alike, true);
+                }
+            }
+        }
+
+        return $common;
+    }
+
+    /** @return array<string, true> the words that tell a family, particles left out */
+    private static function wordsOfAName(string $name): array
+    {
+        $words = array_diff(explode(' ', TextNormalizerService::fold($name)), self::NAME_PARTICLES, ['']);
+
+        return array_fill_keys($words, true);
+    }
+
+    /**
+     * Whether UNRELATED_MEMBERS of the members holding these pages have no
+     * name in common, two by two. The order of the certificates only matters
+     * past MAX_HOLDERS members, where a trio can be missed: the page is then
+     * still to check.
+     *
+     * A member counts once, under every name it was read with: the directory
+     * also knows the names somebody had in earlier years.
+     *
+     * @param list<int>                                         $pages
+     * @param array<int, array{0: int, 1: array<string, true>}> $holders page => member and words of its name
+     */
+    private static function areUnrelated(array $pages, array $holders): bool
+    {
+        $names = [];
+        foreach ($pages as $page) {
+            [$member, $words] = $holders[$page] ?? [0, []];
+            if ($words !== []) {
+                $names[$member] = ($names[$member] ?? []) + $words;
+            }
+        }
+
+        return self::hasStrangers(array_slice(array_values($names), 0, self::MAX_HOLDERS), self::UNRELATED_MEMBERS);
+    }
+
+    /**
+     * Whether $count of these names share no word with one another.
+     *
+     * @param list<array<string, true>> $names
+     */
+    private static function hasStrangers(array $names, int $count): bool
+    {
+        if ($count === 0) {
+            return true;
+        }
+        foreach ($names as $index => $name) {
+            $strangers = array_values(array_filter(
+                array_slice($names, $index + 1),
+                static fn(array $other): bool => array_intersect_key($name, $other) === []
+            ));
+            if (count($strangers) >= $count - 1 && self::hasStrangers($strangers, $count - 1)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a page is one person's however many times it is printed: it
+     * names a member anywhere, inside a sentence included, or carries a
+     * Belgian national number. The number is read with its check digits, so
+     * that a telephone number is not taken for one, and however its groups
+     * are set apart: spaces, any dash, a new line.
+     *
+     * @param list<string> $fields
+     */
+    private static function isAboutSomebody(array $fields, MemberNameDirectory $directory): bool
+    {
+        $text = implode("\n", $fields);
+        if (strlen($text) > self::MAX_PAGE_TEXT || $directory->appearsIn(implode(' ', $fields))) {
+            return true;
+        }
+
+        $gap = '[^\d\p{L}]{0,3}';
+        $number = '\d{2}' . $gap . '\d{2}' . $gap . '\d{2}' . $gap . '\d{3}';
+        // Looked for from every digit: one that starts too early hides none.
+        $pattern = '/(?<![\d+])(?=(' . $number . ')' . $gap . '(\d{2})(?!\d))/u';
+        preg_match_all($pattern, mb_scrub($text, 'UTF-8'), $found, PREG_SET_ORDER);
+        foreach ($found as [, $number, $check]) {
+            $number = (int) preg_replace('/\D/', '', $number);
+            // The digits of somebody born since 2000 are read behind a 2.
+            foreach ([$number, 2_000_000_000 + $number] as $value) {
+                if (97 - $value % 97 === (int) $check) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /** @param list<string> $fields */

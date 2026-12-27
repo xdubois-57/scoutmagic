@@ -2461,6 +2461,14 @@ la ligne est un « conflit » : tous les candidats sont conservés, rien n'est c
 avertissement s'affiche, et une personne ouvre le PDF découpé avant de choisir. Une découpe décalée
 attribuerait l'attestation de chaque famille à la suivante : c'est le pire résultat possible.
 
+**Une page sans nom reste à vérifier, sauf si elle est commune à tous.** Une page qui ne nomme aucun
+membre a pu être avalée par la coupe : la ligne n'est pas cochée d'avance. Certains modèles contiennent
+pourtant une page générale, identique pour chacun (l'organisme de garde, par exemple). Le site la
+reconnaît quand la page entière — texte, images et mise en page, pas seulement les mots — est la même
+dans les attestations d'au moins trois membres sans nom commun, et qu'elle ne porte ni nom de membre,
+ni numéro national. Elle ne retient alors plus la ligne ; elle reste dans chaque PDF découpé, à sa
+place. Les autres contrôles s'appliquent toujours, et le moindre doute laisse la page à vérifier.
+
 **L'appariement se fait sur le nom**, indexé dans les deux sens (« Nom Prénom » et « Prénom Nom »),
 en minuscules et sans accents. C'est la seule information dont le PDF dispose : il ne porte ni
 identifiant Desk, ni date de naissance.
