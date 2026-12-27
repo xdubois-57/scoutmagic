@@ -1854,6 +1854,7 @@ class RestoreBackupRoundTripTest extends TestCase
     {
         return [
             'scheduled_actions dropped and not yet recreated' => ['scheduled_actions', false],
+            'settings dropped and not yet recreated' => ['settings', false],
             'just after scheduled_actions was replaced' => ['scheduled_actions', true],
             'just after settings was replaced' => ['settings', true],
             'just after user_accounts was replaced' => ['user_accounts', true],
@@ -1887,9 +1888,12 @@ class RestoreBackupRoundTripTest extends TestCase
 
         $this->assertSame($before, $this->fingerprint());
         $this->assertSame('Unité d\'aujourd\'hui', $this->unitName());
-        $this->assertNull($this->inProgress()->read(), 'a successful rollback leaves no record');
         $this->assertContains('backup_restore_interrupted', $this->journalTypes());
+        // Told by the pass after, on the whole database this one put back.
+        $this->assertSame(RestoreInProgress::PHASE_RECOVERED, $this->inProgress()->read()['phase'] ?? null);
         $this->assertFalse((new RestoreBackupHandler())->recoverInterrupted($this->context()));
+        (new RestoreBackupHandler())->announceRecovery($this->context());
+        $this->assertNull($this->inProgress()->read(), 'a recovery that was announced leaves no record');
     }
 
     public function testTheTaskThatRanTheInterruptedRestoreIsNotRunAgain(): void
@@ -1897,7 +1901,7 @@ class RestoreBackupRoundTripTest extends TestCase
         $backupId = $this->takeServerBackup();
         $taskId = (new SchedulerRepository($this->pdo()))
             ->create('core', 'restore_backup', date('Y-m-d H:i:s'), null, null);
-        $this->pdo()->exec("UPDATE scheduled_actions SET status = 'processing' WHERE id = " . $taskId);
+        $this->pdo()->prepare("UPDATE scheduled_actions SET status = 'processing' WHERE id = ?")->execute([$taskId]);
 
         $this->pauseTheRestoreOf($backupId, 'settings', true);
         $this->killTheRestoreWhilePaused(
@@ -1905,10 +1909,9 @@ class RestoreBackupRoundTripTest extends TestCase
         );
         (new RestoreBackupHandler())->recoverInterrupted($this->context());
 
-        $this->assertSame(
-            'failed',
-            $this->pdo()->query('SELECT status FROM scheduled_actions WHERE id = ' . $taskId)->fetchColumn()
-        );
+        $status = $this->pdo()->prepare('SELECT status FROM scheduled_actions WHERE id = ?');
+        $status->execute([$taskId]);
+        $this->assertSame('failed', $status->fetchColumn());
     }
 
     public function testARestoreReallyInProgressIsLeftAlone(): void
@@ -1942,7 +1945,34 @@ class RestoreBackupRoundTripTest extends TestCase
         $this->assertTrue((new RestoreBackupHandler())->recoverInterrupted($this->context()));
 
         $this->assertSame($before, $this->fingerprint());
-        $this->assertNull($this->inProgress()->read());
+        $this->assertSame(RestoreInProgress::PHASE_RECOVERED, $this->inProgress()->read()['phase'] ?? null);
+    }
+
+    /**
+     * A rollback on the resume pass keeps the id of the task that ran the
+     * restore, a row of the database the rollback puts back — never its
+     * own, a row of the restored one (review of #2174).
+     */
+    public function testARollbackOnTheResumePassKeepsTheOriginalTask(): void
+    {
+        $restore = $this->inProgress();
+        $restore->begin(['scheduled_action_id' => 100] + $this->record('/a.sql', '/a.zip'));
+        $restore->handOver();
+
+        $method = new \ReflectionMethod(RestoreBackupHandler::class, 'beginRollbackRecord');
+        $record = $method->invoke(
+            new RestoreBackupHandler(),
+            $this->context(),
+            ['id' => 0, 'dbDump' => '/a.sql', 'zip' => '/a.zip'],
+            null,
+            ['scheduled_action_id' => 101],
+            null,
+            null
+        );
+        $record?->release();
+
+        $this->assertSame(100, $this->inProgress()->read()['scheduled_action_id'] ?? null);
+        $this->assertSame(RestoreInProgress::PHASE_ROLLING_BACK, $this->inProgress()->read()['phase'] ?? null);
     }
 
     public function testARollbackThatFailsKeepsTheRecordAndSaysWhereTheCopyIs(): void
@@ -1953,9 +1983,17 @@ class RestoreBackupRoundTripTest extends TestCase
             $this->storagePath . '/backups/auto_restore_absent.zip'
         ));
         $dying->release();
+        $log = $this->storagePath . '/php-error.log';
+        $previousLog = ini_set('error_log', $log);
 
-        $this->assertTrue((new RestoreBackupHandler())->recoverInterrupted($this->context()));
+        try {
+            $this->assertTrue((new RestoreBackupHandler())->recoverInterrupted($this->context()));
+        } finally {
+            ini_set('error_log', (string) $previousLog);
+        }
 
+        // Said where no database is needed: the pages may be down with it.
+        $this->assertStringContainsString('storage/backups/auto_restore_absent.zip', (string) file_get_contents($log));
         $this->assertSame(RestoreInProgress::PHASE_ROLLBACK_FAILED, $this->inProgress()->read()['phase'] ?? null);
         $points = (new InterruptedRestoreAttentionProvider($this->storagePath))->collect(0);
         $this->assertCount(1, $points);
@@ -2313,7 +2351,10 @@ class RestoreBackupRoundTripTest extends TestCase
                 $sums[] = $table;
                 continue;
             }
-            $row = $this->pdo()->query('CHECKSUM TABLE `' . $table . '`')->fetch(\PDO::FETCH_NUM);
+            // An identifier cannot be bound: it comes from SHOW TABLES and
+            // is quoted as one.
+            $row = $this->pdo()->query('CHECKSUM TABLE `' . str_replace('`', '``', (string) $table) . '`')
+                ->fetch(\PDO::FETCH_NUM);
             $sums[] = $table . '=' . (string) ($row[1] ?? '');
         }
 
@@ -2382,7 +2423,7 @@ class RestoreBackupRoundTripTest extends TestCase
         posix_kill($child, SIGKILL);
         pcntl_waitpid($child, $status);
         $this->assertNotFalse($threadId, 'the restore never reached its pause');
-        $this->server->exec('KILL ' . (int) $threadId);
+        $this->server->prepare('KILL ?')->execute([(int) $threadId]);
     }
 
     private function context(): TaskContext

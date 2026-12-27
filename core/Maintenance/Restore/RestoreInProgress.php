@@ -37,7 +37,12 @@ use Core\Maintenance\BackupException;
  * - `handed_over`: the replacement is done and the resume task queued in
  *   the restored database carries the copy itself; nothing to take over;
  * - `rollback_failed`: the copy could not be put back — kept, and read by
- *   {@see InterruptedRestoreAttentionProvider}, never retried every minute.
+ *   {@see InterruptedRestoreAttentionProvider}, never retried every minute;
+ * - `recovered`: the next pass put the copy back before anything else of
+ *   it could run; the pass after, on a whole database, tells the
+ *   requester and removes the record;
+ * - `finished`: written when the record could not be deleted, so that it
+ *   is never taken for a dead restore.
  *
  * The record goes once a restore or a rollback has succeeded.
  */
@@ -47,6 +52,8 @@ final class RestoreInProgress
     public const PHASE_ROLLING_BACK = 'rolling_back';
     public const PHASE_HANDED_OVER = 'handed_over';
     public const PHASE_ROLLBACK_FAILED = 'rollback_failed';
+    public const PHASE_RECOVERED = 'recovered';
+    public const PHASE_FINISHED = 'finished';
 
     private const RECORD = 'temp/restore_in_progress.json';
     private const LOCK = 'temp/restore_in_progress.lock';
@@ -92,15 +99,20 @@ final class RestoreInProgress
     {
         $record = $this->read();
         if ($record !== null) {
-            $this->write($values + $record);
+            $this->writeIfPossible($values + $record);
         }
     }
 
+    /**
+     * Best effort, never a reason to stop: a rollback must not be skipped
+     * because its phase could not be written, and the record already on
+     * the disk still names the copy.
+     */
     public function enter(string $phase): void
     {
         $record = $this->read();
         if ($record !== null) {
-            $this->write(['phase' => $phase] + $record);
+            $this->writeIfPossible(['phase' => $phase] + $record);
         }
     }
 
@@ -121,8 +133,27 @@ final class RestoreInProgress
     /** A restore or a rollback that succeeded: nothing is left to undo. */
     public function finish(): void
     {
-        @unlink($this->path(self::RECORD));
+        $path = $this->path(self::RECORD);
+        if (is_file($path) && !@unlink($path)) {
+            $this->enter(self::PHASE_FINISHED);
+        }
         $this->release();
+    }
+
+    /**
+     * The record the pass that rolled a dead restore back left for the
+     * next one, with its lock held by the caller, or null.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function takeRecovered(): ?array
+    {
+        $record = $this->read();
+        if (($record['phase'] ?? null) !== self::PHASE_RECOVERED || !$this->acquire()) {
+            return null;
+        }
+
+        return $this->read();
     }
 
     /**
@@ -226,6 +257,16 @@ final class RestoreInProgress
         if ($written === false || !@chmod($temporary, 0o600) || !@rename($temporary, $target)) {
             @unlink($temporary);
             throw new BackupException('Le témoin de la restauration ne peut pas être écrit.');
+        }
+    }
+
+    /** @param array<string, mixed> $record */
+    private function writeIfPossible(array $record): void
+    {
+        try {
+            $this->write($record);
+        } catch (BackupException) {
+            // The record on the disk stays as it was.
         }
     }
 

@@ -120,6 +120,41 @@ class RestoreInProgressTest extends TestCase
         $this->assertNull($this->inProgress()->takeOverIfAbandoned());
     }
 
+    public function testARecoveredRecordIsNotTakenOverAndIsHandedToTheNextPassOnce(): void
+    {
+        $restore = $this->inProgress();
+        $restore->begin($this->copy());
+        $restore->enter(RestoreInProgress::PHASE_RECOVERED);
+        $restore->release();
+
+        $this->assertNull($this->inProgress()->takeOverIfAbandoned());
+        $next = $this->inProgress();
+        $this->assertSame(3, $next->takeRecovered()['requested_by'] ?? null);
+        $this->assertNull($this->inProgress()->takeRecovered(), 'the taker holds the lock');
+        $next->finish();
+        $this->assertNull($this->inProgress()->read());
+    }
+
+    public function testAPhaseThatCannotBeWrittenNeverStopsTheCaller(): void
+    {
+        $restore = $this->inProgress();
+        $restore->begin($this->copy());
+        chmod($this->storagePath . '/temp', 0o500);
+
+        try {
+            $restore->enter(RestoreInProgress::PHASE_ROLLING_BACK);
+        } finally {
+            chmod($this->storagePath . '/temp', 0o700);
+            $restore->release();
+        }
+
+        // Unless the process can write anyway (root): then it was written.
+        $this->assertContains(
+            $this->inProgress()->read()['phase'] ?? null,
+            [RestoreInProgress::PHASE_REPLACING, RestoreInProgress::PHASE_ROLLING_BACK]
+        );
+    }
+
     private function inProgress(): RestoreInProgress
     {
         return new RestoreInProgress($this->storagePath);

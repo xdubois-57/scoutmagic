@@ -41,13 +41,10 @@ final class InterruptedRestoreAttentionProvider implements AttentionPointProvide
             return [];
         }
 
-        $copies = array_values(array_filter(
-            [$this->fromSiteRoot($record['safety_zip'] ?? null), $this->fromSiteRoot($record['safety_db_dump'] ?? null)]
-        ));
-        $where = $copies === []
+        $copies = self::copyLocation($record, $this->storagePath);
+        $where = $copies === ''
             ? 'L\'emplacement de la copie de sécurité n\'a pas été retrouvé.'
-            : 'La copie de sécurité prise juste avant se trouve dans ' . implode(' et ', $copies)
-                . ', depuis la racine du site.';
+            : 'La copie de sécurité prise juste avant se trouve dans ' . $copies . ', depuis la racine du site.';
 
         return [new AttentionPoint(
             title: 'Une restauration interrompue n\'a pas pu être annulée : le site est peut-être incomplet',
@@ -60,13 +57,22 @@ final class InterruptedRestoreAttentionProvider implements AttentionPointProvide
         )];
     }
 
-    private function fromSiteRoot(mixed $path): ?string
+    /**
+     * The safety copy's two files, from the site root, or '' when the
+     * record names none.
+     *
+     * @param array<string, mixed> $record
+     */
+    public static function copyLocation(array $record, string $storagePath): string
     {
-        if (!is_string($path) || $path === '') {
-            return null;
+        $root = dirname($storagePath) . '/';
+        $copies = [];
+        foreach ([$record['safety_zip'] ?? null, $record['safety_db_dump'] ?? null] as $path) {
+            if (is_string($path) && $path !== '') {
+                $copies[] = str_starts_with($path, $root) ? substr($path, strlen($root)) : basename($path);
+            }
         }
-        $root = dirname($this->storagePath) . '/';
 
-        return str_starts_with($path, $root) ? substr($path, strlen($root)) : basename($path);
+        return implode(' et ', $copies);
     }
 }

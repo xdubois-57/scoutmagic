@@ -125,6 +125,11 @@ if (!$secretManager->isInitialized()) {
     exit(1);
 }
 
+// A portable restore killed while it wrote the site's keys leaves a pair
+// that does not open (issue #2139): put back the pair it held aside before
+// anything reads them. Files only — the rest of the recovery is below.
+\Core\Maintenance\Task\RestoreBackupHandler::recoverHeldSecrets(dirname(__DIR__) . '/storage');
+
 $secrets = $secretManager->readSecrets();
 
 $connection = new Connection(
@@ -167,6 +172,26 @@ $encryptionService = EncryptionService::fromEncodedKeys(
     (string) ($secrets['encryption_key'] ?? ''),
     (string) ($secrets['blind_index_key'] ?? '')
 );
+
+// A restore whose process died after its first write (issue #2139) — its
+// record under storage/temp, its lock free — is rolled back to the safety
+// copy it took, here: before anything below reads a database that may be
+// half one date, half the other, or lack `settings` or `scheduled_actions`
+// altogether. Hence a context built from the connection alone, which sends
+// nothing: the pass after tells the requester. A restore still running
+// holds the lock and is left alone. The rollback replaced the database:
+// this pass ends there, as after any task that did.
+if ((new \Core\Maintenance\Task\RestoreBackupHandler())->recoverInterrupted(new \Core\Scheduler\TaskContext(
+    $connection,
+    $encryptionService,
+    new \Core\Mail\MailService('local', '', '', '', new DkimManager(dirname(__DIR__) . '/storage'), ''),
+    new JournalService(new JournalRepository($pdo)),
+    new SettingService(new SettingRepository($pdo)),
+    new UserAccountRepository($pdo, $encryptionService),
+    dirname(__DIR__) . '/storage'
+))) {
+    exit(0);
+}
 
 // Create services
 $settingService = new SettingService(new SettingRepository($pdo));
@@ -548,15 +573,9 @@ $taskContext = scoutmagicBootstrapScheduler(
     sandboxLossState: $sandboxLossState
 );
 
-// A restore whose process died after its first write (issue #2139) —
-// its record under storage/temp, its lock free — is rolled back to the
-// safety copy it took, before anything runs on a database half one date,
-// half the other. Migrating that mixture first would only add to it. A
-// restore still running holds the lock and is left alone. The rollback
-// replaced the database: this pass ends there, as after any task that did.
-if ((new \Core\Maintenance\Task\RestoreBackupHandler())->recoverInterrupted($taskContext)) {
-    exit(0);
-}
+// The pass after such a rollback (above), on the whole database it put
+// back: the requester is told the restore was interrupted and cancelled.
+(new \Core\Maintenance\Task\RestoreBackupHandler())->announceRecovery($taskContext);
 
 // Migrate the whole declared schema, before anything else runs.
 //
