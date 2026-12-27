@@ -90,6 +90,7 @@ class FinanceJournal
         $redated = [];
         $redatedLines = [];
         $openingsAdjusted = [];
+        $balanceGaps = [];
         foreach ($result->accounts as $outcome) {
             // Ids and dates only: a journal line carries no bank data.
             foreach ($outcome->redatedLines as ['id' => $id, 'from' => $from, 'to' => $to]) {
@@ -99,7 +100,10 @@ class FinanceJournal
             $refusedStatus[$outcome->account->id] =
                 count($outcome->unimported) - $withoutReference[$outcome->account->id];
             $redated[$outcome->account->id] = $outcome->linesRedated;
-            if ($outcome->openingAdjustment !== null) {
+            if ($outcome->balanceDiscrepancy !== null) {
+                $balanceGaps[$outcome->account->id] = (int) round($outcome->balanceDiscrepancy * 100);
+            }
+            if ($outcome->typedAdjustments !== []) {
                 $openingsAdjusted[] = $outcome->account->id;
             }
         }
@@ -139,6 +143,8 @@ class FinanceJournal
                     'lines_redated' => $redated,
                     'redated_lines' => $redatedLines,
                     'opening_balance_adjusted' => $openingsAdjusted,
+                    // Cents between the balance given and the one calculated.
+                    'balance_gap_cents' => $balanceGaps,
                 ],
                 $actorUserAccountId
             )

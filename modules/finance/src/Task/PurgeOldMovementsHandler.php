@@ -253,7 +253,7 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
 
                 // Computed before any deletion — the ledger's own opinion of
                 // the balance at the fiscal year's end, seeding continuity.
-                $consolidatedBalance = $balanceService->getBalanceAt(
+                $consolidatedBalance = $balanceService->getBalanceFromCheckpoint(
                     $account,
                     DateInput::requireFromStorage($fiscalYear->endDate, 'finance_fiscal_years.end_date')
                 );

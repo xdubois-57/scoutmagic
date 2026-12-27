@@ -17,6 +17,8 @@ namespace Core\Security\Firewall;
  */
 final class AddressRange
 {
+    private const IPV4_IN_IPV6 = "\0\0\0\0\0\0\0\0\0\0\xff\xff";
+
     private function __construct(
         private readonly string $network,
         public readonly int $prefix
@@ -71,6 +73,19 @@ final class AddressRange
         return $this->prefix >= ($this->isIpv6() ? 64 : 32) ? (string) inet_ntop($this->network) : null;
     }
 
+    /** @return array{string, string} the first and the last address, on 16 bytes, an IPv4 one in its IPv6 form */
+    public function bounds(): array
+    {
+        $last = '';
+        foreach (str_split($this->network) as $index => $byte) {
+            $kept = max(0, min(8, $this->prefix - $index * 8));
+            $last .= chr(ord($byte) | (0xff >> $kept));
+        }
+        $front = $this->isIpv6() ? '' : self::IPV4_IN_IPV6;
+
+        return [$front . $this->network, $front . $last];
+    }
+
     public function isIpv6(): bool
     {
         return strlen($this->network) === 16;
@@ -93,9 +108,10 @@ final class AddressRange
         if ($packed === false) {
             return null;
         }
-        $mapped = str_repeat("\0", 10) . "\xff\xff";
 
-        return strlen($packed) === 16 && str_starts_with($packed, $mapped) ? substr($packed, 12) : $packed;
+        return strlen($packed) === 16 && str_starts_with($packed, self::IPV4_IN_IPV6)
+            ? substr($packed, 12)
+            : $packed;
     }
 
     private static function mask(string $packed, int $prefix): string

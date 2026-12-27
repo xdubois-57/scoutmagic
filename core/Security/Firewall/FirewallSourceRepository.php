@@ -102,10 +102,84 @@ class FirewallSourceRepository
         );
     }
 
+    /** A row to keep a second opinion on, for a source that has none yet. */
+    public function remember(string $sourceHash, \DateTimeImmutable $expiresAt): void
+    {
+        $this->ensureRow($sourceHash, $expiresAt);
+    }
+
+    public function noteListed(string $sourceHash, bool $isListed): void
+    {
+        $this->pdo->prepare('UPDATE firewall_sources SET is_listed = ? WHERE source_hash = ?')
+            ->execute([(int) $isListed, $sourceHash]);
+    }
+
+    /**
+     * True for the one request that may ask $service about this source: no
+     * score of that service since $freshSince, and no unanswered lookup since
+     * $retrySince. The row then lives at least until $expiresAt, or the same
+     * question would be asked again.
+     */
+    public function claimReputation(
+        string $sourceHash,
+        string $service,
+        \DateTimeImmutable $now,
+        \DateTimeImmutable $freshSince,
+        \DateTimeImmutable $retrySince,
+        \DateTimeImmutable $expiresAt
+    ): bool {
+        $stmt = $this->pdo->prepare(
+            'UPDATE firewall_sources SET reputation_service = ?, reputation_score = NULL, reputation_at = ?,
+                expires_at = CASE WHEN expires_at < ? THEN ? ELSE expires_at END
+             WHERE source_hash = ? AND (reputation_at IS NULL OR reputation_service <> ? OR reputation_at <= ?
+                OR (reputation_score IS NULL AND reputation_at <= ?))'
+        );
+        $stmt->execute([
+            $service, $now->format(self::FORMAT),
+            $expiresAt->format(self::FORMAT), $expiresAt->format(self::FORMAT),
+            $sourceHash, $service, $freshSince->format(self::FORMAT), $retrySince->format(self::FORMAT),
+        ]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    public function storeReputation(string $sourceHash, string $service, int $score): void
+    {
+        $this->pdo->prepare(
+            'UPDATE firewall_sources SET reputation_score = ? WHERE source_hash = ? AND reputation_service = ?'
+        )->execute([$score, $sourceHash, $service]);
+    }
+
+    /** A score is kept a day, however long the source itself is. */
+    public function forgetReputations(\DateTimeImmutable $before): int
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE firewall_sources SET reputation_service = NULL, reputation_score = NULL, reputation_at = NULL
+             WHERE reputation_at <= ?'
+        );
+        $stmt->execute([$before->format(self::FORMAT)]);
+
+        return $stmt->rowCount();
+    }
+
+    /** Who confirmed an offence is only of use while the source is held back. */
+    public function forgetConfirmations(\DateTimeImmutable $now): int
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE firewall_sources SET confirmed_by = NULL
+             WHERE confirmed_by IS NOT NULL AND (tier_until IS NULL OR tier_until <= ?)'
+        );
+        $stmt->execute([$now->format(self::FORMAT)]);
+
+        return $stmt->rowCount();
+    }
+
     /**
      * Moves the source to a tier, unless another request of the same burst
-     * already did: the row must still carry the offence this one was decided
-     * on. True for the one that wins.
+     * already did: the row must still carry the offence and the tier this one
+     * was decided on. True for the one that wins.
+     *
+     * @param ?string $confirmedBy who confirmed it, kept while the source is held back
      */
     public function recordOffence(
         FirewallSource $seen,
@@ -113,14 +187,15 @@ class FirewallSourceRepository
         FirewallTier $tier,
         FirewallRule $reason,
         ?string $reasonDetail,
-        \DateTimeImmutable $now
+        \DateTimeImmutable $now,
+        ?string $confirmedBy = null
     ): bool {
         $previous = $seen->lastOffenceAt?->format(self::FORMAT);
         $stmt = $this->pdo->prepare(
             'UPDATE firewall_sources SET
                 tier = ?, tier_until = ?, offence_count = ?, last_offence_at = ?, last_hit_at = ?,
-                reason = ?, reason_detail = ?, expires_at = ?
-             WHERE source_hash = ? AND offence_count = ? AND '
+                reason = ?, reason_detail = ?, confirmed_by = ?, expires_at = ?
+             WHERE source_hash = ? AND offence_count = ? AND tier = ? AND '
                 . ($previous === null ? 'last_offence_at IS NULL' : 'last_offence_at = ?')
         );
         $stmt->execute([
@@ -131,9 +206,11 @@ class FirewallSourceRepository
             $now->format(self::FORMAT),
             $reason->value,
             $reasonDetail,
+            $confirmedBy,
             $now->modify('+' . FirewallTier::OFFENCE_MEMORY_DAYS . ' days')->format(self::FORMAT),
             $seen->sourceHash,
             $seen->offenceCount,
+            $seen->tier->value,
             ...($previous === null ? [] : [$previous]),
         ]);
 
@@ -169,7 +246,7 @@ class FirewallSourceRepository
     {
         $stmt = $this->pdo->prepare(
             'UPDATE firewall_sources SET tier = 0, tier_until = NULL, score = 0, not_found_count = 0, csrf_count = 0,
-                offence_count = 0, last_offence_at = NULL
+                offence_count = 0, last_offence_at = NULL, confirmed_by = NULL
              WHERE source_hash = ? AND tier <> 0'
         );
         $stmt->execute([$sourceHash]);
@@ -182,7 +259,7 @@ class FirewallSourceRepository
     {
         $this->pdo->prepare(
             'UPDATE firewall_sources SET tier = 0, tier_until = NULL, score = 0, not_found_count = 0, csrf_count = 0,
-                offence_count = 0, last_offence_at = NULL'
+                offence_count = 0, last_offence_at = NULL, confirmed_by = NULL'
         )->execute();
     }
 
@@ -299,7 +376,12 @@ class FirewallSourceRepository
             (int) $row['offence_count'],
             DateInput::fromStorage($row['last_offence_at']),
             FirewallRule::tryFrom((string) $row['reason']),
-            $row['reason_detail'] === null ? null : (string) $row['reason_detail']
+            $row['reason_detail'] === null ? null : (string) $row['reason_detail'],
+            $row['is_listed'] === null ? null : (bool) $row['is_listed'],
+            $row['reputation_service'] === null ? null : (string) $row['reputation_service'],
+            $row['reputation_score'] === null ? null : (int) $row['reputation_score'],
+            DateInput::fromStorage($row['reputation_at']),
+            $row['confirmed_by'] === null ? null : (string) $row['confirmed_by']
         );
     }
 }

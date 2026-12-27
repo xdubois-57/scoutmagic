@@ -56,6 +56,12 @@ final class SubProcessorView
     public const CATEGORY_BACKUP = 'backup';
 
     /**
+     * The reputation service the application firewall asks about an address
+     * that already behaved like a robot (#2108), while one is configured.
+     */
+    public const CATEGORY_IP_REPUTATION = 'ip_reputation';
+
+    /**
      * The SOS line's telephony provider (module `sos_staff`), still named
      * by core itself (Core\View\RgpdContentService::phoneProvider()).
      */

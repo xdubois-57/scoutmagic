@@ -18,8 +18,9 @@ namespace Core\Mail\Transport;
  * is a relay that works, whatever it was doing ten minutes ago.
  *
  * **The rule that overrides everything else: the breaker never empties a
- * lane.** {@see MailTransportChain} tries the last candidate even when
- * its circuit is open. Without that, a breaker still armed after the
+ * lane.** When every candidate's circuit is open, {@see MailTransportChain}
+ * still tries one: the local send if the lane has it, wherever it stands,
+ * otherwise the last entry (issue #2117). Without that, a breaker still armed after the
  * outage was fixed would lock everybody out of the site — which is the
  * precise failure the whole chain exists to prevent, reintroduced by the
  * thing meant to protect it.

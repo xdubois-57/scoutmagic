@@ -89,8 +89,9 @@ final class AuthenticationLaneCheck implements OperationalCheck
      * The entries the chain would actually be able to try.
      *
      * The circuit breaker is deliberately NOT consulted — which is also
-     * why this class does not take it. The chain tries the last entry
-     * even when its circuit is open (D15), so treating an open circuit as
+     * why this class does not take it. The chain still tries one entry
+     * when every circuit is open (D15: the local send if the lane has it,
+     * otherwise the last entry), so treating an open circuit as
      * a missing provider would raise the alarm about a lane that still
      * works, and would do it during exactly the outage the breaker is
      * riding out.

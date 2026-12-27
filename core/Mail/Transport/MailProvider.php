@@ -103,8 +103,8 @@ final class MailProvider
     /**
      * Whether this entry can plausibly deliver anything.
      *
-     * The local send always can (that is the point of it being the last
-     * resort); a relay needs at least a host.
+     * The local send always can (that is why the breaker keeps it when
+     * every circuit of a lane is open, D15); a relay needs at least a host.
      */
     public function isUsable(): bool
     {

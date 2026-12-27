@@ -210,11 +210,15 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
             new ProcessingDeclaration(
                 'security',
                 'Sécurité du site',
-                'Protéger le site et les comptes : garder la trace des actions sensibles.',
-                [DataSubjectCategory::AccountHolder, DataSubjectCategory::Staff],
+                'Protéger le site et les comptes : garder la trace des actions sensibles et freiner les robots.',
+                [DataSubjectCategory::AccountHolder, DataSubjectCategory::Staff, DataSubjectCategory::ThirdParty],
                 ['Adresse IP', 'Journal des actions sensibles, sans nom ni adresse'],
                 'L\'usage du site',
-                ['L\'administrateur du site'],
+                [
+                    'L\'administrateur du site',
+                    'Un service de réputation d\'adresses IP, si l\'administrateur en a choisi un : l\'adresse '
+                        . 'd\'une connexion qui s\'est déjà comportée comme un robot, et rien d\'autre',
+                ],
                 [LegalBasis::LegitimateInterest],
                 RetentionRule::fromSetting(
                     'journal_retention_days',

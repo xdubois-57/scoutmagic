@@ -4,6 +4,33 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Finance;
 
+use Core\Config\ScoutYearService;
+use Core\Config\SettingRepository;
+use Core\Config\SettingService;
+use Core\Journal\JournalRepository;
+use Core\Journal\JournalService;
+use Core\Scheduler\SchedulerRepository;
+use Core\Scheduler\SchedulerService;
+use Core\Security\EncryptionService;
+use Modules\Finance\Parser\BankStatementParserFactory;
+use Modules\Finance\Repository\AccountRepository;
+use Modules\Finance\Repository\AiCategorySuggestionRepository;
+use Modules\Finance\Repository\AttachmentRepository;
+use Modules\Finance\Repository\BalanceCheckpointRepository;
+use Modules\Finance\Repository\CategoryRepository;
+use Modules\Finance\Repository\CategoryRuleRepository;
+use Modules\Finance\Repository\FiscalYearRepository;
+use Modules\Finance\Repository\StatementImportRepository;
+use Modules\Finance\Repository\TransactionAttachmentRepository;
+use Modules\Finance\Repository\TransactionRepository;
+use Modules\Finance\Service\AiCategorizationService;
+use Modules\Finance\Service\BalanceService;
+use Modules\Finance\Service\BulkCategorizationService;
+use Modules\Finance\Service\CategoryRuleEngine;
+use Modules\Finance\Service\FinanceJournal;
+use Modules\Finance\Service\ImportService;
+use Modules\Finance\Service\ReceiptMatchingService;
+
 /**
  * Creates the finance module's SQLite test tables (mirrors
  * modules/finance/schema.sql) on top of the shared core test database —
@@ -360,5 +387,51 @@ class FinanceTestHelper
         $stmt = $pdo->prepare('INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES (?, ?, ?, ?)');
         $stmt->execute([$label, $startDate, $endDate, $isCurrent ? 1 : 0]);
         return (int) $pdo->lastInsertId();
+    }
+
+    /** The import as it runs, on real repositories and the real parsers, « today » being 15/11/2026. */
+    public static function bnpImportService(\PDO $pdo, EncryptionService $encryption): ImportService
+    {
+        $transactions = new TransactionRepository($pdo, $encryption);
+        $checkpoints = new BalanceCheckpointRepository($pdo);
+        $settings = new SettingService(new SettingRepository($pdo));
+        $settings->register('finance_retention_years', '100', 'number', 'Durée de conservation', 'Test', 'finance');
+        $journal = new JournalService(new JournalRepository($pdo));
+        $rules = new CategoryRuleEngine($transactions, new CategoryRuleRepository($pdo));
+
+        return new ImportService(
+            $pdo,
+            $encryption,
+            new BankStatementParserFactory(),
+            new AccountRepository($pdo, $encryption),
+            $transactions,
+            $checkpoints,
+            new StatementImportRepository($pdo),
+            new FiscalYearRepository($pdo, new ScoutYearService($pdo)),
+            $rules,
+            new BalanceService($checkpoints, $transactions),
+            new ReceiptMatchingService(
+                new AttachmentRepository($pdo, $encryption),
+                $transactions,
+                new TransactionAttachmentRepository($pdo),
+                $journal
+            ),
+            new BulkCategorizationService(
+                $transactions,
+                $rules,
+                new AiCategorizationService(
+                    null,
+                    new CategoryRepository($pdo),
+                    new AiCategorySuggestionRepository($pdo),
+                    $journal
+                ),
+                $settings,
+                new SchedulerService(new SchedulerRepository($pdo))
+            ),
+            FinanceTestHelper::allocationService($pdo, $encryption),
+            $settings,
+            new FinanceJournal($journal),
+            new \DateTimeImmutable('2026-11-15')
+        );
     }
 }

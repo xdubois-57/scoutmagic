@@ -4,75 +4,26 @@ declare(strict_types=1);
 
 namespace Tests\Core\Http\Controller;
 
-use Core\Config\AppConfig;
 use Core\Config\SettingRepository;
 use Core\Config\SettingService;
-use Core\Http\Controller\FirewallController;
 use Core\Http\FlashMessage;
-use Core\Http\FrontController;
-use Core\Http\Request;
-use Core\Http\Response;
-use Core\Http\Router;
-use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
-use Core\Security\AuthSession;
-use Core\Security\Firewall\Firewall;
 use Core\Security\Firewall\FirewallAllowlist;
 use Core\Security\Firewall\FirewallCounterRepository;
 use Core\Security\Firewall\FirewallMode;
-use Core\Security\Firewall\FirewallModeSwitch;
-use Core\Security\Firewall\FirewallOverview;
 use Core\Security\Firewall\FirewallSettings;
 use Core\Security\Firewall\FirewallTier;
-use Core\Security\Firewall\SourceLedger;
 use Core\Security\Role;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\TestCase;
 use Tests\Core\Security\Firewall\FirewallHarness;
-use Tests\DatabaseTestHelper;
-use Tests\TestTwig;
-use Twig\Environment;
-
-if (!defined('AUTHZ_SUPPORT_TEST')) {
-    define('AUTHZ_SUPPORT_TEST', true);
-}
-require_once dirname(__DIR__, 4) . '/scripts/authz-support.php';
 
 /**
  * Configuration › Maintenance › Pare-feu (#2108), over the real firewall:
  * what the page shows is what the scans it recognised left behind.
  */
 #[\PHPUnit\Framework\Attributes\Group('database')]
-final class FirewallControllerTest extends TestCase
+final class FirewallControllerTest extends FirewallPageTestCase
 {
-    private const PAGE = '/config/maintenance/pare-feu';
-    private const TOKEN = 'known-token';
-
-    private FirewallHarness $harness;
-    private mixed $remoteAddress;
-
-    protected function setUp(): void
-    {
-        $this->remoteAddress = $_SERVER['REMOTE_ADDR'] ?? null;
-        if (session_status() !== PHP_SESSION_ACTIVE) {
-            ini_set('session.use_cookies', '0');
-            ini_set('session.cache_limiter', '');
-            session_start();
-        }
-        $this->harness = new FirewallHarness(DatabaseTestHelper::createTestDatabase());
-        $this->signIn('superadmin');
-    }
-
-    protected function tearDown(): void
-    {
-        $_SESSION = [];
-        if ($this->remoteAddress === null) {
-            unset($_SERVER['REMOTE_ADDR']);
-        } else {
-            $_SERVER['REMOTE_ADDR'] = $this->remoteAddress;
-        }
-    }
-
     // ————— Who may —————
 
     /** @return iterable<string, array{string, string}> */
@@ -83,6 +34,14 @@ final class FirewallControllerTest extends TestCase
         yield 'lifting' => ['POST', self::PAGE . '/lever'];
         yield 'adding' => ['POST', self::PAGE . '/adresses/ajouter'];
         yield 'removing' => ['POST', self::PAGE . '/adresses/retirer'];
+        yield 'the CrowdSec access' => ['POST', self::OPINION . '/crowdsec'];
+        yield 'testing it' => ['POST', self::OPINION . '/crowdsec/tester'];
+        yield 'dropping it' => ['POST', self::OPINION . '/crowdsec/retirer'];
+        yield 'the service' => ['POST', self::OPINION . '/service'];
+        yield 'its key' => ['POST', self::OPINION . '/cle'];
+        yield 'testing the key' => ['POST', self::OPINION . '/cle/tester'];
+        yield 'dropping the key' => ['POST', self::OPINION . '/cle/retirer'];
+        yield 'the threshold' => ['POST', self::OPINION . '/seuil'];
     }
 
     #[DataProvider('routes')]
@@ -186,6 +145,10 @@ final class FirewallControllerTest extends TestCase
             ['mode' => 'active', 'previous' => 'observe'],
             json_decode((string) $event['context'], true)
         );
+        // The week still holds what was only counted: spotted, never « arrêté ».
+        $week = $this->text($this->page());
+        $this->assertStringContainsString('Requêtes suspectes repérées. 2 sondes de fichiers connus', $week);
+        $this->assertStringNotContainsString('arrêté', $week);
     }
 
     public function testAnUnknownModeOrTheSameOneChangesNothing(): void
@@ -224,6 +187,15 @@ final class FirewallControllerTest extends TestCase
     }
 
     // ————— The figures and the sources —————
+
+    /** Santé de l'hébergement must not announce « none » when this page shows one. */
+    public function testAHoneypotAloneIsPartOfTheWeeksTotal(): void
+    {
+        (new FirewallCounterRepository($this->harness->pdo))
+            ->increment(FirewallCounterRepository::HONEYPOTS, $this->harness->now);
+
+        $this->assertSame(1, $this->overview()->requestsThisWeek($this->harness->now));
+    }
 
     public function testTheFiguresAndTheSourcesAreThoseOfTheFirewall(): void
     {
@@ -494,20 +466,6 @@ final class FirewallControllerTest extends TestCase
         return ['setting_type' => (string) $row['setting_type'], 'setting_value' => (string) $row['setting_value']];
     }
 
-    // ————— Helpers —————
-
-    private function signIn(string $role): void
-    {
-        $_SESSION = [];
-        AuthSession::login(1, 'quelquun@example.org', $role);
-        $_SESSION['_csrf_token'] = self::TOKEN;
-    }
-
-    private function hash(string $address): string
-    {
-        return Firewall::sourceHash($this->harness->encryption, $address);
-    }
-
     /** @return list<string> */
     private function ranges(): array
     {
@@ -515,117 +473,5 @@ final class FirewallControllerTest extends TestCase
             static fn(array $entry): string => $entry['range']->toString(),
             $this->harness->firewallSettings->allowlist()
         );
-    }
-
-    private function journal(): JournalRepository
-    {
-        return new JournalRepository($this->harness->pdo);
-    }
-
-    private function overview(): FirewallOverview
-    {
-        return new FirewallOverview(
-            $this->harness->firewallSettings,
-            $this->harness->sources,
-            new FirewallCounterRepository($this->harness->pdo),
-            $this->journal(),
-            $this->harness->encryption
-        );
-    }
-
-    private function page(): string
-    {
-        $response = $this->handle('GET', self::PAGE);
-        $this->assertSame(200, $response->getStatusCode());
-
-        return $response->getBody();
-    }
-
-    private function text(string $html): string
-    {
-        return (string) preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES));
-    }
-
-    /** @param array<string, mixed> $body */
-    private function post(string $path, array $body): Response
-    {
-        FlashMessage::get();
-
-        return $this->handle('POST', self::PAGE . $path, $body + ['_csrf_token' => self::TOKEN]);
-    }
-
-    /** A fresh one per request: Twig freezes its globals at the first render. */
-    private static function twig(): Environment
-    {
-        $twig = TestTwig::create();
-        $globals = [
-            'site_name' => 'Unité de test',
-            'is_authenticated' => true,
-            'current_user_email' => null,
-            'current_user_role' => 'superadmin',
-            'menus' => null,
-            'cookie_consent_given' => true,
-            'current_path' => self::PAGE,
-        ];
-        foreach ($globals as $name => $value) {
-            $twig->addGlobal($name, $value);
-        }
-
-        return $twig;
-    }
-
-    /**
-     * Through the router, at the action and the floor public/index.php
-     * declares.
-     *
-     * @param array<string, mixed> $body
-     */
-    private function handle(string $method, string $path, array $body = []): Response
-    {
-        $twig = self::twig();
-        $sources = $this->harness->sources;
-        $settings = $this->harness->firewallSettings;
-        $journal = new JournalService($this->journal());
-        $ledger = new SourceLedger($sources, new FirewallCounterRepository($this->harness->pdo), $journal);
-        $actions = [
-            self::PAGE => 'index',
-            self::PAGE . '/mode' => 'changeMode',
-            self::PAGE . '/lever' => 'lift',
-            self::PAGE . '/adresses/ajouter' => 'allow',
-            self::PAGE . '/adresses/retirer' => 'disallow',
-        ];
-        $router = new Router();
-        $found = 0;
-        foreach (\authzCoreRoutes() as $route) {
-            $action = $actions[$route['path']] ?? null;
-            if ($action !== null) {
-                $found++;
-                $router->addRoute(
-                    $route['method'],
-                    $route['path'],
-                    FirewallController::class,
-                    $action,
-                    $route['role_min']
-                );
-            }
-        }
-        $this->assertSame(count($actions), $found);
-
-        $configFile = (string) tempnam(sys_get_temp_dir(), 'firewall_config_');
-        file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");
-        $front = new FrontController($router, $twig, new AppConfig($configFile));
-        unlink($configFile);
-        $front->registerController(FirewallController::class, new FirewallController(
-            $twig,
-            $this->harness->settings,
-            $settings,
-            new FirewallModeSwitch($settings, $sources),
-            $this->overview(),
-            new FirewallAllowlist($settings, $this->overview(), $ledger),
-            $ledger,
-            $journal
-        ));
-
-        return $front->handle(new Request($method, $path, [], $body, [], ['SERVER_ADDR' => '192.0.2.1']));
     }
 }

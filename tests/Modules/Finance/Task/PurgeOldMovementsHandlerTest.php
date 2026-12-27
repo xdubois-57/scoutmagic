@@ -359,6 +359,24 @@ class PurgeOldMovementsHandlerTest extends TestCase
         $this->assertSame(900.0, $checkpoints[0]->balance);
     }
 
+    /**
+     * Issue #2113: a year older than the first balance has a figure on
+     * screen, counted backwards; the purge does not make a reference of it,
+     * which a later correction of that balance would not reach.
+     */
+    public function testAYearBeforeTheFirstBalanceLeavesNoCheckpoint(): void
+    {
+        $old = FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        $this->createTransaction($old, '2015-01-01', -100.0);
+        $this->checkpointRepository->create($this->accountId, '2015-10-01', 1000.0, BalanceCheckpoint::SOURCE_TYPED);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $dates = array_column($this->checkpointRepository->findByAccountId($this->accountId), 'checkpointDate');
+        $this->assertSame(['2015-10-01'], $dates);
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_transactions')->fetchColumn());
+    }
+
     public function testHandlePreservesBalanceContinuityAfterPurge(): void
     {
         $oldFiscalYearId = FinanceTestHelper::createScoutYear($this->pdo,'2014-2015', '2014-09-01', '2015-08-31');

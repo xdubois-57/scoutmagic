@@ -257,6 +257,7 @@ class ImportServiceTest extends TestCase
             'lines_redated' => [],
             'redated_lines' => [],
             'opening_balance_adjusted' => [],
+            'balance_gap_cents' => [],
         ], $line['context']);
         $this->assertSame(1, $lines[0]['context']['new_lines']);
         foreach ($lines as $each) {
@@ -317,8 +318,10 @@ class ImportServiceTest extends TestCase
             ],
             'unexpected balance' => [
                 static function (self $test): void {
-                    $test->checkpointRepository->create($test->account->id, '2026-09-01', 0.0, 'manual');
                     $test->parserFactory->lines = [$test->line('R1', '2026-10-01', -10.0, 'Achat')];
+                    $test->parserFactory->balances = [
+                        $test->account->iban => new ClosingBalance(new \DateTimeImmutable('2026-10-01'), 990.0),
+                    ];
                 },
                 StatementImportRefused::REASON_UNEXPECTED_BALANCE,
             ],
@@ -350,8 +353,10 @@ class ImportServiceTest extends TestCase
     public function testTheRefusalForABalanceTypedByMistakeNamesTheFieldByItsLabel(): void
     {
         $this->parserFactory->ibans = ['BE00000000000001'];
-        $this->checkpointRepository->create($this->account->id, '2026-09-01', 0.0, 'manual');
         $this->parserFactory->lines = [$this->line('R1', '2026-10-01', -10.0, 'Achat')];
+        $this->parserFactory->balances = [
+            'BE00000000000001' => new ClosingBalance(new \DateTimeImmutable('2026-10-01'), 990.0),
+        ];
 
         $message = $this->refusalMessage(10.0);
 
@@ -1066,30 +1071,6 @@ class ImportServiceTest extends TestCase
         $this->assertCount(1, $this->checkpointRepository->findByAccountId($this->account->id));
     }
 
-    /**
-     * A format that states no balance takes a typed one on the account's
-     * first import only: afterwards the balance is recomputed from the
-     * movements, and a typed one is refused rather than recorded.
-     */
-    public function testATypedBalanceIsRefusedOnceTheAccountHasOne(): void
-    {
-        $this->parserFactory->ibans = [$this->account->iban];
-        $this->parserFactory->lines = [$this->line('R1', '2026-10-01', -10.0, 'Achat 1')];
-        $this->import(1000.0, 'a.csv');
-
-        $this->parserFactory->lines = [$this->line('R2', '2026-10-05', -5.0, 'Achat 2')];
-
-        try {
-            $this->import(900.0, 'b.csv');
-            $this->fail('A second typed balance must be refused.');
-        } catch (FinanceException $e) {
-            $this->assertStringContainsString('déjà un solde de référence', $e->getMessage());
-        }
-
-        $this->assertCount(1, $this->checkpointRepository->findByAccountId($this->account->id));
-        $this->assertCount(1, $this->transactionRepository->findByAccountId($this->account->id));
-    }
-
     // --- Balances stated by the file (issue #511, IT-02) -----------------
 
     /**
@@ -1563,7 +1544,7 @@ class ImportServiceTest extends TestCase
         $second = $this->import(null)->accounts[0];
 
         $this->assertSame(1, $first->linesRedated);
-        $this->assertNull($first->openingAdjustment, 'both dates are within the typed balance');
+        $this->assertSame([], $first->typedAdjustments, 'both dates are within the typed balance');
         $this->assertSame(0, $second->linesRedated);
         $this->assertSame(array_replace($before, ['transaction_date' => '2026-10-01']), $row('R1'));
         $this->assertSame($untouched, $row('R2'));
@@ -1631,7 +1612,7 @@ class ImportServiceTest extends TestCase
         $outcome = $this->import(null)->accounts[0];
 
         $this->assertSame(0, $outcome->linesRedated);
-        $this->assertNull($outcome->openingAdjustment);
+        $this->assertSame([], $outcome->typedAdjustments);
         $movements = $this->transactionRepository->findByAccountId($this->account->id);
         $this->assertSame(['2026-10-02'], array_column($movements, 'transactionDate'));
     }
@@ -1716,17 +1697,20 @@ class ImportServiceTest extends TestCase
         $this->assertSame(1095.0, $this->balanceAt('2026-10-31'), 'the premise');
 
         $this->parserFactory->lines[1] = $this->line('R2', '2026-10-02', 95.0, 'Cotisation');
-        $this->assertSame(95.0, $this->import(null)->accounts[0]->openingAdjustment);
+        $this->assertSame(
+            [['date' => '2026-10-02', 'amount' => 95.0]],
+            $this->import(null)->accounts[0]->typedAdjustments
+        );
         $this->assertSame(1095.0, $this->balanceAt('2026-10-31'));
         $this->assertSame(1095.0, $this->balanceAt('2026-10-02'));
         $last = $this->journalLines('statement_imported')[2];
         $this->assertSame([$this->account->id], $last['context']['opening_balance_adjusted']);
         $this->assertStringNotContainsString('95', self::rawWithoutImportId($last));
 
-        $this->assertNull($this->import(null)->accounts[0]->openingAdjustment, 'the same file again');
+        $this->assertSame([], $this->import(null)->accounts[0]->typedAdjustments, 'the same file again');
 
         $this->parserFactory->lines[1] = $this->line('R2', '2026-10-04', 95.0, 'Cotisation');
-        $this->assertSame(-95.0, $this->import(null)->accounts[0]->openingAdjustment);
+        $this->assertSame(-95.0, $this->import(null)->accounts[0]->typedAdjustments[0]['amount']);
         $this->assertSame(1000.0, $this->balanceAt('2026-10-03'));
         $this->assertSame(1095.0, $this->balanceAt('2026-10-31'));
     }
@@ -1744,7 +1728,7 @@ class ImportServiceTest extends TestCase
         $outcome = $this->import(null)->accounts[0];
 
         $this->assertSame(1, $outcome->linesRedated);
-        $this->assertNull($outcome->openingAdjustment);
+        $this->assertSame([], $outcome->typedAdjustments);
         $this->assertSame(1000.0, $this->checkpointRepository->findByAccountId($this->account->id)[0]->balance);
     }
 

@@ -8,7 +8,9 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Service;
 
+use Core\Service\DateInput;
 use Modules\Finance\Repository\Account;
+use Modules\Finance\Repository\BalanceCheckpoint;
 use Modules\Finance\Repository\BalanceCheckpointRepository;
 use Modules\Finance\Repository\Transaction;
 use Modules\Finance\Repository\TransactionRepository;
@@ -23,6 +25,12 @@ use Modules\Finance\Repository\TransactionRepository;
  * checkpoint's own balance is assumed to already reflect everything up
  * to and including its own checkpoint_date (typically the bank's own
  * reported closing balance for that day).
+ *
+ * Before the account's first checkpoint the balance is counted backwards
+ * from it (issue #2113): that checkpoint minus the movements between. A
+ * statement older than the one that carried the balance is imported after
+ * it, and the days it covers are then as known as any other. Never further
+ * back than the oldest movement: before it nothing is on record.
  */
 class BalanceService
 {
@@ -86,10 +94,39 @@ class BalanceService
     }
 
     /**
-     * Null when the account has no balance checkpoint at or before $date
-     * — there is no known reference point to compute from.
+     * Null when nothing on record says it: no checkpoint at all, or a date
+     * before both the first checkpoint and the oldest movement.
      */
     public function getBalanceAt(Account $account, \DateTimeInterface $date): ?float
+    {
+        $balance = $this->getBalanceFromCheckpoint($account, $date);
+        if ($balance !== null) {
+            return $balance;
+        }
+
+        $dateStr = $date->format('Y-m-d');
+        $first = $this->firstCheckpoint($this->checkpointRepository->findByAccountId($account->id));
+        if ($first === null || !$this->hasMovementUpTo($account->id, $dateStr)) {
+            return null;
+        }
+
+        $between = 0.0;
+        foreach ($this->movementsAfter($account->id, $dateStr) as $transaction) {
+            if ($transaction->transactionDate <= $first->checkpointDate) {
+                $between += $transaction->amount;
+            }
+        }
+
+        return round($first->balance - $between, 2);
+    }
+
+    /**
+     * The balance at $date from a checkpoint at or before it, null when
+     * there is none — the only answer Task\PurgeOldMovementsHandler may
+     * write down as a checkpoint: one counted backwards from a typed balance
+     * would freeze what a later correction of that balance should move.
+     */
+    public function getBalanceFromCheckpoint(Account $account, \DateTimeInterface $date): ?float
     {
         $dateStr = $date->format('Y-m-d');
         $checkpoint = $this->checkpointRepository->findClosestBefore($account->id, $dateStr);
@@ -106,6 +143,32 @@ class BalanceService
         }
 
         return $balance;
+    }
+
+    /**
+     * The one that speaks for the earliest date: the latest written, as
+     * findClosestBefore() answers.
+     *
+     * @param BalanceCheckpoint[] $checkpoints by date, then by id
+     */
+    private function firstCheckpoint(array $checkpoints): ?BalanceCheckpoint
+    {
+        $first = null;
+        foreach ($checkpoints as $checkpoint) {
+            if ($first !== null && $checkpoint->checkpointDate !== $first->checkpointDate) {
+                break;
+            }
+            $first = $checkpoint;
+        }
+
+        return $first;
+    }
+
+    private function hasMovementUpTo(int $accountId, string $date): bool
+    {
+        $oldest = $this->transactionRepository->firstMovementDate($accountId);
+
+        return $oldest !== null && $oldest <= $date;
     }
 
     /**
@@ -126,9 +189,8 @@ class BalanceService
      * come from a running total rather than from a fresh scan per date.
      *
      * @param \DateTimeInterface[] $dates
-     * @return array<string, ?float> keyed by Y-m-d, null for a date with
-     *         no checkpoint at or before it — the same "no known
-     *         reference point" answer getBalanceAt() gives
+     * @return array<string, ?float> keyed by Y-m-d, null where
+     *         getBalanceAt() answers null
      */
     public function getBalancesAt(Account $account, array $dates): array
     {
@@ -142,8 +204,20 @@ class BalanceService
             $wanted[$date->format('Y-m-d')] = null;
         }
 
-        if ($checkpoints === []) {
+        $first = $this->firstCheckpoint($checkpoints);
+        if ($first === null) {
             return $wanted;
+        }
+
+        // The dates counted backwards from the first checkpoint widen the
+        // window read; those before the oldest movement stay null.
+        $earliest = $first->checkpointDate;
+        $oldestAsked = min(array_keys($wanted));
+        $oldestMovement = $oldestAsked < $earliest
+            ? $this->transactionRepository->firstMovementDate($account->id)
+            : null;
+        if ($oldestMovement !== null) {
+            $earliest = min($earliest, max($oldestAsked, $oldestMovement));
         }
 
         // Cumulative movement total up to and including each date that
@@ -156,7 +230,6 @@ class BalanceService
         $milestones = array_values(array_unique($milestones));
         sort($milestones);
 
-        $earliest = $checkpoints[0]->checkpointDate;
         $runningTotal = 0.0;
         $cumulativeUpTo = [];
         $movements = $this->movementsAfter($account->id, $earliest);
@@ -180,6 +253,10 @@ class BalanceService
                 break;
             }
             if ($anchor === null) {
+                if ($oldestMovement !== null && $oldestMovement <= $date) {
+                    $between = $cumulativeUpTo[$first->checkpointDate] - $cumulativeUpTo[$date];
+                    $wanted[$date] = round($first->balance - $between, 2);
+                }
                 continue;
             }
 
@@ -198,30 +275,62 @@ class BalanceService
      * forward from a starting balance, transaction by transaction,
      * tracking the running minimum (balance only ever changes at a
      * transaction's date, so checking after each one is enough to find
-     * every local minimum). When there is no checkpoint at or before
-     * $since, this falls back to the account's very earliest checkpoint
-     * instead of giving up — covering as much history as is actually on
-     * record rather than reporting the whole thing unknown just because
-     * it doesn't reach all the way back to $since. Null only when the
-     * account has no checkpoint at all — same "no known reference point"
-     * convention as getBalanceAt().
+     * every local minimum), and starts again from each checkpoint it meets,
+     * as every other figure here does. When the balance at $since is not
+     * known, this falls back to the oldest day that is — covering as much
+     * history as is actually on record rather than reporting the whole
+     * thing unknown just because it doesn't reach all the way back to
+     * $since. Null when no balance is known up to today.
      */
     public function getLowestBalanceSince(Account $account, \DateTimeInterface $since): ?float
     {
-        $balance = $this->getBalanceAt($account, $since);
-        $anchorDate = $since->format('Y-m-d');
-
-        if ($balance === null) {
-            $earliest = $this->checkpointRepository->findEarliestForAccount($account->id);
-            if ($earliest === null) {
-                return null;
-            }
-            $balance = $earliest->balance;
-            $anchorDate = $earliest->checkpointDate;
+        $checkpoints = $this->checkpointRepository->findByAccountId($account->id);
+        $first = $this->firstCheckpoint($checkpoints);
+        if ($first === null) {
+            return null;
         }
 
-        $lowest = $balance;
+        $today = date('Y-m-d');
+        $anchorDate = $since->format('Y-m-d');
+        $balance = $this->getBalanceAt($account, $since);
+        if ($balance === null) {
+            $oldestMovement = $this->transactionRepository->firstMovementDate($account->id);
+            $anchorDate = min($first->checkpointDate, $oldestMovement ?? $first->checkpointDate);
+            if ($anchorDate > $today) {
+                return null;
+            }
+            $balance = $this->getBalanceAt(
+                $account,
+                DateInput::requireFromStorage($anchorDate, 'first day on record')
+            ) ?? $first->balance;
+        }
+
+        // One per date, the last written, as everywhere else. A file may be
+        // dated ahead: what is after today is not a balance reached.
+        $stated = [];
+        foreach ($checkpoints as $checkpoint) {
+            if ($checkpoint->checkpointDate > $anchorDate && $checkpoint->checkpointDate <= $today) {
+                $stated[$checkpoint->checkpointDate] = $checkpoint->balance;
+            }
+        }
+
+        // The checkpoint in force on a day already includes that day's own
+        // movements, as everywhere else: they are not added to it, nor
+        // walked from the balance it corrects.
+        $lowest = $stated === [] ? $balance : min($balance, ...array_values($stated));
+        $ahead = $stated;
         foreach ($this->movementsAfter($account->id, $anchorDate) as $transaction) {
+            $day = $transaction->transactionDate;
+            if ($day > $today || isset($stated[$day])) {
+                continue;
+            }
+            foreach ($ahead as $date => $atThatDate) {
+                if ($date > $day) {
+                    break;
+                }
+                $balance = $atThatDate;
+                unset($ahead[$date]);
+            }
             $balance += $transaction->amount;
             $lowest = min($lowest, $balance);
         }

@@ -43,7 +43,7 @@ Une adresse refusée ne compte pas : c'est le destinataire qui n'existe
 pas, pas le relais qui va mal.
 
 Une voie n'est **jamais** vidée ainsi : si tous ses fournisseurs sont à
-l'écart, le dernier est tout de même essayé.
+l'écart, l'envoi local actif est tout de même essayé, sinon le dernier.
 
 ## Les messages différés
 

@@ -66,6 +66,8 @@ final class CoreTaskHandlers
             // The application firewall's lapsed rows (#2108).
             \Core\Security\Firewall\Task\PurgeFirewallHandler::TASK_KEY =>
                 \Core\Security\Firewall\Task\PurgeFirewallHandler::class,
+            \Core\Security\Firewall\Task\DownloadBlocklistHandler::TASK_KEY =>
+                \Core\Security\Firewall\Task\DownloadBlocklistHandler::class,
             'purge_expired_magic_links' => \Core\Security\Task\PurgeExpiredMagicLinksHandler::class,
             \Core\Security\Task\PurgeExpiredPasswordResetTokensHandler::TASK_KEY =>
                 \Core\Security\Task\PurgeExpiredPasswordResetTokensHandler::class,

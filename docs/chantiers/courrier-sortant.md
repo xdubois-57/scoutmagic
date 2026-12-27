@@ -468,6 +468,15 @@ et c'est lui qui allonge le verrou suivant : le remettre à zéro donnerait
 à un relais qui tombe toutes les dix minutes le même verrou de cinq
 minutes pour toujours.
 
+**Complément #2117 (26 décembre 2026, décision du mainteneur) : le
+candidat gardé par D15 est l'envoi local.** L'envoi local se déplace
+désormais librement dans chaque voie, jusqu'en tête. Quand le
+coupe-circuit écarte tous les fournisseurs d'une voie, celui qui est
+essayé quand même est l'envoi local s'il est actif dans la voie, où qu'il
+soit, et sinon le dernier de la liste. « Le dernier » ne disait l'envoi
+local que tant qu'il ne pouvait pas quitter le bas de la liste. La chaîne
+n'est jamais réordonnée pour l'atteindre.
+
 **Complément #1831 (décembre 2026) : D15 passe avant les exceptions
 d'acheminement.** Une exception par destinataire ne fait que réordonner
 les candidats que la voie a déjà retenus — activation, configuration,

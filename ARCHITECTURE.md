@@ -4646,7 +4646,9 @@ A parent says « j'ai payé le 3, l'inscription reste en attente », and support
 
 **A BNP line has one identifier, the bank's own « REFERENCE BANQUE »** (issue #2073). `BankStatementParserInterface::unimportedLines()` hands back what `parse()` leaves out — `Parser\UnimportedLine`, for want of a reference or for a status other than « Accepté » — and `AccountImportOutcome::$unimported` carries it to the result page and to the counts above; CODA answers an empty array. No key is ever made up from a line's text again. The movements written under such a key (`bnp-…`) are deleted once by `Task\RemoveFallbackKeyMovementsHandler`, seeded by `public/scheduler-bootstrap.php` until `finance_fallback_key_movements_removed_at` is set, under the purge's locks and in its order, with one `fallback_key_movements_removed` line per account; the foreign keys take the receipt joins, the proposals and the allocations along, so a receipt left with no other movement is pending again. That line is written before the commit, unlike the gestures' below: nothing could count the movements afterwards, so a journal failure keeps them for the next run.
 
-**A known line takes the file's date** (issue #2073) — code common to every format, which in practice only a BNP file reaches, see the last sentence: `TransactionRepository::insertOrSkip()` hands back the row it found, and `ImportService` rewrites its date and fiscal year, nothing else — a fiscal year somebody set by hand stays, which `finance_transactions.fiscal_year_by_hand` records (a choice older than the column is recognised at the first correction by a year that is not the date's). A date that crosses the balance typed at the first import (`BalanceCheckpointRepository::findTypedOpening()`) moves the movement's amount into or out of that checkpoint, in the same transaction, so today's balance holds; a balance a file states is never touched, and a date crossing one changes today's balance to what the bank says. The date is decided from the row read again under its lock (`lockKnown()`), so two imports of one file at once move the amount once. A row whose amount differs from the line's is another payment and keeps its date. **A re-dating never sends a movement back before the previous fiscal year** (issue #2101): a file that would do it is refused whole and nothing of it is committed (`date_moved_too_far_back`), since the purge goes by fiscal year: the refusal comes before any write, or, when the row changed in between, from `changeDate()` under its lock, which rolls the file back. A movement already in an older year may still be corrected within it or forward, and a fiscal year set by hand stays, whatever the date. A CODA key contains the entry date, so a corrected one is a new key there.
+**A known line takes the file's date** (issue #2073) — code common to every format, which in practice only a BNP file reaches, see the last sentence: `TransactionRepository::insertOrSkip()` hands back the row it found, and `ImportService` rewrites its date and fiscal year, nothing else — a fiscal year somebody set by hand stays, which `finance_transactions.fiscal_year_by_hand` records (a choice older than the column is recognised at the first correction by a year that is not the date's). A date that crosses a balance typed by hand (`BalanceCheckpointRepository::findTyped()`) moves the movement's amount into or out of that checkpoint, each typed one it crosses, in the same transaction, so today's balance holds; a balance a file states is never touched, and a date crossing one changes today's balance to what the bank says. The date is decided from the row read again under its lock (`lockKnown()`), so two imports of one file at once move the amount once. A row whose amount differs from the line's is another payment and keeps its date. **A re-dating never sends a movement back before the previous fiscal year** (issue #2101): a file that would do it is refused whole and nothing of it is committed (`date_moved_too_far_back`), since the purge goes by fiscal year: the refusal comes before any write, or, when the row changed in between, from `changeDate()` under its lock, which rolls the file back. A movement already in an older year may still be corrected within it or forward, and a fiscal year set by hand stays, whatever the date. A CODA key contains the entry date, so a corrected one is a new key there.
+
+**A balance is typed at any import of a format that states none** (issue #2113) — required on the account's first, optional afterwards, where it is how a balance is corrected. It is written as a `typed` checkpoint on the day of the file's last line and takes the place of the one typed for that date before (`replaceWithTyped()`); a row the bank or the purge wrote for that date is kept beside it, and the latest is the one read; a balance a file states stays `import`, and `manual` is the retention purge's. The typed balance of a first import older than that source is an `import` row, which `findTyped()` recognises by the format of the import that wrote it. `BalanceService` counts **backwards** from the first checkpoint for the days before it, down to the oldest movement: a statement older than the one that carried the balance used to leave its own days unknown. The purge alone asks `getBalanceFromCheckpoint()`, which never does, so that no figure derived from a typed balance is frozen into a checkpoint that a correction would not reach.
 
 **What the lines may say** (§8.6): ids, counts, cents, closed codes. Never an IBAN, a file name, a structured communication, a movement's label or a name. The import history screen (`ImportController::history()`, `/finance/import/history`) is where the file name and the counts of each row are shown, behind the dashboard's account resolution (`FinanceService::resolveSelectedAccount()`: active accounts this session may see, treasurer rule included, an id outside them falling back to one inside) — the first reader `StatementImportRepository::findByAccountId()` ever had.
 
@@ -5588,12 +5590,22 @@ are in `MailFailure::RECIPIENT_CODES`.
 longer than the last.
 
 **A lane is never emptied by the breaker.** `withoutOpenCircuits()`
-returns the last candidate when every entry's circuit is open, so the
+returns one candidate when every entry's circuit is open, so the
 chain always tries something. That rule is not a nicety: an
 authentication lane whose providers are all shut out would be a site
 nobody can sign into, produced by the mechanism meant to protect it — and
 the cost of the rule is one attempt against a relay that is probably
 still down.
+
+**The candidate kept is the local send when the lane still has it**
+(issue #2117, maintainer's decision of 26 December 2026), wherever it
+stands, and otherwise the last entry. The local send can now be moved
+anywhere in a lane, first included — the editor's arrows treat it like
+any relay, and keeping it last is advice the page gives, not a rule.
+« The last entry » was the local send only while it could not leave the
+bottom; in a lane that starts with it, the last entry is the relay that
+has been refusing. The chain is never reordered to reach it, and an
+exception (D1) still only reorders what this rule left.
 
 **A message nobody could send is kept rather than lost** (D9, D16, D18,
 `DeferredMailQueue`, `DeferredMailRepository`, `mail_deferred_messages`).
@@ -5643,7 +5655,8 @@ every sender was told their message left, and none of them has. The
 authentication one is the sharpest case there is for routing an alert
 away from e-mail: it fires precisely when nothing on the site can carry a
 message. The lane check deliberately does NOT consult the breaker, for
-the reason above — the chain tries the last entry anyway, so an open
+the reason above — the chain still tries the one candidate D15 keeps
+(the local send if the lane has it, otherwise the last entry), so an open
 circuit is not a missing provider, and counting it as one would raise the
 alarm during exactly the outage the breaker is riding out.
 
@@ -6537,11 +6550,13 @@ asks for the `xn--` form (finding C6).
 **One resolver, on all three lanes, applied after the filtering** (D1).
 `MailTransportChain::preferred()` calls `DomainPreferences::route()` on
 every lane, once `candidates()` has screened it — enabled, configured,
-quota and reserve, then the breaker with its last-candidate rule (D15).
-An exception therefore reorders a vetted list and nothing else: it never
-brings back a relay any of those dropped, a relay it names that is not a
-candidate changes nothing, and a list of one candidate is never
-reordered, so the last candidate stays the last candidate. The three
+quota and reserve, then the breaker with its one-candidate rule (D15:
+the local send if the lane still has it, wherever it stands, otherwise
+the last entry — issue #2117). An exception therefore reorders a vetted
+list and nothing else: it never brings back a relay any of those
+dropped, a relay it names that is not a candidate changes nothing, and a
+list of one candidate is never reordered, so the candidate D15 kept
+stays the one tried. The three
 states of `candidates()` (`null`, `[]`, a list), the suspension and the
 capture all come first and are untouched. The rules are read at most once
 a minute per process (`DomainPreferences::CACHE_SECONDS`), so a mailing
@@ -7957,7 +7972,9 @@ Why, the thresholds and the limits are SECURITY.md §42. This is how it is wired
 
 **The pieces.** `FirewallExemptions` (who is never looked at) → `ProbePaths` and `AttackSignatures` (pure functions of the request) → `SourceLedger` (score, bursts, offences by series, tiers, journal) → `Firewall` (the answer for the mode). The ledger decides the same thing in Observation and in Active mode; only the answer differs, which is what makes the observation figures honest. `CheckPage` answers `/verification-rapide` itself: that address is not a route. `FirewallFactory` builds the whole from what the boot already holds, and the Twig environment only when a page is shown.
 
-**Storage.** `firewall_sources` (one row per source: score and its window, bursts, tier and its end, offences), `firewall_used_puzzles` (the unique key is what refuses a puzzle handed in twice) and `firewall_daily_counts` (a date, a detector — or `foreign`, the suspicious requests set aside because another site's page asked for them — and a number: the figures of the last seven days, kept 62). Races are settled by the statement: `recordOffence()` and `claimJournalSlot()` succeed for one request of a burst. `FirewallStorageOnMysqlTest` runs them on the production engine.
+**Storage.** `firewall_sources` (one row per source: score and its window, bursts, tier and its end, offences), `firewall_used_puzzles` (the unique key is what refuses a puzzle handed in twice), `firewall_daily_counts` (a date, a detector — or `foreign`, the suspicious requests set aside because another site's page asked for them — and a number: the figures of the last seven days, kept 62; the lookups sent to each reputation service too, by UTC day, which is what holds the quota) and `firewall_credentials` (one encrypted secret per service). Races are settled by the statement: `recordOffence()` and `claimJournalSlot()` succeed for one request of a burst. `FirewallStorageOnMysqlTest` runs them on the production engine.
+
+**The second opinion** (`Core\Security\Firewall\SecondOpinion`). `SourceLedger` asks `SecondOpinion::about()` where an offence could start — a signature, a burst reached, a filled honeypot — and nowhere else; an answer raises the tier, no answer changes nothing. It reads `Blocklist` first, then the one `ReputationService` chosen (`ReportedIpService`, `AbuseIpDbService`; adding one means a class and a line in `ReputationServices`, its id in the pattern of `OpinionSettings::SERVICE`, and its name in `FirewallOverview::honeypotsConfirmed()`). `Blocklist` is one file under `storage/core/firewall/`: sorted, merged ranges of 32 bytes, looked up by a binary search that never loads it, replaced by a `rename()`. It is not a table because 300 000 rows would be rewritten every night in the database for a lookup only suspicious requests make. `BlocklistDownload` fills it, from `Task\DownloadBlocklistHandler` at night and from the page. The answer is kept on the source's row, whose `claimReputation()` lets one request of a burst ask. A lookup takes time, so `offendConfirmed()` reads the source again and raises the offence another request may have made meanwhile. `HumanCheckService::onHoneypotFilled()` is how a form's honeypot reaches `Firewall::noteFilledHoneypot()`; `recordOutcome()` acts on it after the answer. `SecondOpinionFactory` builds it for the guard, the task and the privacy notice, and `SecondOpinionAdministration` holds everything the page does: `FirewallSecondOpinionController` has its buttons and the words of their outcome, `SecondOpinionPanel` the state of the card, null when it cannot be read.
 
 **The proof of work is written here** (`ProofOfWork`, `firewall-check.js`, `firewall-check-worker.js`), speaking the ALTCHA protocol rather than using its library: what is needed is one PHP class and one worker, against a package and a web component with its own design and texts. SHA-256 is computed by the worker itself, because `crypto.subtle` answers one promise per hash and does not exist over the plain `http://` some installations tolerate.
 
