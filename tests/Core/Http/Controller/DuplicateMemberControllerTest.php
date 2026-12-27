@@ -19,6 +19,7 @@ use Core\Import\ImportReportRepository;
 use Core\Import\MemberYearRepository;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
+use Core\Member\Duplicate\DuplicateMemberDetector;
 use Core\Member\Duplicate\DuplicateMemberRepository;
 use Core\Member\Duplicate\MemberMergeListenerRegistry;
 use Core\Member\Duplicate\MemberMergeRepository;
@@ -62,7 +63,9 @@ final class DuplicateMemberControllerTest extends TestCase
                 new ScoutYearService($this->pdo),
                 $settings,
                 new MemberYearRepository($this->pdo)
-            )
+            ),
+            new DuplicateMemberDetector($this->duplicates),
+            new JournalService(new JournalRepository($this->pdo))
         );
 
         if (session_status() !== PHP_SESSION_ACTIVE) {
@@ -139,21 +142,95 @@ final class DuplicateMemberControllerTest extends TestCase
         $this->assertStringContainsString('<strong>10</strong> soirée(s) de présence', $body);
     }
 
-    private function createMember(string $deskId, int $scoutYearId): int
+    /**
+     * Issue #2128: the button is there with nothing to show, a search finds
+     * the pair and says how many, and a second one finds nothing more.
+     */
+    public function testTheSearchRecordsThePairAndSaysHowManyThenNothingNew(): void
+    {
+        $this->pdo->exec(
+            "INSERT INTO scout_years (label, start_date, end_date, is_current)
+             VALUES ('2024-2025', '2024-09-01', '2025-08-31', 0), ('2025-2026', '2025-09-01', '2026-08-31', 1)"
+        );
+        $years = $this->pdo->query('SELECT id FROM scout_years ORDER BY id')->fetchAll(\PDO::FETCH_COLUMN);
+        $this->createMember('T900', (int) $years[1], '2010-04-12');
+        $this->createMember('T001', (int) $years[0], '2010-04-12');
+        $get = new Request('GET', '/admin/doublons', [], [], [], []);
+
+        $empty = $this->controller->index($get, [])->getBody();
+        $this->assertStringContainsString('action="/admin/doublons/rechercher"', $empty);
+        $this->assertSame([], $this->duplicates->findPending(), 'a GET searched');
+
+        $post = new Request('POST', '/admin/doublons/rechercher', [], ['_csrf_token' => 'test-token'], [], []);
+        $response = $this->controller->search($post, []);
+        $this->assertSame('/admin/doublons', $response->getHeaders()['Location'] ?? null);
+        $this->assertSame(['type' => 'success', 'message' => '1 nouvelle paire détectée.'], FlashMessage::get());
+        $this->assertStringContainsString('Fusionner les deux fiches', $this->controller->index($get, [])->getBody());
+
+        $this->controller->search($post, []);
+        $this->assertSame(['type' => 'success', 'message' => 'Aucune nouvelle paire détectée.'], FlashMessage::get());
+        $this->assertCount(1, $this->duplicates->findPending());
+
+        $line = $this->pdo->query("SELECT context FROM event_log WHERE event_type = 'member_duplicate_search'")
+            ->fetchColumn();
+        $this->assertStringNotContainsString('Grosjean', (string) $line);
+    }
+
+    public function testTheSearchNeedsTheCsrfToken(): void
+    {
+        $this->pdo->exec(
+            "INSERT INTO scout_years (label, start_date, end_date, is_current)
+             VALUES ('2025-2026', '2025-09-01', '2026-08-31', 1)"
+        );
+        $year = (int) $this->pdo->lastInsertId();
+        $this->createMember('T001', $year, '2010-04-12');
+        $this->createMember('T900', $year, '2010-04-12');
+
+        $this->controller->search(
+            new Request('POST', '/admin/doublons/rechercher', [], ['_csrf_token' => 'wrong'], [], []),
+            []
+        );
+
+        $this->assertSame([], $this->duplicates->findPending());
+    }
+
+    public function testAPairSharingAScoutYearOffersNoMergeButton(): void
+    {
+        $this->pdo->exec(
+            "INSERT INTO scout_years (label, start_date, end_date, is_current)
+             VALUES ('2025-2026', '2025-09-01', '2026-08-31', 1)"
+        );
+        $year = (int) $this->pdo->lastInsertId();
+        $this->duplicates->recordCandidate(
+            $this->createMember('T001', $year),
+            $this->createMember('T900', $year),
+            false
+        );
+
+        $body = $this->controller->index(new Request('GET', '/admin/doublons', [], [], [], []), [])->getBody();
+
+        $this->assertStringContainsString('elles ne peuvent pas être fusionnées', $body);
+        $this->assertStringNotContainsString('Fusionner les deux fiches', $body);
+        $this->assertStringContainsString('Ce sont deux personnes', $body);
+    }
+
+    private function createMember(string $deskId, int $scoutYearId, ?string $birthDate = null): int
     {
         $stmt = $this->pdo->prepare('INSERT INTO members (desk_id) VALUES (?)');
         $stmt->execute([$deskId]);
         $memberId = (int) $this->pdo->lastInsertId();
 
         $stmt = $this->pdo->prepare(
-            'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, is_active)
-             VALUES (?, ?, ?, ?, 1)'
+            'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted,
+                 birth_date_encrypted, is_active)
+             VALUES (?, ?, ?, ?, ?, 1)'
         );
         $stmt->execute([
             $memberId,
             $scoutYearId,
             $this->encryption->encrypt('Pierre', 'member_years.first_name'),
             $this->encryption->encrypt('Grosjean', 'member_years.last_name'),
+            $birthDate === null ? null : $this->encryption->encrypt($birthDate, 'member_years.birth_date'),
         ]);
 
         return $memberId;
@@ -196,6 +273,8 @@ final class DuplicateMemberControllerTest extends TestCase
             ),
             new ImportReportRepository($this->pdo, $this->encryption),
             new ScoutYearResolver(new ScoutYearService($this->pdo), $settings, new MemberYearRepository($this->pdo)),
+            new DuplicateMemberDetector($this->duplicates),
+            new JournalService(new JournalRepository($this->pdo)),
             ['mass_mail' => [
                 'name' => 'Envoi de mails',
                 'stays' => "les envois déjà partis gardent leur destinataire d'origine.",

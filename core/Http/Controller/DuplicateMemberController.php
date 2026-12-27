@@ -12,6 +12,8 @@ use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Import\ImportReportRepository;
+use Core\Journal\JournalService;
+use Core\Member\Duplicate\DuplicateMemberDetector;
 use Core\Member\Duplicate\DuplicateMemberRepository;
 use Core\Member\Duplicate\MemberMergeService;
 use Core\Member\Duplicate\MergeException;
@@ -39,6 +41,8 @@ class DuplicateMemberController extends AbstractController
         private MemberMergeService $mergeService,
         private ImportReportRepository $identities,
         private ScoutYearResolver $scoutYearResolver,
+        private DuplicateMemberDetector $detector,
+        private JournalService $journal,
         // What each enabled module leaves on the absorbed identity, by
         // module id (ModuleManager::getEnabledMemberMergeStays(), issue
         // #1462): the screen says what will NOT follow, too.
@@ -66,6 +70,10 @@ class DuplicateMemberController extends AbstractController
                 // site knows, newest first.
                 'kept' => $this->identityOf($candidate['kept_member_id'], $years),
                 'duplicate' => $this->identityOf($candidate['duplicate_member_id'], $years),
+                'same_year' => $this->mergeService->sharesAScoutYear(
+                    $candidate['kept_member_id'],
+                    $candidate['duplicate_member_id']
+                ),
                 'preview' => $this->mergeService->preview(
                     $candidate['kept_member_id'],
                     $candidate['duplicate_member_id']
@@ -78,6 +86,41 @@ class DuplicateMemberController extends AbstractController
             'scout_year' => $currentYear,
             'stays_behind' => $this->staysBehind,
         ]);
+    }
+
+    /**
+     * POST /admin/doublons/rechercher — search every scout year on request
+     * (issue #2128). Records proposals; merges and changes nothing else.
+     *
+     * @param array<string, string> $params
+     */
+    public function search(Request $request, array $params): Response
+    {
+        if (($guard = $this->guardCsrf($request, '/admin/doublons')) !== null) {
+            return $guard;
+        }
+
+        $found = $this->detector->detectAll();
+        if ($found === null) {
+            FlashMessage::set('warning', 'Une recherche est déjà en cours. Rechargez la page dans un instant.');
+            return $this->redirect('/admin/doublons');
+        }
+
+        $this->journal->log(
+            'core',
+            'member_duplicate_search',
+            'info',
+            'Une recherche de fiches en double a été lancée',
+            ['new_pairs' => $found],
+            AuthSession::getUserAccountId()
+        );
+        FlashMessage::set('success', match ($found) {
+            0 => 'Aucune nouvelle paire détectée.',
+            1 => '1 nouvelle paire détectée.',
+            default => $found . ' nouvelles paires détectées.',
+        });
+
+        return $this->redirect('/admin/doublons');
     }
 
     /**

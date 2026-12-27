@@ -11,8 +11,8 @@ namespace Core\Member\Duplicate;
 use Core\Member\NameDobKey;
 
 /**
- * Finds members an import has just created who already existed under
- * another Desk identifier.
+ * Finds members who exist twice under two Desk identifiers: those an import
+ * has just created, or — on request — across the whole history.
  *
  * **The mistake, and why it is worth code.** Somebody leaves, comes back
  * a year later, and is created as a NEW person in Desk instead of having
@@ -31,9 +31,11 @@ use Core\Member\NameDobKey;
  * also why the result is stored rather than recomputed on every page
  * view: the attention point that surfaces it has to stay bounded.
  *
- * **Only the members this import created, only against earlier years.**
- * Desk guarantees `desk_id` uniqueness within an export, so there is
- * nothing to find inside one season; the problem is strictly inter-year.
+ * **After an import, only the members it created, only against earlier
+ * years.** Desk guarantees `desk_id` uniqueness within an export, so there
+ * is nothing to find inside one season. That reading misses a season
+ * imported after a later one (a migration), which is what
+ * {@see detectAll()} is for (issue #2128).
  */
 class DuplicateMemberDetector
 {
@@ -74,26 +76,60 @@ class DuplicateMemberDetector
                     if ($keptMemberId === $duplicateMemberId) {
                         continue;
                     }
-                    if ($this->repository->hasPair($keptMemberId, $duplicateMemberId)) {
-                        continue;
-                    }
-
-                    $this->repository->recordCandidate(
-                        $keptMemberId,
-                        $duplicateMemberId,
-                        // A shared address makes a doubtful pair much more
-                        // likely to be one person — and never proves it,
-                        // since siblings share one too. Recorded as a hint
-                        // for whoever decides, never as a reason to
-                        // propose the pair in the first place.
-                        $this->repository->shareAnAddress($keptMemberId, $duplicateMemberId)
-                    );
-                    $recorded++;
+                    $recorded += $this->propose($keptMemberId, $duplicateMemberId);
                 }
             }
         }
 
         return $recorded;
+    }
+
+    /**
+     * Search the whole history, whatever the order the seasons were
+     * imported in. The fiche whose history starts first is the one kept.
+     *
+     * Members are grouped by their key, so only namesakes born the same
+     * day are ever paired — never every member with every other. A pair
+     * present in the same scout year is proposed too: the merge refuses it,
+     * and the page says so.
+     *
+     * Returns how many new candidates were recorded, or null when a search
+     * is already running.
+     */
+    public function detectAll(): ?int
+    {
+        return $this->repository->exclusively(function (): int {
+            $recorded = 0;
+            foreach ($this->keysFor($this->repository->findAllIdentities()) as $memberIds) {
+                foreach ($memberIds as $position => $keptMemberId) {
+                    foreach (array_slice($memberIds, $position + 1) as $duplicateMemberId) {
+                        $recorded += $this->propose($keptMemberId, $duplicateMemberId);
+                    }
+                }
+            }
+
+            return $recorded;
+        });
+    }
+
+    /** Record the pair unless it is already known: 1 when recorded, else 0. */
+    private function propose(int $keptMemberId, int $duplicateMemberId): int
+    {
+        if ($this->repository->hasPair($keptMemberId, $duplicateMemberId)) {
+            return 0;
+        }
+
+        $this->repository->recordCandidate(
+            $keptMemberId,
+            $duplicateMemberId,
+            // A shared address makes a doubtful pair much more likely to
+            // be one person — and never proves it, since siblings share
+            // one too. Recorded as a hint for whoever decides, never as a
+            // reason to propose the pair in the first place.
+            $this->repository->shareAnAddress($keptMemberId, $duplicateMemberId)
+        );
+
+        return 1;
     }
 
     /**

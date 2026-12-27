@@ -18,6 +18,14 @@
                    rouverte. Le site propose ; vous décidez.",
     } only %}
 
+    <form method="post" action="/admin/doublons/rechercher" class="mb-3">
+        {{ csrf_field()|raw }}
+        <button type="submit" class="btn btn-primary btn-sm">
+            <i class="bi bi-search" aria-hidden="true"></i> Rechercher les doublons
+        </button>
+        <div class="form-text">Compare les fiches de toutes les années scoutes. Rien n'est fusionné.</div>
+    </form>
+
     {% if rows is empty %}
         {% include 'partials/empty_state.html.twig' with {
             icon: 'bi-check-lg',
@@ -110,12 +118,20 @@
                     {% endif %}
                 </div>
 
+                {% if row.same_year %}
+                    <p class="card-body border-top small mb-0">
+                        Ces deux fiches sont présentes la même année scoute : elles ne peuvent pas être fusionnées.
+                    </p>
+                {% endif %}
+
                 <div class="card-footer d-flex flex-wrap gap-2">
+                    {% if not row.same_year %}
                     <form method="post" action="/admin/doublons/{{ row.candidate.id }}/fusionner"
                           data-confirm="Fusionner ces deux fiches ? Ce que la page énumère sera rattaché à la fiche conservée, et cette opération ne se défait pas.">
                         {{ csrf_field()|raw }}
                         <button type="submit" class="btn btn-outline-danger btn-sm">Fusionner les deux fiches</button>
                     </form>
+                    {% endif %}
                     <form method="post" action="/admin/doublons/{{ row.candidate.id }}/distinctes">
                         {{ csrf_field()|raw }}
                         <button type="submit" class="btn btn-outline-secondary btn-sm">Ce sont deux personnes</button>
