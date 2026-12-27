@@ -1257,9 +1257,10 @@ class MassMailService
     /**
      * Whether the member's Desk address is still in service — false once
      * explicitly inactive, read without creating its override row.
-     * Whatever the source of the row at that address: the freeze's
-     * MemberEmailRepository::findOrCreateDeskOverride() takes an existing
-     * manual row there as the override, pending or inactive included.
+     * Whatever the source of the row at that address: listForMember() reads
+     * it as the Desk line, so a `manual` one still waiting for its
+     * confirmation counts as valid and an inactive one does not (issue
+     * #2143), as at the freeze.
      */
     private function deskRowIsValid(int $memberId, string $deskEmail): bool
     {

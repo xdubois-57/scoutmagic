@@ -12,6 +12,7 @@ use Core\Journal\JournalService;
 use Core\Mail\MailService;
 use Core\Member\EmailDomainValidator;
 use Core\Member\MemberEmail;
+use Core\Member\MemberEmailAdditionOutcome;
 use Core\Member\MemberEmailException;
 use Core\Member\MemberEmailRepository;
 use Core\Mail\Feedback\Bounce\BounceCategory;
@@ -195,7 +196,7 @@ class MemberEmailServiceTest extends TestCase
         $recipients = [];
         $this->recordRecipients($this->once(), $recipients);
 
-        $row = $this->service->addEmail($this->memberId, 'Secondary@Example.com', null);
+        $row = $this->service->addEmail($this->memberId, 'Secondary@Example.com', null)->row;
 
         // The address that was added, normalised — and nobody else's.
         $this->assertSame(['secondary@example.com'], $recipients);
@@ -245,7 +246,7 @@ class MemberEmailServiceTest extends TestCase
         $this->recordRecipients($this->exactly(MemberEmailService::CONFIRMATIONS_PER_WINDOW), $recipients);
 
         for ($i = 1; $i <= MemberEmailService::CONFIRMATIONS_PER_WINDOW; $i++) {
-            $row = $this->service->addEmail($this->memberId, 'stranger@example.com', 7);
+            $row = $this->service->addEmail($this->memberId, 'stranger@example.com', 7)->row;
             $this->service->deleteEmail($this->memberId, $row->id, 7);
         }
 
@@ -268,7 +269,7 @@ class MemberEmailServiceTest extends TestCase
         for ($i = 1; $i < MemberEmailService::CONFIRMATIONS_PER_WINDOW; $i++) {
             $actions->record('member_email.confirmation:' . $this->memberId, 7);
         }
-        $row = $this->service->addEmail($this->memberId, 'last@example.com', 7);
+        $row = $this->service->addEmail($this->memberId, 'last@example.com', 7)->row;
         // Past the resend cooldown.
         $this->pdo->exec("UPDATE member_emails SET last_confirmation_sent_at = '2026-01-01 00:00:00'");
 
@@ -326,8 +327,8 @@ class MemberEmailServiceTest extends TestCase
         // Only the first add sends — the second is within the cooldown.
         $this->recordRecipients($this->once(), $recipients);
 
-        $first = $this->service->addEmail($this->memberId, 'dup@example.com', null);
-        $second = $this->service->addEmail($this->memberId, 'dup@example.com', null);
+        $first = $this->service->addEmail($this->memberId, 'dup@example.com', null)->row;
+        $second = $this->service->addEmail($this->memberId, 'dup@example.com', null)->row;
 
         $this->assertSame(['dup@example.com'], $recipients);
         $this->assertSame($first->id, $second->id);
@@ -472,7 +473,7 @@ class MemberEmailServiceTest extends TestCase
 
     public function testResendConfirmationRejectedWithinCooldown(): void
     {
-        $row = $this->service->addEmail($this->memberId, 'cooldown@example.com', null);
+        $row = $this->service->addEmail($this->memberId, 'cooldown@example.com', null)->row;
 
         $this->expectException(MemberEmailException::class);
         $this->service->resendConfirmation($this->memberId, $row->id, null);
@@ -480,7 +481,7 @@ class MemberEmailServiceTest extends TestCase
 
     public function testResendConfirmationAllowedAfterCooldownElapses(): void
     {
-        $row = $this->service->addEmail($this->memberId, 'aftercooldown@example.com', null);
+        $row = $this->service->addEmail($this->memberId, 'aftercooldown@example.com', null)->row;
         $this->pdo->prepare('UPDATE member_emails SET last_confirmation_sent_at = ? WHERE id = ?')
             ->execute([(new \DateTimeImmutable('-6 minutes'))->format('Y-m-d H:i:s'), $row->id]);
 
@@ -499,7 +500,7 @@ class MemberEmailServiceTest extends TestCase
 
     public function testResendConfirmationRejectsAnotherMembersRow(): void
     {
-        $row = $this->service->addEmail($this->memberId, 'notyours@example.com', null);
+        $row = $this->service->addEmail($this->memberId, 'notyours@example.com', null)->row;
         $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK2')");
         $otherMemberId = (int) $this->pdo->lastInsertId();
 
@@ -511,7 +512,7 @@ class MemberEmailServiceTest extends TestCase
 
     public function testDeleteEmailRemovesAPendingRow(): void
     {
-        $row = $this->service->addEmail($this->memberId, 'todelete@example.com', null);
+        $row = $this->service->addEmail($this->memberId, 'todelete@example.com', null)->row;
 
         $this->service->deleteEmail($this->memberId, $row->id, null);
 
@@ -530,7 +531,7 @@ class MemberEmailServiceTest extends TestCase
 
     public function testReactivateEmailFlipsInactiveBackToValidWithoutReconfirmation(): void
     {
-        $row = $this->service->addEmail($this->memberId, 'reactivate@example.com', null);
+        $row = $this->service->addEmail($this->memberId, 'reactivate@example.com', null)->row;
         $this->repository->markInactive($row->id);
 
         $reactivated = $this->service->reactivateEmail($this->memberId, $row->id, null);
@@ -570,7 +571,7 @@ class MemberEmailServiceTest extends TestCase
 
     public function testReactivateEmailRejectsAnAlreadyValidRow(): void
     {
-        $row = $this->service->addEmail($this->memberId, 'alreadyvalid@example.com', null);
+        $row = $this->service->addEmail($this->memberId, 'alreadyvalid@example.com', null)->row;
         $this->repository->markValid($row->id);
 
         $this->expectException(MemberEmailException::class);
@@ -581,7 +582,7 @@ class MemberEmailServiceTest extends TestCase
 
     public function testResolveValidAddressesIncludesDeskAndValidSecondary(): void
     {
-        $row = $this->service->addEmail($this->memberId, 'secondary@example.com', null);
+        $row = $this->service->addEmail($this->memberId, 'secondary@example.com', null)->row;
         $this->repository->markValid($row->id);
 
         $addresses = $this->service->resolveValidAddressesForMassMail($this->memberId, 'desk@example.com');
@@ -594,8 +595,8 @@ class MemberEmailServiceTest extends TestCase
 
     public function testResolveValidAddressesExcludesPendingAndInactiveSecondary(): void
     {
-        $pending = $this->service->addEmail($this->memberId, 'stillpending@example.com', null);
-        $inactiveRow = $this->service->addEmail($this->memberId, 'wasactive@example.com', null);
+        $pending = $this->service->addEmail($this->memberId, 'stillpending@example.com', null)->row;
+        $inactiveRow = $this->service->addEmail($this->memberId, 'wasactive@example.com', null)->row;
         $this->repository->markValid($inactiveRow->id);
         $this->repository->markInactive($inactiveRow->id);
 
@@ -618,7 +619,7 @@ class MemberEmailServiceTest extends TestCase
 
     public function testUnsubscribeKeepsTheAddressValidForLogin(): void
     {
-        $row = $this->service->addEmail($this->memberId, 'tounsub@example.com', null);
+        $row = $this->service->addEmail($this->memberId, 'tounsub@example.com', null)->row;
         $this->repository->markValid($row->id);
 
         $this->service->unsubscribe($row->email);
@@ -814,7 +815,7 @@ class MemberEmailServiceTest extends TestCase
         );
         $stmt->execute([$this->memberId, $scoutYearId, $this->encryption->encrypt('Jean', 'member_years.first_name'), $this->encryption->encrypt('Dupont', 'member_years.last_name')]);
 
-        $row = $this->service->addEmail($this->memberId, 'notify@example.com', null);
+        $row = $this->service->addEmail($this->memberId, 'notify@example.com', null)->row;
         $this->repository->markValid($row->id);
 
         $recipients = [];
@@ -916,9 +917,9 @@ class MemberEmailServiceTest extends TestCase
         $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK2')");
         $otherMemberId = (int) $this->pdo->lastInsertId();
 
-        $row1 = $this->service->addEmail($this->memberId, 'shared@example.com', null);
+        $row1 = $this->service->addEmail($this->memberId, 'shared@example.com', null)->row;
         $this->repository->markValid($row1->id);
-        $row2 = $this->service->addEmail($otherMemberId, 'shared@example.com', null);
+        $row2 = $this->service->addEmail($otherMemberId, 'shared@example.com', null)->row;
         $this->repository->markValid($row2->id);
 
         $this->service->unsubscribe($row1->email);
@@ -1404,7 +1405,7 @@ class MemberEmailServiceTest extends TestCase
         $limit = MemberEmailService::SECONDARY_EMAIL_ALERTS_PER_WINDOW;
 
         for ($i = 0; $i <= $limit + 1; $i++) {
-            $row = $this->service->addEmail($this->memberId, 'loop' . $i . '@attacker.example', 7);
+            $row = $this->service->addEmail($this->memberId, 'loop' . $i . '@attacker.example', 7)->row;
             $this->service->deleteEmail($this->memberId, $row->id, 7);
         }
 
@@ -1602,6 +1603,212 @@ class MemberEmailServiceTest extends TestCase
         $this->blockAddress('secondaire@example.com');
 
         $this->assertTrue($this->service->unblockBounce($this->memberId, $this->lastRowId));
+    }
+
+    // ── the member's own Desk address (issue #2143) ───────────────────
+
+    private function giveTheMemberADeskAddress(string $email): void
+    {
+        $year = (int) (new ScoutYearService($this->pdo))->getCurrentYear()['id'];
+        $this->insertNotificationProfile($this->memberId, $year, 'Camille', $email);
+    }
+
+    private function manualRow(string $email, string $status = MemberEmail::STATUS_PENDING): int
+    {
+        $id = $this->repository->create($this->memberId, $email, MemberEmail::SOURCE_MANUAL, $status, null, null);
+        if ($status === MemberEmail::STATUS_INACTIVE) {
+            $this->repository->markInactive($id);
+        }
+
+        return $id;
+    }
+
+    /** @return list<string> */
+    private function sentTo(?string $deskEmail): array
+    {
+        return array_map(
+            static fn(MemberEmail $row): string => $row->email,
+            $this->service->resolveValidAddressesForMassMail($this->memberId, $deskEmail)
+        );
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('deskSpellings')]
+    public function testAddingTheDeskAddressIsRefusedThoughNoRowExists(string $typed): void
+    {
+        $this->giveTheMemberADeskAddress('desk@example.com');
+        $this->mailService->expects($this->never())->method('send');
+
+        try {
+            $this->service->addEmail($this->memberId, $typed, null);
+            $this->fail('The Desk address was accepted as a secondary one.');
+        } catch (MemberEmailException $e) {
+            $this->assertSame("C'est déjà votre adresse importée depuis Desk.", $e->getMessage());
+        }
+        $this->assertSame([], $this->repository->findByMember($this->memberId));
+    }
+
+    public static function deskSpellings(): iterable
+    {
+        yield 'as imported' => ['desk@example.com'];
+        yield 'other case and spaces' => ['  Desk@Example.COM '];
+    }
+
+    public function testAddingTheDeskAddressIsRefusedOverAPendingRowAndSendsNothing(): void
+    {
+        $this->giveTheMemberADeskAddress('desk@example.com');
+        $this->manualRow('desk@example.com');
+        $this->mailService->expects($this->never())->method('send');
+
+        $this->expectException(MemberEmailException::class);
+        $this->expectExceptionMessage("C'est déjà votre adresse importée depuis Desk.");
+        $this->service->addEmail($this->memberId, 'desk@example.com', null);
+    }
+
+    /**
+     * The members already hit need do nothing: a pending row at the Desk
+     * address — typed by hand, or a secondary address an import made the
+     * Desk one — holds no mailing back, and the record shows the address
+     * once, as the imported one.
+     */
+    public function testAPendingRowAtTheDeskAddressIsTheDeskAddress(): void
+    {
+        $this->giveTheMemberADeskAddress('desk@example.com');
+        $rowId = $this->manualRow('desk@example.com');
+
+        $this->assertSame(['desk@example.com'], $this->sentTo('desk@example.com'));
+        $rows = $this->service->listForMember($this->memberId, 'desk@example.com');
+        $this->assertCount(1, $rows);
+        $this->assertTrue($rows[0]->isDeskSourced() && $rows[0]->isValid());
+        $this->assertSame(0, $rows[0]->id);
+        // Nothing was rewritten: the row is as the member left it.
+        $this->assertTrue($this->repository->findById($rowId)->isPending());
+    }
+
+    public function testAConfirmedRowThatBecameTheDeskAddressIsSentToAndShownOnce(): void
+    {
+        $this->giveTheMemberADeskAddress('desk@example.com');
+        $rowId = $this->manualRow('desk@example.com', MemberEmail::STATUS_VALID);
+
+        $this->assertSame(['desk@example.com'], $this->sentTo('desk@example.com'));
+        $rows = $this->service->listForMember($this->memberId, 'desk@example.com');
+        $this->assertCount(1, $rows);
+        $this->assertTrue($rows[0]->isDeskSourced());
+        $this->assertSame($rowId, $rows[0]->id);
+    }
+
+    public function testADeactivatedRowAtTheDeskAddressStaysExcludedAndCanBeReactivated(): void
+    {
+        $this->giveTheMemberADeskAddress('desk@example.com');
+        $rowId = $this->manualRow('desk@example.com', MemberEmail::STATUS_INACTIVE);
+
+        $this->assertSame([], $this->sentTo('desk@example.com'));
+        $rows = $this->service->listForMember($this->memberId, 'desk@example.com');
+        $this->assertCount(1, $rows);
+        $this->assertTrue($rows[0]->isDeskSourced() && $rows[0]->isInactive());
+
+        $this->service->reactivateEmail($this->memberId, $rows[0]->id, null);
+        $this->assertSame(['desk@example.com'], $this->sentTo('desk@example.com'));
+        $this->assertSame($rowId, $rows[0]->id);
+    }
+
+    public function testASuspendedDeskAddressStaysExcludedWhateverRowStandsThere(): void
+    {
+        $this->giveTheMemberADeskAddress('desk@example.com');
+        $this->manualRow('desk@example.com');
+        $this->blockAddress('desk@example.com');
+
+        $this->assertSame([], $this->sentTo('desk@example.com'));
+        $this->assertTrue($this->service->everyAddressIsBlockedForMassMail($this->memberId, 'desk@example.com'));
+        // And the line the record shows can lift it, row id 0 included.
+        $this->assertTrue($this->service->unblockBounce($this->memberId, 0, 'desk@example.com'));
+    }
+
+    /** Deleting it would lift the deactivation by the back door. */
+    #[\PHPUnit\Framework\Attributes\TestWith([MemberEmail::STATUS_INACTIVE])]
+    #[\PHPUnit\Framework\Attributes\TestWith([MemberEmail::STATUS_PENDING])]
+    public function testARowAtTheDeskAddressCannotBeDeleted(string $status): void
+    {
+        $this->giveTheMemberADeskAddress('desk@example.com');
+        $rowId = $this->manualRow('desk@example.com', $status);
+
+        try {
+            $this->service->deleteEmail($this->memberId, $rowId, null);
+            $this->fail('The row standing at the Desk address was deleted.');
+        } catch (MemberEmailException $e) {
+            $this->assertSame("L'adresse importée depuis Desk ne peut pas être supprimée.", $e->getMessage());
+        }
+        $this->assertSame($status, $this->repository->findById($rowId)?->status);
+    }
+
+    /** Desk vouches for it, so an unconfirmed row there can lift its block. */
+    public function testAnUnconfirmedRowAtTheDeskAddressIsProvenByDesk(): void
+    {
+        $this->giveTheMemberADeskAddress('desk@example.com');
+        $rowId = $this->manualRow('desk@example.com', MemberEmail::STATUS_INACTIVE);
+        $this->blockAddress('desk@example.com');
+
+        $this->assertTrue($this->service->unblockBounce($this->memberId, $rowId));
+    }
+
+    public function testARowAtTheDeskAddressTakesNoPlaceUnderTheCap(): void
+    {
+        $this->giveTheMemberADeskAddress('desk@example.com');
+        $this->manualRow('desk@example.com');
+        for ($i = 1; $i < MemberEmailService::MAX_MANUAL_EMAILS; $i++) {
+            $this->manualRow("other{$i}@example.com");
+        }
+
+        $added = $this->service->addEmail($this->memberId, 'last@example.com', null);
+
+        $this->assertSame(MemberEmailAdditionOutcome::Added, $added->outcome);
+    }
+
+    /** The mailing reaches the member through such a row, so its unsubscribe is journalled too. */
+    public function testUnsubscribingThroughAPendingRowAtTheDeskAddressIsJournalled(): void
+    {
+        $this->giveTheMemberADeskAddress('desk@example.com');
+        $this->manualRow('desk@example.com');
+        // A claim on somebody else's address stays unjournalled: nothing proves it.
+        $this->manualRow('claimed@example.com');
+
+        $this->service->unsubscribe('claimed@example.com');
+        $this->service->unsubscribe('desk@example.com');
+
+        $lines = $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'member_email_unsubscribed'"
+        )->fetchColumn();
+        $this->assertSame(1, (int) $lines);
+    }
+
+    /** A past year's record lists no Desk line, and not the current one as a secondary either. */
+    public function testAPastRecordDoesNotListTheCurrentDeskAddressAsSecondary(): void
+    {
+        $this->giveTheMemberADeskAddress('desk@example.com');
+        $this->manualRow('desk@example.com');
+
+        $this->assertSame([], $this->service->listForMember($this->memberId, null));
+    }
+
+    /** One outcome per case, and an e-mail only for the two that announce one. */
+    public function testAddingAnAddressAlreadyThereSaysWhatItIs(): void
+    {
+        $recipients = [];
+        $this->recordRecipients($this->exactly(2), $recipients);
+        $add = fn() => $this->service->addEmail($this->memberId, 'again@example.com', null);
+
+        $first = $add();
+        $this->assertSame(MemberEmailAdditionOutcome::Added, $first->outcome);
+        $this->assertSame(MemberEmailAdditionOutcome::AwaitingConfirmation, $add()->outcome);
+
+        $this->pdo->prepare('UPDATE member_emails SET last_confirmation_sent_at = ? WHERE id = ?')
+            ->execute([(new \DateTimeImmutable('-6 minutes'))->format('Y-m-d H:i:s'), $first->row->id]);
+        $this->assertSame(MemberEmailAdditionOutcome::ConfirmationResent, $add()->outcome);
+
+        $this->repository->markValid($first->row->id);
+        $this->assertSame(MemberEmailAdditionOutcome::AlreadyConfirmed, $add()->outcome);
+
+        $this->repository->markInactive($first->row->id);
+        $this->assertSame(MemberEmailAdditionOutcome::Deactivated, $add()->outcome);
     }
 
     /**

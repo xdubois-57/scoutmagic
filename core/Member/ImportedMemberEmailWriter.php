@@ -96,12 +96,17 @@ class ImportedMemberEmailWriter
         return $this->emails->findByMemberAndEmail($memberId, $normalized) !== null;
     }
 
-    /** How many self-added (secondary) addresses the member has, whatever their status. */
+    /**
+     * How many self-added (secondary) addresses the member has, whatever
+     * their status. One standing at the current Desk address is that address
+     * and takes no place under the cap, as in addEmail() (issue #2143).
+     */
     public function secondaryCount(int $memberId): int
     {
         return count(array_filter(
             $this->emails->findByMember($memberId),
-            static fn (MemberEmail $row): bool => $row->source === MemberEmail::SOURCE_MANUAL
+            fn (MemberEmail $row): bool => $row->source === MemberEmail::SOURCE_MANUAL
+                && !$this->isPrimaryAddress($memberId, $row->email)
         ));
     }
 

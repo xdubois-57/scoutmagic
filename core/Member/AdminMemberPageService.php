@@ -177,6 +177,7 @@ class AdminMemberPageService
             'functions' => $this->buildFunctions($profile),
             'section_history' => $this->buildSectionHistory($profile->memberId, $scoutYearId),
             'desk_email_suspension' => $this->deskEmailSuspension($profile),
+            'desk_email_inactive' => $this->isDeskEmailInactive($profile),
             'member_emails' => $this->buildReadOnlyEmails($profile),
             'member_documents' => $this->buildDocuments($profile->memberId),
             'open_payments' =>
@@ -361,7 +362,11 @@ class AdminMemberPageService
             // Desk half of the page — listing it again under « Adresses
             // secondaires » would say the member added an address they
             // never touched.
-            if ($memberEmail->source !== MemberEmail::SOURCE_MANUAL) {
+            // Nor a `manual` row at that same address: it is the Desk line
+            // (issue #2143).
+            if ($memberEmail->source !== MemberEmail::SOURCE_MANUAL
+                || MemberService::isSameDeskAddress($memberEmail->email, $profile->email)
+            ) {
                 continue;
             }
             $state = $this->memberEmailService?->bounceFor($memberEmail);
@@ -373,6 +378,21 @@ class AdminMemberPageService
         }
 
         return $rows;
+    }
+
+    /**
+     * Whether the member deactivated their Desk address. The row saying so
+     * may be a `manual` one, which the secondary list leaves out (issue
+     * #2143): the Desk line is then the only place to say it.
+     */
+    private function isDeskEmailInactive(MemberProfile $profile): bool
+    {
+        if ($profile->email === null || $profile->email === '') {
+            return false;
+        }
+
+        return $this->memberEmailRepository->findByMemberAndEmail($profile->memberId, $profile->email)
+            ?->isInactive() ?? false;
     }
 
     /**
