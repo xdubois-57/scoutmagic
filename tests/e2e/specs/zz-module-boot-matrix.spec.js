@@ -185,7 +185,13 @@ async function ensureAllModulesEnabled(page) {
 // Twenty boots, each visiting every remaining module's pages, cannot fit
 // the suite's ordinary 60 s ceiling and should not stretch it for
 // everyone else.
-test.describe.configure({ timeout: scaled(240_000) });
+//
+// `parallel` is what lets Playwright deal this file's tests out over several
+// CI jobs (issue #2096): it otherwise keeps a file whole, and this one alone
+// is half an hour. Nothing runs at the same time as anything else for all
+// that — there is one worker per run — and each test puts back what it
+// switched off, so none needs its neighbours.
+test.describe.configure({ mode: 'parallel', timeout: scaled(240_000) });
 
 test.afterEach(async ({ page }) => {
     await ensureAllModulesEnabled(page);

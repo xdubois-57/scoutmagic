@@ -120,7 +120,7 @@ final class ReleasePipelineIsWiredTest extends TestCase
     public function testEveryGateIsInTheReusableWorkflow(): void
     {
         $expected = [
-            'test', 'database-mariadb', 'javascript-tests', 'e2e-tests',
+            'test', 'database-mariadb', 'javascript-tests', 'e2e-tests', 'e2e-report',
             'authorization-matrix', 'dast-passive', 'security', 'sonarqube',
         ];
 
@@ -984,7 +984,7 @@ final class ReleasePipelineIsWiredTest extends TestCase
     {
         foreach (['docs/quality-pipeline.md', '.claude/skills/steward/SKILL.md'] as $file) {
             $contents = self::read($file);
-            foreach (['Checks / test', 'Checks / database-mariadb (ubuntu-24.04)', 'Checks / database-mariadb (ubuntu-26.04)', 'Checks / End-to-end (browser)', 'Checks / Dynamic scan (passive)', 'All checks'] as $name) {
+            foreach (['Checks / test', 'Checks / database-mariadb (ubuntu-24.04)', 'Checks / database-mariadb (ubuntu-26.04)', 'Checks / End-to-end (browser) (confidence 1/3)', 'Checks / End-to-end report', 'Checks / Dynamic scan (passive)', 'All checks'] as $name) {
                 $this->assertStringContainsString('`' . $name . '`', $contents, $file . ' does not name the check ' . $name);
             }
             $this->assertStringNotContainsString('`Checks / database-mariadb`', $contents, $file . ' still names the old check without its runner image');

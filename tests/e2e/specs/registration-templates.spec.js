@@ -29,24 +29,21 @@
 //      it with « Envoyer maintenant », behind its confirmation.
 //   4. The e-mail really leaves (IT-05/IT-06): the body is the template
 //      just written, its fields substituted — the child's first name, the
-//      family's own tracking link — and the unit in copy as
-//      registration-flow.spec.js saved it. The link it carries opens the
+//      family's own tracking link — and the unit in copy as « Réglages »
+//      has it. The link it carries opens the
 //      family's page on « Acceptée »: the decision is visible exactly once
 //      its e-mail left (R3), through the very link the request was filed
 //      with — nothing is renewed by the send (#932).
 //
 // ORDERING
 // ----------------------------------------------------------------------------
-// Runs after registration-grids.spec.js (alphabetical: -grids <
-// -templates) and reuses the request registration-flow.spec.js filed and
-// grids left WITHDRAWN: it is put back « en attente », accepted from the
-// dialog, its e-mail sent, then withdrawn again — the final state that
-// keeps the scout-year transition unvetoed for the spec that runs it
-// later. The two templates stay written — « Revenir au gabarit par
-// défaut » would give the shipped text back — and nothing after this spec
-// reads them. Like registration-grids.spec.js, it therefore runs
-// once per instance, after its predecessors: scripts/e2e.sh provisions a
-// fresh one for every run.
+// None: it works on a request of its own (support/registration-request.js),
+// put back « en attente », accepted from the dialog, its e-mail sent, then
+// withdrawn again — the final state that keeps the scout-year transition
+// unvetoed for the spec that runs it later. The two templates stay written —
+// « Revenir au gabarit par défaut » would give the shipped text back — and
+// no other spec reads them; the unit in copy is set here to an address of
+// this spec's own.
 import { expect, test } from '@playwright/test';
 
 import { answerConfirmation, waitForConfirmReady } from '../support/confirm-dialog.js';
@@ -54,10 +51,11 @@ import { answerCookieBanner } from '../support/cookie-banner.js';
 import { loginAsAdmin } from '../support/admin-login.js';
 import { linkFromMail, waitForMail } from '../support/maildrop.js';
 import { openModal } from '../support/modal.js';
+import { fileWithdrawnRequest } from '../support/registration-request.js';
 
-// registration-flow.spec.js's family and unit copy.
-const FAMILY_EMAIL = 'famille-inscription@example.invalid';
-const UNIT_COPY_EMAIL = 'unite-copie@example.invalid';
+const CHILD_FIRST_NAME = `Noor${Date.now() % 100000}`;
+const FAMILY_EMAIL = 'famille-gabarits@example.invalid';
+const UNIT_COPY_EMAIL = 'unite-copie-gabarits@example.invalid';
 const ACCEPTANCE_TEXT = `Bonne nouvelle : une place est réservée (${Date.now() % 100000}) pour`;
 const ACCEPTANCE_BODY = `${ACCEPTANCE_TEXT} `;
 const REFUSAL_TEXT = 'Nous sommes désolés : nous ne pouvons pas accueillir votre enfant cette année.';
@@ -171,15 +169,21 @@ test('a decision e-mail written in « Gabarits » is sent from the fiche and sho
     ).toBeVisible();
 
     // ---------------------------------------------------------------
-    // The request back « en attente », then accepted from the dialog.
+    // The unit in copy of what the site writes to a family.
     // ---------------------------------------------------------------
+    await page.goto('/config/inscriptions/reglages', { waitUntil: 'domcontentloaded' });
+    const copyBox = page.locator('form[action="/config/inscriptions/copie"]');
+    await copyBox.getByLabel('Adresse e-mail en copie').fill(UNIT_COPY_EMAIL);
+    await copyBox.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Réglages enregistrés.' })).toBeVisible();
+
+    // ---------------------------------------------------------------
+    // A request back « en attente », then accepted from the dialog.
+    // ---------------------------------------------------------------
+    await fileWithdrawnRequest(browser, { firstName: CHILD_FIRST_NAME, email: FAMILY_EMAIL });
     await page.goto('/config/inscriptions/demandes', { waitUntil: 'domcontentloaded' });
-    // One request exists on a canonical run — registration-flow's.
-    const childLink = page.getByRole('row', { name: /Zoé/ }).first().getByRole('link', { name: /Zoé/ });
-    const childName = (await childLink.innerText()).match(/Zoé\d*/);
-    expect(childName, 'registration-flow.spec.js left its request in the list').not.toBeNull();
-    const childFirstName = String(childName?.[0]);
-    await childLink.click();
+    await page.getByRole('row', { name: new RegExp(CHILD_FIRST_NAME) })
+        .getByRole('link', { name: new RegExp(CHILD_FIRST_NAME) }).click();
     await page.waitForURL(/\/config\/inscriptions\/demandes\/\d+$/, { waitUntil: 'domcontentloaded' });
     const fichePath = new URL(page.url()).pathname;
     // Waited for by the badge each POST produces: the redirect lands on
@@ -188,7 +192,7 @@ test('a decision e-mail written in « Gabarits » is sent from the fiche and sho
     await expect(page.getByText('En attente', { exact: true })).toBeVisible();
 
     await page.goto('/config/inscriptions/demandes', { waitUntil: 'domcontentloaded' });
-    const requestRow = page.getByRole('row', { name: new RegExp(childFirstName) }).first();
+    const requestRow = page.getByRole('row', { name: new RegExp(CHILD_FIRST_NAME) });
     const slotName = /( · \d(re|e) année|Hors des tranches d'âge)/;
     await expect(requestRow, 'the list\'s « Créneau » names the slot as the mock-up does').toContainText(slotName);
     const decide = requestRow.getByRole('button', { name: /^Décider/ });
@@ -230,7 +234,7 @@ test('a decision e-mail written in « Gabarits » is sent from the fiche and sho
     // The editor separates a chip from the text with a non-breaking space,
     // which \s matches.
     expect(acceptance.text, 'the child\'s first name is substituted into the template').toMatch(
-        new RegExp(`${ACCEPTANCE_TEXT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*${childFirstName}`),
+        new RegExp(`${ACCEPTANCE_TEXT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*${CHILD_FIRST_NAME}`),
     );
     expect(acceptance.text, 'no variable left unsubstituted').not.toContain('{{');
     expect(acceptance.raw, 'the decision goes out with the unit in copy')
@@ -243,7 +247,7 @@ test('a decision e-mail written in « Gabarits » is sent from the fiche and sho
         collectErrors(familyPage);
         await familyPage.goto(trackingUrl, { waitUntil: 'domcontentloaded' });
         const trackingMain = familyPage.locator('#main-content');
-        await expect(trackingMain.getByText(childFirstName)).toBeVisible();
+        await expect(trackingMain.getByText(CHILD_FIRST_NAME)).toBeVisible();
         await expect(trackingMain.getByText('Acceptée', { exact: true }), 'the decision shows once its e-mail left')
             .toBeVisible();
         const shown = await trackingMain.innerText();

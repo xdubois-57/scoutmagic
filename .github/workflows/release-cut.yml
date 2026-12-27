@@ -209,9 +209,11 @@ jobs:
     # 'release' for every input, rehearsals included.
     environment: ${{ !inputs.gates_only && 'release' || '' }}
     runs-on: ubuntu-26.04
-    # The gates take a minute; the wait for release.yml is the rest. Its
-    # slowest job is bounded at 110 minutes (checks.yml, evidence run), and
-    # the whole pass can take about 130. The verdict read that follows is
+    # The gates take a minute; the wait for release.yml is the rest. The
+    # whole pass took 107 minutes on 2026-12-27, all of it the wait for its
+    # slowest job, `test` (PHPUnit with coverage, 105 minutes). The browser
+    # suite no longer decides it since it runs in parts of 40 minutes at
+    # most (issue #2096). The verdict read that follows is
     # budgeted at thirty more (release_run_conclusion in release.sh): well
     # inside this cap, so the script can say why it refused instead of being
     # killed.

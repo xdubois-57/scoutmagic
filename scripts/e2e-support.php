@@ -81,6 +81,11 @@ declare(strict_types=1);
  *                              scripts/e2e-coverage-prepend.php wrote into
  *                              <dir> into one Clover report at <out>, for
  *                              SonarQube Cloud to read alongside PHPUnit's.
+ *   fold-coverage <dir> <out>  Fold the same fragments into ONE fragment at
+ *                              <out>: what each part of a suite split over
+ *                              several CI jobs leaves behind, for
+ *                              merge-coverage to read once they are all in
+ *                              one directory (scripts/e2e-merge-parts.sh).
  *
  * Database credentials come from the environment (E2E_DB_HOST/PORT/NAME/
  * USER/PASSWORD), always set by scripts/e2e.sh — see its own header for
@@ -321,6 +326,15 @@ function e2eSupportMain(array $argv): void
             }
             require_once $repoRoot . '/vendor/autoload.php';
             exit(e2eMergeCoverage($repoRoot, $coverageDir, $outputPath) ? 0 : 1);
+
+        case 'fold-coverage':
+            $coverageDir = $argv[2] ?? '';
+            $outputPath = $argv[3] ?? '';
+            if ($coverageDir === '' || $outputPath === '') {
+                fwrite(STDERR, "Usage: e2e-support.php fold-coverage <fragment-dir> <fragment-output>\n");
+                exit(1);
+            }
+            exit(e2eFoldCoverage($coverageDir, $outputPath) ? 0 : 1);
 
         default:
             fwrite(STDERR, "Unknown command: '{$command}'. See this file's header for the command list.\n");
@@ -2015,7 +2029,95 @@ function e2eCoverageSourceFiles(string $repoRoot): array
 }
 
 /**
- * Fold every per-request coverage fragment into one Clover report.
+ * Read every coverage fragment of a directory into one map.
+ *
+ * A fragment is pcov's plain file => line => status array, and a line that
+ * ran in one of them ran: the statuses are folded with "executed" (a
+ * positive one) winning over "not executed". Folding here, on plain
+ * arrays, rather than handing php-code-coverage one fragment per request:
+ * it re-filters every file of every fragment, and on the 10 500 requests of
+ * the full tier that alone took ten minutes of the job (issue #2096). The
+ * report loses the number of requests that reached a line, which nothing
+ * reads; which lines ran is unchanged.
+ *
+ * @return array{lines: array<string, array<int, int>>, fragments: int}
+ */
+function e2eReadCoverageFragments(string $coverageDir): array
+{
+    // Not `(array) glob(...)`: glob() answers false on an unreadable
+    // directory, and casting that gives [false] — one fragment that is not
+    // a path, carried all the way to file_get_contents().
+    $found = glob($coverageDir . '/*.cov');
+    $folded = [];
+    $read = 0;
+
+    foreach ($found === false ? [] : $found as $fragment) {
+        $raw = @file_get_contents($fragment);
+        if ($raw === false) {
+            continue;
+        }
+
+        // allowed_classes false: these fragments are plain nested arrays
+        // written by this repository's own collector. Refusing objects
+        // outright keeps that assumption enforced rather than merely
+        // documented.
+        $files = @unserialize($raw, ['allowed_classes' => false]);
+        if (!is_array($files) || $files === []) {
+            continue;
+        }
+
+        foreach ($files as $file => $lines) {
+            if (!is_string($file) || !is_array($lines)) {
+                continue;
+            }
+            foreach ($lines as $line => $status) {
+                if (!is_int($line) || !is_int($status)) {
+                    continue;
+                }
+                $folded[$file][$line] = max($folded[$file][$line] ?? $status, $status);
+            }
+        }
+        $read++;
+    }
+
+    return ['lines' => $folded, 'fragments' => $read];
+}
+
+/**
+ * Fold every fragment of a directory into a single fragment, for a suite
+ * split over several CI jobs: each part uploads this one file, and
+ * e2eMergeCoverage() reads the parts exactly as it reads the requests of an
+ * unsplit run, because a folded fragment IS a fragment.
+ *
+ * Returns false, with a diagnostic, rather than throwing — see
+ * e2eMergeCoverage().
+ */
+function e2eFoldCoverage(string $coverageDir, string $outputPath): bool
+{
+    ['lines' => $lines, 'fragments' => $fragments] = e2eReadCoverageFragments($coverageDir);
+    if ($lines === []) {
+        fwrite(
+            STDERR,
+            "E2E coverage: no readable fragment in {$coverageDir} — "
+            . "was the server started with the collector?\n"
+        );
+
+        return false;
+    }
+
+    if (@file_put_contents($outputPath, serialize($lines)) === false) {
+        fwrite(STDERR, "E2E coverage: could not write {$outputPath}.\n");
+
+        return false;
+    }
+
+    printf("E2E coverage: %d request fragment(s) folded into %s.\n", $fragments, $outputPath);
+
+    return true;
+}
+
+/**
+ * Turn every coverage fragment of a directory into one Clover report.
  *
  * scripts/e2e-coverage-prepend.php writes one serialized pcov array per
  * HTTP request (one file each, because several executions write over a
@@ -2044,13 +2146,13 @@ function e2eMergeCoverage(string $repoRoot, string $coverageDir, string $outputP
         return false;
     }
 
-    // Not `(array) glob(...)`: glob() answers false on an unreadable
-    // directory, and casting that gives [false] — one fragment that is not
-    // a path, carried all the way to file_get_contents().
-    $found = glob($coverageDir . '/*.cov');
-    $fragments = $found === false ? [] : $found;
-    if ($fragments === []) {
-        fwrite(STDERR, "E2E coverage: no fragments in {$coverageDir} — was the server started with the collector?\n");
+    ['lines' => $lines, 'fragments' => $fragments] = e2eReadCoverageFragments($coverageDir);
+    if ($lines === []) {
+        fwrite(
+            STDERR,
+            "E2E coverage: no readable fragment in {$coverageDir} — "
+            . "was the server started with the collector?\n"
+        );
 
         return false;
     }
@@ -2064,41 +2166,16 @@ function e2eMergeCoverage(string $repoRoot, string $coverageDir, string $outputP
             $filter
         );
 
-        $appended = 0;
-        foreach ($fragments as $index => $fragment) {
-            $raw = @file_get_contents($fragment);
-            if ($raw === false) {
-                continue;
-            }
-
-            // allowed_classes false: these fragments are plain nested
-            // arrays written moments ago by this repository's own
-            // collector, into a directory this run created. Refusing
-            // objects outright keeps that assumption enforced rather than
-            // merely documented.
-            $lines = @unserialize($raw, ['allowed_classes' => false]);
-            if (!is_array($lines) || $lines === []) {
-                continue;
-            }
-
-            $coverage->append(
-                SebastianBergmann\CodeCoverage\Data\RawCodeCoverageData::fromLineCoverage($lines),
-                'e2e-request-' . $index
-            );
-            $appended++;
-        }
-
-        if ($appended === 0) {
-            fwrite(STDERR, "E2E coverage: every fragment in {$coverageDir} was unreadable, nothing merged.\n");
-
-            return false;
-        }
+        $coverage->append(
+            SebastianBergmann\CodeCoverage\Data\RawCodeCoverageData::fromLineCoverage($lines),
+            'e2e'
+        );
 
         (new SebastianBergmann\CodeCoverage\Report\Clover())->process($coverage->getReport(), $outputPath);
 
         printf(
-            "E2E coverage: %d request fragment(s) merged into %s (%d file(s) covered).\n",
-            $appended,
+            "E2E coverage: %d fragment(s) merged into %s (%d file(s) covered).\n",
+            $fragments,
             $outputPath,
             count($coverage->getData()->coveredFiles())
         );

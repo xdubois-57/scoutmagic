@@ -291,8 +291,9 @@ with headless Chromium. It exists to catch what PHPUnit structurally cannot:
 Two tiers, `full` a strict superset of `confidence`:
 
 - `npm run e2e` — the confidence tier, every scenario not tagged `@full`. CI
-  runs this on every push. Budget: measured at 481 s; treat 12 minutes as
-  the ceiling and re-examine the tier's contents rather than raise it.
+  runs this on every push. About 32 minutes of tests when it was split
+  (2026-12-27); its three CI jobs then took 8, 15 and 17 minutes, set-up
+  and coverage included. The bound is per part; see below.
 - `npm run e2e:full` — everything, including the per-module boot matrix.
   The release workflow's evidence run does this (`checks.yml`,
   `evidence: true`); it is the release standard, not the push standard.
@@ -300,6 +301,20 @@ Two tiers, `full` a strict superset of `confidence`:
 A new scenario lands in `confidence` by default. Relegate one to `full` only
 when it is costly *by nature*, never because it is slow through inefficiency
 and never to get a flaky test out of CI's way.
+
+**CI runs it in parts, one job each** (issue #2096): three for the
+confidence tier, and on a release two more for the `@full` tests. A single
+job had been cancelled at its ceiling with nothing red on two release tags,
+each costing the whole release. Each part is a complete `scripts/e2e.sh` run
+with its own database and server, so `workers: 1` still holds inside it;
+`Checks / End-to-end report` then makes one `coverage-e2e.xml` and, on a
+release, one Playwright report of them (`scripts/e2e-merge-parts.sh`, which
+refuses a report holding fewer tests than the suite). A part is bounded at
+40 minutes: when one nears it, look first for a scenario that got slow or
+belongs in `full`, then add a part in `checks.yml`, instead of raising the
+bound. `tests/Architecture/E2ePartsAreCompleteTest.php` fails when the
+list of parts has a hole. **A spec file may not rely on what another file
+left behind**: where the suite is cut moves with every scenario added.
 
 **CI sets `E2E_COVERAGE=1`, and that changes behaviour, not just reporting**
 — coverage slows every request enough to alter timing. The Calendrier click
@@ -381,7 +396,8 @@ cannot drift apart. Because they are called, a pull request shows them as
 | `Checks / test` | `phpstan analyse --memory-limit=1G`, then `phpunit --coverage-clover --log-junit` | MySQL 8 |
 | `Checks / database-mariadb (ubuntu-24.04)`, `Checks / database-mariadb (ubuntu-26.04)` | the whole PHPUnit suite on the named runner image, `--log-junit` | MariaDB 10.11 |
 | `Checks / javascript-tests` | `npm ci`, `npm run typecheck`, `npm run test:coverage` | — |
-| `Checks / End-to-end (browser)` | `npm run e2e` with `E2E_COVERAGE=1` | MySQL 8 |
+| `Checks / End-to-end (browser) (confidence 1/3)`, `… 2/3`, `… 3/3` | `npm run e2e -- --shard=1/3` (2/3, 3/3) with `E2E_COVERAGE=1` | MySQL 8 |
+| `Checks / End-to-end report` | `scripts/e2e-merge-parts.sh`: one coverage report from the parts above | — |
 | `Checks / Authorization matrix` | `./scripts/dast.sh --profile=standard` | MySQL 8 |
 | `Checks / Dynamic scan (passive)` | `./scripts/dast.sh --profile=passive` | MySQL 8 |
 | `Checks / security` | `composer install`, then `composer audit` | — |
@@ -409,9 +425,9 @@ issue #170 — see § Branch ruleset on `main` below.
 
 `checks.yml` takes one input, `evidence`. Off, it is what the table shows.
 On — only `release.yml` sets it — each job also keeps what its tool emits
-natively and uploads it as an `evidence-*` artifact, the end-to-end job
-runs the full tier (`npm run e2e:full`, the release standard) with a
-screenshot per test, and `SonarQube Cloud` is skipped, because a tag is not
+natively and uploads it as an `evidence-*` artifact, the end-to-end jobs
+run the full tier (`npm run e2e:full`, the release standard: two parts more,
+`full 1/2` and `full 2/2`) with a screenshot per test, and `SonarQube Cloud` is skipped, because a tag is not
 a branch SonarCloud should analyse. § Releases below says what becomes of
 those artifacts.
 

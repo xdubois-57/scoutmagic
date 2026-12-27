@@ -23,7 +23,7 @@
 # maintained, and unmaintained evidence eventually lies.
 #
 # Two things change in evidence mode beyond the uploads, and both are
-# deliberate: the end-to-end job runs the FULL tier (`npm run e2e:full`, the
+# deliberate: the end-to-end jobs run the FULL tier (`npm run e2e:full`, the
 # release standard — AGENTS.md § Tests) rather than the confidence tier CI
 # runs on every push, and the SonarQube Cloud job is skipped, because a tag
 # push is not a branch SonarCloud should analyse. release.yml reads the
@@ -357,65 +357,43 @@ jobs:
           path: evidence/
           retention-days: 7
 
+  # The browser suite, split over several jobs since issue #2096: one job
+  # could not hold it any more. Its bound had been raised six times (20 to 65
+  # minutes on a pull request, 30 to 110 on a release), and each time was a
+  # green suite cancelled at the ceiling, on a release tag twice. On
+  # 2026-12-27 the full tier took 69 minutes of tests, then ten of coverage
+  # merge.
+  #
+  # Each part is a whole run of scripts/e2e.sh on its own database and its
+  # own server, still with one worker: `php -S` answers one request at a
+  # time, so the parallelism has to be between machines. Playwright deals out
+  # whole spec files, in their usual order, so a spec must not rely on what
+  # another FILE left behind — docs/developpement.md § Tests de bout en bout.
+  #
+  # `confidence` is the tier CI runs on every push (`npm run e2e`); `full` is
+  # the rest of the full tier, which only an evidence run adds — so the parts
+  # of a release are still a strict superset of the parts of a push
+  # (AGENTS.md § Tests). The boot matrix has its own parts because one of its
+  # tests costs four ordinary ones, and Playwright balances by count.
+  # When a part nears its bound, raise the number of parts, not the bound.
+  # The two lists below and tests/Architecture/E2ePartsAreCompleteTest.php are
+  # where a missing part would be caught; scripts/e2e-merge-parts.sh checks an
+  # evidence run's count of tests again.
   e2e-tests:
-    name: End-to-end (browser)
+    name: End-to-end (browser) (${{ matrix.part }})
     runs-on: ubuntu-26.04
-    # A blocking check like every other job here. The bound is generous
-    # enough for a cold Chromium download plus a full schema migration,
-    # and tight enough that a hung PHP server fails the run instead of
-    # occupying a runner for six hours. The evidence run gets more because
-    # it runs the full tier, boot matrix included — and that tier grows
-    # with every module: 23, 24, then 26 minutes on the v1.0.42 and v1.1.0
-    # tags, until the v1.1.0 re-run passed all 90 tests in 28.8 minutes
-    # and was cancelled at 30 while stopping its server (the boot matrix
-    # alone took 15.7). A Release must not fail on a green suite, so the
-    # bound leaves room for a year of growth rather than two minutes.
-    #
-    # 30, raised from 20, for the same reason on a pull request: on a busy
-    # runner the suite took 15.4 minutes with all 72 tests green (#883 added
-    # the offline-list journey, ~2 minutes in CI), and the job was cancelled
-    # at 20 while merging the PHP coverage it records — 3.5 minutes, against
-    # 2 on a quiet one. 9.1 minutes of tests on a quiet runner and 15.4 on a
-    # busy one: the bound has to cover the busy one, or a green suite reads
-    # as a red job.
-    #
-    # 40, raised from 30, when it happened again: #1004's run passed all 76
-    # tests in 19.9 minutes, after 8 of setup, and was cancelled at 30 while
-    # stopping its server (the coverage merge). The same job on main took 16
-    # to 26 minutes that day, so 30 was already the busy case with no room.
-    #
-    # 60 for the evidence run, raised from 45, when the v1.2.0 tag run passed
-    # all 116 tests (one skipped by design) in 37.6 minutes — after 221
-    # commits had added scenarios since v1.1.0, whose own tag run took 36.5
-    # minutes in all — and was cancelled at 45 while collecting its evidence,
-    # which cancelled the Release workflow and left the tag pointing at
-    # nothing. The same job took 24 to 27 minutes on a push to main: the
-    # evidence run records coverage and traces, and runs a third slower.
-    #
-    # 50 for the pull-request bound, raised from 40, on 2026-12-09: the same
-    # commit's job took 31 minutes once and was cancelled at 40 twice
-    # running. The 115 tests took 24.2 minutes the first time and 34.9 and
-    # 36.1 the others — every test about 1.5 times slower, none in particular
-    # — and the cancellation fell in the coverage merge that follows them
-    # (5.8 minutes on the quiet run, so about 9 on a slow one): 36 + 9 is 45.
-    #
-    # 80 for the evidence run, raised from 60, on 2026-12-09: the v1.2.1 tag
-    # run started its 144 tests at 18:25 and was cancelled at 19:22, the 60th
-    # minute, with 137 of them done and nothing red — about 24 seconds a test,
-    # so 61 minutes of tests, then the coverage merge (6 to 9 minutes) and the
-    # evidence upload. The release was cut and its tag deleted again. The runner
-    # was one and a half times slower that day, as it had been on the
-    # pull-request runs (24 minutes of tests on a quiet runner, 35 on the others).
-    #
-    # 65 for the pull-request bound, raised from 50, on 2026-12-23: #2030 was
-    # cancelled at 50 twice running with all 128 tests green in 42 minutes,
-    # the teardown and the coverage merge still to come.
-    #
-    # 110 for the evidence run, raised from 80, on 2026-12-25: the v1.4.0 tag
-    # run was cancelled at 80 minutes with nothing red (v1.3.0 had passed with
-    # one minute to spare). The suite keeps growing: splitting it over several
-    # jobs is the next step, not another raise.
-    timeout-minutes: ${{ inputs.evidence && 110 || 65 }}
+    # Twice the longest part expected on a quiet runner (about 19 minutes on
+    # an evidence run: setup, 16 of tests, a folded coverage), because a busy
+    # one runs every test one and a half times slower.
+    timeout-minutes: 40
+    strategy:
+      # A red part must not hide what the others would have said.
+      fail-fast: false
+      matrix:
+        part: >-
+          ${{ fromJSON(inputs.evidence
+          && '["confidence 1/3", "confidence 2/3", "confidence 3/3", "full 1/2", "full 2/2"]'
+          || '["confidence 1/3", "confidence 2/3", "confidence 3/3"]') }}
     services:
       mysql:
         image: mysql:8.0
@@ -463,56 +441,115 @@ jobs:
         # § Tests de bout en bout) — no CI-specific browser setup to drift.
         run: npm run e2e:install
 
-      - name: Run end-to-end tests
-        # The same canonical command a developer runs; the orchestration
-        # lives in scripts/e2e.sh, never duplicated here. `npm run e2e` is
-        # the CONFIDENCE tier (every scenario not tagged @full — AGENTS.md
-        # § Tests); the costly @full scenarios (the per-module boot
-        # matrix) run in the evidence step below via `npm run e2e:full`,
-        # which is to say on every tag, not on every push. No display server is
-        # involved — Chromium runs headless and the application is served
+      - name: Run this part of the end-to-end tests
+        # The same canonical commands a developer runs; the orchestration
+        # lives in scripts/e2e.sh, never duplicated here. No display server
+        # is involved — Chromium runs headless and the application is served
         # by `php -S` on a local port the harness picks itself.
-        if: ${{ !inputs.evidence }}
+        #
+        # On an evidence run E2E_EVIDENCE turns on a screenshot per test
+        # (tests/e2e/playwright.config.js); traces and videos stay
+        # retain-on-failure in both modes, because a video of a test that
+        # behaved is what makes a pack enormous and is not evidence anybody
+        # watches. PLAYWRIGHT_BLOB_OUTPUT_FILE keeps this part's results in
+        # the form e2e-report makes one report of.
         env:
           E2E_DB_HOST: 127.0.0.1
           E2E_DB_PORT: 3306
           E2E_DB_USER: root
           E2E_DB_PASSWORD: test_password
-          # Produces coverage-e2e.xml (Clover) for the sonarqube job below.
-          # This is the only coverage there is for public/index.php: PHPUnit
-          # never executes the composition root, so without this the file
-          # SonarQube sees at 0% is exactly the one the browser exercises
-          # most.
+          # Produces this part's share of coverage-e2e.xml, the Clover report
+          # the sonarqube job below reads. This is the only coverage there is
+          # for public/index.php: PHPUnit never executes the composition
+          # root, so without this the file SonarQube sees at 0% is exactly
+          # the one the browser exercises most.
           E2E_COVERAGE: 1
-        run: npm run e2e
+          E2E_COVERAGE_PART_FILE: ${{ github.workspace }}/e2e-part/${{ strategy.job-index }}.cov
+          E2E_EVIDENCE: ${{ inputs.evidence && '1' || '0' }}
+          PLAYWRIGHT_BLOB_OUTPUT_FILE: ${{ inputs.evidence && format('{0}/e2e-part/{1}.zip', github.workspace, strategy.job-index) || '' }}
+          PART: ${{ matrix.part }}
+        run: |
+          mkdir -p e2e-part
+          case "${PART}" in
+            "confidence "*) npm run e2e -- --shard="${PART#* }" ;;
+            "full "*) npm run e2e:full -- --grep @full --shard="${PART#* }" ;;
+            *) echo "::error::unknown part « ${PART} »"; exit 1 ;;
+          esac
 
-      # The FULL tier on a release — the confidence scenarios above plus
-      # every @full one (AGENTS.md § Tests). This job is the only place
-      # that tier runs: scripts/release.sh used to run it too, on the
-      # releaser's machine, and dropped it precisely because this run is
-      # the better one. E2E_EVIDENCE turns on a screenshot
-      # per test (tests/e2e/playwright.config.js); traces and videos stay
-      # retain-on-failure in both modes, because a video of a test that
-      # behaved is what makes a pack enormous and is not evidence anybody
-      # watches.
-      - name: Run end-to-end tests, full tier, with a screenshot per test
+      - name: Upload what this part leaves for the report
+        # Not `if: failure()` like the diagnostics below — this is what a
+        # *successful* run exists to produce, and a part that produced
+        # nothing must be red here rather than missing from the report.
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-part-${{ strategy.job-index }}
+          path: e2e-part/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload Playwright diagnostics
+        # Failure only: a green run produces no trace, screenshot, or
+        # video (see tests/e2e/playwright.config.js), so uploading after
+        # every run would just publish an empty report.
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-report-${{ strategy.job-index }}
+          path: |
+            tests/e2e/playwright-report
+            tests/e2e/test-results
+          retention-days: 7
+
+  # What the parts above add up to: one Clover report for SonarQube Cloud,
+  # and on an evidence run one Playwright report for the pack. It needs every
+  # part, so a red one leaves it skipped and `All checks` red.
+  e2e-report:
+    name: End-to-end report
+    runs-on: ubuntu-26.04
+    needs: [e2e-tests]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: '8.4'
+          extensions: mbstring
+          # php-code-coverage refuses to build a report without a driver,
+          # even from data another process recorded.
+          coverage: pcov
+
+      - name: Install PHP dependencies
+        run: composer install --prefer-dist --no-progress
+
+      - name: Setup Node
         if: ${{ inputs.evidence }}
-        env:
-          E2E_DB_HOST: 127.0.0.1
-          E2E_DB_PORT: 3306
-          E2E_DB_USER: root
-          E2E_DB_PASSWORD: test_password
-          E2E_COVERAGE: 1
-          E2E_EVIDENCE: 1
-        run: npm run e2e:full
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Node dependencies
+        if: ${{ inputs.evidence }}
+        run: npm ci
+
+      - name: Download the parts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: e2e-part-*
+          path: e2e-parts
+          merge-multiple: true
+
+      - name: Merge the parts
+        run: ./scripts/e2e-merge-parts.sh e2e-parts
 
       - name: Upload end-to-end coverage for SonarQube
-        # Not `if: failure()` like the diagnostics below — this is the
-        # artifact a *successful* run exists to produce.
         uses: actions/upload-artifact@v4
         with:
           name: e2e-coverage
           path: coverage-e2e.xml
+          if-no-files-found: error
           retention-days: 1
 
       - name: Collect the evidence (Playwright's HTML report, browser coverage)
@@ -528,19 +565,6 @@ jobs:
         with:
           name: evidence-e2e-tests
           path: evidence/
-          retention-days: 7
-
-      - name: Upload Playwright diagnostics
-        # Failure only: a green run produces no trace, screenshot, or
-        # video (see tests/e2e/playwright.config.js), so uploading after
-        # every run would just publish an empty report.
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-e2e-report
-          path: |
-            tests/e2e/playwright-report
-            tests/e2e/test-results
           retention-days: 7
 
   authorization-matrix:
@@ -816,7 +840,7 @@ jobs:
   sonarqube:
     name: SonarQube Cloud
     runs-on: ubuntu-26.04
-    needs: [test, javascript-tests, e2e-tests]
+    needs: [test, javascript-tests, e2e-report]
     # Secrets aren't exposed to pull_request runs triggered from a fork, so
     # SONAR_TOKEN wouldn't be available there — skip cleanly instead of
     # failing the check for external contributors. Same-repo pushes and PRs
