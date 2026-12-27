@@ -136,7 +136,8 @@ class MailboxErrorFormatter
             // The folder by its name when the client said which (#1343):
             // the operator chose it, and is told which one to fix.
             return $error->folder !== null && $error->folder !== ''
-                ? 'Le dossier « ' . ImapFolderName::display($error->folder) . ' » est introuvable sur le serveur. Vérifiez son nom '
+                ? 'Le dossier « ' . ImapFolderName::display($error->folder)
+                    . ' » est introuvable sur le serveur. Vérifiez son nom '
                     . 'exact — il est sensible à la casse et à la hiérarchie — ou retirez-le des dossiers lus '
                     . 'de la boîte.'
                 : self::FOLDER_NOT_FOUND;

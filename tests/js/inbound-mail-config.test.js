@@ -293,6 +293,18 @@ describe('inbound-mail-config.js', () => {
                 .toBe('Trouvé automatiquement : [Gmail]/Messages envoyés');
         });
 
+        it('shows as written a name that is not the server encoding of what it says', async () => {
+            const names = ['Été &- camps', '&AA-', '&AOk', 'Photos &2D3cyg-'];
+            global.fetch = mockFetch({ 'test-connexion': { ...LWS, folders: names } });
+            await boot();
+            fillConnection();
+            checkConnection();
+            await vi.waitFor(() => expect($('mailbox-folders').hidden).toBe(false));
+
+            expect(boxes().slice(1).map((cb) => cb.labels[0].textContent))
+                .toEqual(['Été &- camps', '&AA-', '&AOk', 'Photos \u{1F4CA}']);
+        });
+
         it('offers the server folders as the sent mail when the server marks none', async () => {
             global.fetch = mockFetch({ 'test-connexion': LWS });
             await boot();

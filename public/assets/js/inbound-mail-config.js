@@ -257,14 +257,41 @@
     }
 
     /**
-     * A folder as a person reads it. The server spells accents in modified
-     * UTF-7 (RFC 3501 §5.1.3); the value posted stays the server's.
+     * The server's spelling of a readable name: modified UTF-7 (RFC 3501
+     * §5.1.3), where only what is not printable ASCII is encoded.
+     *
+     * @param {string} name
+     * @returns {string}
+     */
+    function encodeFolderName(name) {
+        return name.replace(/&|[^\x20-\x7e]+/g, function (run) {
+            if (run === '&') {
+                return '&-';
+            }
+            var bytes = '';
+            for (var i = 0; i < run.length; i += 1) {
+                var unit = run.codePointAt(i) ?? 0;
+                // A pair is read whole at its first half: its two units.
+                if (unit > 0xffff) {
+                    var offset = unit - 0x10000;
+                    unit = 0xd800 + (offset >> 10);
+                }
+                bytes += String.fromCodePoint(unit >> 8, unit & 0xff);
+            }
+            return '&' + btoa(bytes).replaceAll('=', '').replaceAll('/', ',') + '-';
+        });
+    }
+
+    /**
+     * A folder as a person reads it; the value posted stays the server's. A
+     * name that is not the server's encoding of what it decodes to is shown
+     * as written, as `Core\Mail\ImapFolderName` does.
      *
      * @param {string} path
      * @returns {string}
      */
     function folderLabel(path) {
-        return path.replace(/&([A-Za-z0-9+,]*)-/g, function (run, encoded) {
+        var label = path.replace(/&([A-Za-z0-9+,]*)-/g, function (run, encoded) {
             if (encoded === '') {
                 return '&';
             }
@@ -272,7 +299,8 @@
                 var bytes = atob(encoded.replaceAll(',', '/'));
                 var text = '';
                 for (var i = 0; i + 1 < bytes.length; i += 2) {
-                    text += String.fromCharCode((bytes.charCodeAt(i) << 8) | bytes.charCodeAt(i + 1));
+                    var high = bytes.codePointAt(i) ?? 0;
+                    text += String.fromCodePoint((high << 8) | (bytes.codePointAt(i + 1) ?? 0));
                 }
                 return text;
             } catch {
@@ -280,6 +308,7 @@
                 return run;
             }
         });
+        return encodeFolderName(label) === path ? label : path;
     }
 
     /**
