@@ -394,7 +394,8 @@ class AttestationPdfReader
      * Whether a page is one person's however many times it is printed: it
      * names a member anywhere, inside a sentence included, or carries a
      * Belgian national number. The number is read with its check digits, so
-     * that a telephone number is not taken for one.
+     * that a telephone number is not taken for one, and however its groups
+     * are set apart: spaces, any dash, a new line.
      *
      * @param list<string> $fields
      */
@@ -404,8 +405,11 @@ class AttestationPdfReader
             return true;
         }
 
-        $pattern = '/(?<![\d+])(\d{2}[. ]?\d{2}[. ]?\d{2}[- ]?\d{3})[. -]?(\d{2})(?!\d)/';
-        preg_match_all($pattern, implode("\n", $fields), $found, PREG_SET_ORDER);
+        $gap = '[^\d\p{L}]{0,3}';
+        $number = '\d{2}' . $gap . '\d{2}' . $gap . '\d{2}' . $gap . '\d{3}';
+        // Looked for from every digit: one that starts too early hides none.
+        $pattern = '/(?<![\d+])(?=(' . $number . ')' . $gap . '(\d{2})(?!\d))/u';
+        preg_match_all($pattern, mb_scrub(implode("\n", $fields), 'UTF-8'), $found, PREG_SET_ORDER);
         foreach ($found as [, $number, $check]) {
             $number = (int) preg_replace('/\D/', '', $number);
             // The digits of somebody born since 2000 are read behind a 2.

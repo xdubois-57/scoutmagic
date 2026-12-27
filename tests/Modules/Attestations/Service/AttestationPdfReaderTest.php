@@ -784,6 +784,30 @@ class AttestationPdfReaderTest extends TestCase
                 ],
                 [$unnamed, $unnamed, $unnamed],
             ],
+            'a national number with spaces round its dash' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'N° 85.07.30 - 033.28']),
+                    ...self::threePages('Sacha MEUNIER', ['Annexe', 'N° 85.07.30 - 033.28']),
+                    ...self::threePages('Timéo ROSKAM', ['Annexe', 'N° 85.07.30 - 033.28']),
+                ],
+                [$unnamed, $unnamed, $unnamed],
+            ],
+            'a national number with a long dash' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'N° 85.07.30 – 033.28']),
+                    ...self::threePages('Sacha MEUNIER', ['Annexe', 'N° 85.07.30 – 033.28']),
+                    ...self::threePages('Timéo ROSKAM', ['Annexe', 'N° 85.07.30 – 033.28']),
+                ],
+                [$unnamed, $unnamed, $unnamed],
+            ],
+            'a national number after another number' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'Page 12 85.07.30-033.28']),
+                    ...self::threePages('Sacha MEUNIER', ['Annexe', 'Page 12 85.07.30-033.28']),
+                    ...self::threePages('Timéo ROSKAM', ['Annexe', 'Page 12 85.07.30-033.28']),
+                ],
+                [$unnamed, $unnamed, $unnamed],
+            ],
             'a telephone number of as many digits' => [
                 [
                     ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'GSM 32475123456']),
