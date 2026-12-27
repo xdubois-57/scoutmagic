@@ -91,6 +91,21 @@ class FirewallCounterRepository
         return array_map(intval(...), $stmt->fetchAll(\PDO::FETCH_KEY_PAIR));
     }
 
+    /** @return array<string, array<string, int>> date (Y-m-d) => counter => total, from $firstDay on */
+    public function dailySince(\DateTimeImmutable $firstDay): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT count_date, counter, total FROM firewall_daily_counts WHERE count_date >= ?'
+        );
+        $stmt->execute([$firstDay->format('Y-m-d')]);
+        $days = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $days[(string) $row['count_date']][(string) $row['counter']] = (int) $row['total'];
+        }
+
+        return $days;
+    }
+
     public function deleteBefore(\DateTimeImmutable $day): int
     {
         $stmt = $this->pdo->prepare('DELETE FROM firewall_daily_counts WHERE count_date < ?');

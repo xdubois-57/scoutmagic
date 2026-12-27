@@ -35,6 +35,13 @@ une connexion au site, il s'agit sans doute d'une personne : cherchez
 pourquoi elle a été repérée, au journal, avant d'aller plus loin. Sinon,
 choisissez **Actif** et enregistrez. Tout le monde repart alors de zéro.
 
+## Les chiffres et le journal
+
+Les « 7 derniers jours » comptent chaque requête repérée, et « Détail par
+jour » les répartit. Le journal ne garde qu'une ligne par source freinée
+(ou qui l'aurait été) et par heure : « Voir dans le journal » en montre
+donc moins, parfois aucune.
+
 ## Lever un blocage
 
 « Sources freinées en ce moment » donne l'adresse, la raison, le palier

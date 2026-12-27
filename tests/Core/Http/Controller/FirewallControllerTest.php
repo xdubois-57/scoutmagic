@@ -218,6 +218,35 @@ final class FirewallControllerTest extends FirewallPageTestCase
         $this->assertSame(3, substr_count($page, 'title="Lever le blocage"'));
     }
 
+    /**
+     * Issue #2145: one lone probe is counted and never journalled, so the
+     * page says it and gives the day by day; the link asks for the
+     * firewall's own events, not every line that names it.
+     */
+    public function testALoneDetectionIsReadOnThePageAndTheLinkAsksForDetectionsOnly(): void
+    {
+        $this->harness->firewallSettings->setMode(FirewallMode::Observe);
+        $this->assertStringNotContainsString('id="firewall-week-days"', $this->page());
+
+        $this->harness->send('/wp-login.php');
+        $days = $this->overview()->days($this->harness->now);
+        $page = $this->page();
+
+        $this->assertSame([[
+            'date' => $this->harness->now->format('Y-m-d'),
+            'probes' => 1,
+            'parameters' => 0,
+            'bursts' => 0,
+            'honeypots' => 0,
+            'checksFailed' => 0,
+        ]], $days);
+        $this->assertSame([], $this->journal()->search(eventType: 'waf_*'));
+        $this->assertStringContainsString('id="firewall-week-days"', $page);
+        $this->assertStringContainsString('une détection isolée se compte ci-dessus', $this->text($page));
+        $this->assertStringContainsString('&amp;type=waf_*&amp;date_from=', $page);
+        $this->assertStringNotContainsString('search=Pare-feu', $page);
+    }
+
     public function testASecondScanSaysWhichSeriesItIs(): void
     {
         $this->harness->scan();
