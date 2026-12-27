@@ -800,7 +800,10 @@ class AccountControllerTest extends TestCase
             'device_label' => 'Clé',
             'response' => ['clientDataJSON' => 5, 'attestationObject' => $truncatedCbor],
         ])];
-        yield 'attestationObject missing' => [(string) json_encode(['device_label' => 'Clé', 'response' => ['clientDataJSON' => $clientData]])];
+        yield 'attestationObject missing' => [(string) json_encode([
+            'device_label' => 'Clé',
+            'response' => ['clientDataJSON' => $clientData],
+        ])];
         yield 'attestationObject is not base64url' => [(string) json_encode([
             'device_label' => 'Clé',
             'response' => ['clientDataJSON' => $clientData, 'attestationObject' => '%%%'],
