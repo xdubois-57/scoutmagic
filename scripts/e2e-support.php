@@ -2214,32 +2214,6 @@ function e2eHumanCheckMinDelaySeconds(string $instanceDir): int
  * written as one decision (setManyInternal()).
  */
 /**
- * Lets eleven minutes pass for every source the application firewall knows:
- * a series of probes ends after ten quiet minutes, and only a new one is a
- * repeat offence. Nothing else moves, so a block in place keeps its end.
- *
- * @return int the sources moved
- */
-function e2eFirewallLater(): int
-{
-    $config = e2eDatabaseConfig();
-    $pdo = new PDO(
-        sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $config['host'], $config['port'], $config['name']),
-        $config['user'],
-        $config['password'],
-        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-    );
-
-    return (int) $pdo->exec(
-        'UPDATE firewall_sources SET
-             score_since = score_since - INTERVAL 11 MINUTE,
-             burst_since = burst_since - INTERVAL 11 MINUTE,
-             last_hit_at = last_hit_at - INTERVAL 11 MINUTE,
-             last_offence_at = last_offence_at - INTERVAL 11 MINUTE'
-    );
-}
-
-/**
  * Moves the pending `core`/`auto_backup` row a day ahead and answers how
  * many rows it moved.
  *
@@ -2269,6 +2243,35 @@ function e2eDeferAutoBackup(): int
          WHERE module_id = 'core' AND task_key = 'auto_backup' AND status = 'pending'"
     );
     $statement->execute([(new DateTimeImmutable('+1 day'))->format('Y-m-d H:i:s')]);
+
+    return $statement->rowCount();
+}
+
+/**
+ * Lets eleven minutes pass for every source the application firewall knows:
+ * a series of probes ends after ten quiet minutes, and only a new one is a
+ * repeat offence. Nothing else moves, so a block in place keeps its end.
+ *
+ * @return int the sources moved
+ */
+function e2eFirewallLater(): int
+{
+    $config = e2eDatabaseConfig();
+    $pdo = new PDO(
+        sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $config['host'], $config['port'], $config['name']),
+        $config['user'],
+        $config['password'],
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+    );
+
+    $statement = $pdo->prepare(
+        'UPDATE firewall_sources SET
+             score_since = score_since - INTERVAL 11 MINUTE,
+             burst_since = burst_since - INTERVAL 11 MINUTE,
+             last_hit_at = last_hit_at - INTERVAL 11 MINUTE,
+             last_offence_at = last_offence_at - INTERVAL 11 MINUTE'
+    );
+    $statement->execute();
 
     return $statement->rowCount();
 }

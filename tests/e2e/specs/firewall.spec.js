@@ -74,7 +74,8 @@ test('the firewall watches, holds back a robot, lets a person through and obeys'
         expect(robots.status()).toBe(200);
         expect(await robots.text()).toContain('Disallow: /login');
         const webhook = await context.request.post('/api/webhook/github', { data: {} });
-        expect(await webhook.text()).not.toContain('suspendu');
+        expect(webhook.status()).toBe(403);
+        expect(await webhook.json()).toEqual({ status: 'forbidden' });
 
         // --- The superadmin lifts it --------------------------------------
         await page.goto(PAGE);
