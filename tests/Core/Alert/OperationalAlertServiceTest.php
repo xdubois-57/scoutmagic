@@ -329,6 +329,26 @@ class OperationalAlertServiceTest extends TestCase
         $this->assertStringNotContainsString('CVE-2026', (string) $all);
     }
 
+    /** Issue #2104 — the journal (`role_min: admin`) never names the files served. */
+    public function testAWebServerRulesAlertIsJournaledWithoutItsReading(): void
+    {
+        $journalRepository = new JournalRepository($this->pdo);
+        $types = [];
+        $service = new OperationalAlertService(
+            $this->repository,
+            $this->notificationsRecording($types),
+            new JournalService($journalRepository)
+        );
+        $reading = new AlertReading(true, false, 'servi : un fichier du dossier storage/', 'Titre', 'Pourquoi');
+
+        $this->assertTrue($service->evaluate(new StubCheck($reading, \Core\Alert\Check\WebServerRulesCheck::KEY)));
+
+        $entry = $journalRepository->findLatestEvent('core', 'operational_alert_triggered');
+        $logged = (string) json_encode($entry, JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString(\Core\Alert\Check\WebServerRulesCheck::KEY, $logged);
+        $this->assertStringNotContainsString('storage/', $logged);
+    }
+
     // ————— Une panne du journal ou de l'envoi ne perd pas l'annonce (revue de #1415) —————
 
     /**

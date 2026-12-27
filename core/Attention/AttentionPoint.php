@@ -50,7 +50,13 @@ final class AttentionPoint
          * Which contributor produced this, filled in by
          * {@see AttentionService} so a provider cannot mislabel itself.
          */
-        public readonly string $source = ''
+        public readonly string $source = '',
+        /**
+         * The role a reader must hold to see this point at all, or null for
+         * anybody who reaches the page — for a reading meant for
+         * superadmins on a page chefs d'unité open (issue #2104).
+         */
+        public readonly ?string $roleMin = null
     ) {
     }
 
@@ -64,7 +70,8 @@ final class AttentionPoint
             $this->actionUrl,
             $this->dueDate,
             $this->severity,
-            $source
+            $source,
+            $this->roleMin
         );
     }
 
@@ -82,7 +89,8 @@ final class AttentionPoint
             null,
             $this->dueDate,
             $this->severity,
-            $this->source
+            $this->source,
+            $this->roleMin
         );
     }
 

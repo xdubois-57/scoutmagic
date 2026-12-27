@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Http\Controller;
 
 use Core\Attention\AttentionReport;
+use Core\Attention\AttentionPoint;
 use Core\Attention\AttentionService;
 use Core\Config\AppClock;
 use Core\Http\Request;
@@ -45,9 +46,10 @@ class AttentionController extends AbstractController
     public function index(Request $request, array $params): Response
     {
         $currentYear = $this->scoutYearResolver->getCurrentPublicYear();
+        $viewer = Role::fromString(AuthSession::getRole());
         $report = $this->withReachableActions(
-            $this->attentionService->collect((int) $currentYear['id']),
-            Role::fromString(AuthSession::getRole())
+            self::visibleTo($this->attentionService->collect((int) $currentYear['id']), $viewer),
+            $viewer
         );
 
         return $this->render('admin/attention.html.twig', [
@@ -55,6 +57,23 @@ class AttentionController extends AbstractController
             'scout_year' => $currentYear,
             'today' => AppClock::now(),
         ]);
+    }
+
+    /**
+     * Drops every point meant for a higher role than the reader's — the
+     * reading of « Règles du serveur web » is the superadmins' (issue #2104),
+     * on a page every chef d'unité opens. Unlike an unreachable action, the
+     * fact itself goes.
+     */
+    public static function visibleTo(AttentionReport $report, Role $viewer): AttentionReport
+    {
+        $points = array_values(array_filter(
+            $report->points,
+            static fn (AttentionPoint $point): bool => $point->roleMin === null
+                || $viewer->hasAccess(Role::fromString($point->roleMin))
+        ));
+
+        return new AttentionReport($points, $report->degradedSources, $report->computedAt);
     }
 
     /**

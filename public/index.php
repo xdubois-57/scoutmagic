@@ -3784,7 +3784,9 @@ $attentionProviders = [
         \Core\Alert\AlertSurfaces::destinations(),
         // The page is role_min: admin; the host security readings are for
         // superadmins only (issue #1358).
-        \Core\Alert\AlertSurfaces::superadminOnlyKeys()
+        \Core\Alert\AlertSurfaces::superadminOnlyKeys(),
+        // …and the web server's rules are shown to superadmins only (#2104).
+        \Core\Alert\AlertSurfaces::superadminReadingKeys()
     ),
     // A type that must leave the site — the operational alerts — that no
     // active account receives by any channel any more (issue #1579): the

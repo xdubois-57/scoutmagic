@@ -110,4 +110,20 @@ final class ErrorLogConfinementTest extends TestCase
         $this->assertSame('0', ini_get('log_errors'));
         $this->assertSame('error_log', ini_get('error_log'), 'and nothing writes to the served file');
     }
+
+    /**
+     * A setting the host locked (`php_admin_value error_log error_log`):
+     * `ini_set()` does not take, and nothing claims the log moved.
+     */
+    public function testASettingTheHostLockedIsNotAnnouncedAsMoved(): void
+    {
+        ini_set('error_log', 'error_log');
+
+        $this->assertNull(ErrorHandler::confineErrorLog(
+            $this->root,
+            $this->root . '/public',
+            static fn (string $target): bool => false
+        ));
+        $this->assertSame('error_log', ini_get('error_log'));
+    }
 }

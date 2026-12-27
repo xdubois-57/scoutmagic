@@ -53,6 +53,22 @@ final class AlertSurfaces
         return array_keys(\Core\Maintenance\Health\Security\HostSecurityAlertCheck::labels());
     }
 
+    /**
+     * The alerts the « Points d'attention » page shows to superadmins only
+     * (issue #2104): « Règles du serveur web » says which private files a
+     * visitor can download right now, and « Contrôle du serveur web » why
+     * that could not be checked. Unlike {@see superadminOnlyKeys()} there is
+     * no other surface that lasts — the notification is sent once — so the
+     * point stays, for the readers it is meant for. The journal keeps only
+     * that the alert moved.
+     *
+     * @return string[]
+     */
+    public static function superadminReadingKeys(): array
+    {
+        return [Check\WebServerRulesCheck::KEY, Check\WebServerSelfCheckCheck::KEY];
+    }
+
     /** @return array<string, string> the one-key checks of `core/Alert/Check/` */
     public static function fixedLabels(): array
     {

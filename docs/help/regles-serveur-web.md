@@ -3,7 +3,7 @@ id: regles-serveur-web
 title: « Règles du serveur web »
 summary: Le contrôle quotidien des fichiers que le serveur web doit refuser, ce que disent ses deux alertes, et quoi demander à l'hébergeur.
 category: Configuration
-role_min: admin
+role_min: superadmin
 discovery: off
 question: Pourquoi le serveur web sert-il des fichiers qu'il devrait refuser ?
 question: Que veut dire « le contrôle des règles du serveur web n'a pas pu se faire » ?

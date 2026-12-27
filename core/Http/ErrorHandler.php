@@ -173,10 +173,15 @@ final class ErrorHandler
      *
      * @param string      $basePath  the installation's root (`dirname()` of `public/`)
      * @param string|null $publicDir the directory of the front controller, when known
+     * @param (callable(string): bool)|null $apply sets `error_log` and says whether it
+     *        took — {@see applyErrorLog()}; a test plays the locked host with it
      * @return string|null the path now in use when it was changed, null when kept
      */
-    public static function confineErrorLog(string $basePath, ?string $publicDir = null): ?string
-    {
+    public static function confineErrorLog(
+        string $basePath,
+        ?string $publicDir = null,
+        ?callable $apply = null
+    ): ?string {
         $current = trim((string) ini_get('error_log'));
         if ($current === 'syslog' || ($current === '' && PHP_SAPI === 'cli')) {
             return null;
@@ -203,9 +208,25 @@ final class ErrorHandler
         }
 
         $target = $directory . '/' . self::PHP_ERROR_LOG;
-        ini_set('error_log', $target);
+        if (!($apply ?? self::applyErrorLog(...))($target)) {
+            // Locked by the host (`php_admin_value`, a PHP-FPM pool): its
+            // file stays where it is, and nothing claims it moved. The usual
+            // name is refused by both `.htaccess` files and asked for by the
+            // daily self-check; a locked name of another kind is not.
+            return null;
+        }
 
         return $target;
+    }
+
+    /**
+     * Sets `error_log` and says whether it took — `ini_set()` refuses a
+     * setting the host locked, and the value is read back rather than the
+     * return trusted.
+     */
+    private static function applyErrorLog(string $target): bool
+    {
+        return ini_set('error_log', $target) !== false && ini_get('error_log') === $target;
     }
 
     /**
