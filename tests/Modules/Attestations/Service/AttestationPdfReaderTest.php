@@ -594,6 +594,12 @@ class AttestationPdfReaderTest extends TestCase
 
     private const COMMON = ['Cadre I', 'Organisme de garde', 'Les Scouts ASBL', 'Rue de Dublin 21, 1050 Ixelles'];
 
+    /** @return list<string> */
+    private static function endlessText(): array
+    {
+        return array_fill(0, 1_000, str_repeat('mot ', 15));
+    }
+
     /**
      * The federation's shape: a letter naming the member, a page about the
      * organisation, the member's own figures.
@@ -805,6 +811,14 @@ class AttestationPdfReaderTest extends TestCase
                     ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'Page 12 85.07.30-033.28']),
                     ...self::threePages('Sacha MEUNIER', ['Annexe', 'Page 12 85.07.30-033.28']),
                     ...self::threePages('Timéo ROSKAM', ['Annexe', 'Page 12 85.07.30-033.28']),
+                ],
+                [$unnamed, $unnamed, $unnamed],
+            ],
+            'a page with more text than a page can hold' => [
+                [
+                    ...self::threePages('VANDENBRANDE Margaux', self::endlessText()),
+                    ...self::threePages('Sacha MEUNIER', self::endlessText()),
+                    ...self::threePages('Timéo ROSKAM', self::endlessText()),
                 ],
                 [$unnamed, $unnamed, $unnamed],
             ],

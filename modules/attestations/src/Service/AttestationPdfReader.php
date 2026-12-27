@@ -89,6 +89,13 @@ class AttestationPdfReader
      */
     private const MAX_HOLDERS = 100;
 
+    /**
+     * How many bytes of text a page may hold and still be searched for a
+     * name: many times what fits on one. A longer page is not cut short, for
+     * a name could be in the part left out: it stays to check.
+     */
+    private const MAX_PAGE_TEXT = 50_000;
+
     /** The words of a surname two families share without being related. */
     private const NAME_PARTICLES = ['de', 'du', 'des', 'van', 'von', 'der', 'den', 'le', 'la', 'd'];
 
@@ -401,7 +408,8 @@ class AttestationPdfReader
      */
     private static function isAboutSomebody(array $fields, MemberNameDirectory $directory): bool
     {
-        if ($directory->appearsIn(implode(' ', $fields))) {
+        $text = implode("\n", $fields);
+        if (strlen($text) > self::MAX_PAGE_TEXT || $directory->appearsIn(implode(' ', $fields))) {
             return true;
         }
 
@@ -409,7 +417,7 @@ class AttestationPdfReader
         $number = '\d{2}' . $gap . '\d{2}' . $gap . '\d{2}' . $gap . '\d{3}';
         // Looked for from every digit: one that starts too early hides none.
         $pattern = '/(?<![\d+])(?=(' . $number . ')' . $gap . '(\d{2})(?!\d))/u';
-        preg_match_all($pattern, mb_scrub(implode("\n", $fields), 'UTF-8'), $found, PREG_SET_ORDER);
+        preg_match_all($pattern, mb_scrub($text, 'UTF-8'), $found, PREG_SET_ORDER);
         foreach ($found as [, $number, $check]) {
             $number = (int) preg_replace('/\D/', '', $number);
             // The digits of somebody born since 2000 are read behind a 2.
