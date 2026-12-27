@@ -52,10 +52,16 @@ use setasign\Fpdi\PdfReader\PdfReader;
  */
 final class PdfPageFingerprints
 {
-    /** What one content stream may inflate to; a page's commands are kilobytes. */
+    /**
+     * What all the streams read for one page may inflate to together, its
+     * forms' and font tables' included; a page's commands are kilobytes.
+     */
     private const MAX_CONTENT_BYTES = 2 * 1024 * 1024;
 
     private const MAX_DEPTH = 40;
+
+    /** How many codes a font's table may name: those of two bytes, twice over. */
+    private const MAX_CODES = 0x20000;
 
     /** Keys that say where an object sits or when it changed, not what it shows. */
     private const BOOKKEEPING = [
@@ -80,8 +86,25 @@ final class PdfPageFingerprints
     /** @var array<int, array{0: string, 1: array<string, string>|null, 2: int}> object number => font */
     private array $fonts = [];
 
+    /**
+     * What each name stands for in one set of resources. A name is followed
+     * once, however often the commands repeat it: forms drawing one another
+     * twice would otherwise double the work at every level.
+     *
+     * @var \WeakMap<PdfDictionary, array<string, string>>
+     */
+    private \WeakMap $named;
+
+    /** @var \WeakMap<PdfDictionary, array<string, array{0: string, 1: array<string, string>|null, 2: int}>> */
+    private \WeakMap $namedFonts;
+
+    /** What may still be inflated for the page being read. */
+    private int $bytesLeft = 0;
+
     private function __construct(private PdfParser $parser)
     {
+        $this->named = new \WeakMap();
+        $this->namedFonts = new \WeakMap();
         $this->reader = new PdfReader($parser);
     }
 
@@ -104,6 +127,7 @@ final class PdfPageFingerprints
     {
         // An object left half read by a page that failed is no cycle.
         $this->digests = array_filter($this->digests, is_string(...));
+        $this->bytesLeft = self::MAX_CONTENT_BYTES;
 
         try {
             return $this->read($page);
@@ -166,7 +190,7 @@ final class PdfPageFingerprints
         return $value instanceof PdfDictionary ? $value : new PdfDictionary();
     }
 
-    /** A content stream, inflated within bounds. */
+    /** A content stream, inflated within what is left for the page. */
     private function commandsOf(PdfStream $stream): string
     {
         $bytes = (string) $stream->getStream();
@@ -180,14 +204,15 @@ final class PdfPageFingerprints
                 && in_array($filter->value, ['FlateDecode', 'Fl'], true)
                 && count($filters) === 1
                 && $parameters instanceof PdfNull;
-            $inflated = $isPlainFlate ? @gzuncompress($bytes, self::MAX_CONTENT_BYTES) : false;
+            $inflated = $isPlainFlate ? @gzuncompress($bytes, max(1, $this->bytesLeft)) : false;
             if ($inflated === false) {
                 throw new \UnexpectedValueException('A content stream that cannot be read within bounds.');
             }
             $bytes = $inflated;
         }
-        if (strlen($bytes) > self::MAX_CONTENT_BYTES) {
-            throw new \UnexpectedValueException('A content stream larger than a page of commands.');
+        $this->bytesLeft -= strlen($bytes);
+        if ($this->bytesLeft < 0) {
+            throw new \UnexpectedValueException('Streams larger together than a page of commands.');
         }
 
         return $bytes;
@@ -237,7 +262,7 @@ final class PdfPageFingerprints
             } elseif ($operator === 'Q') {
                 $font = array_pop($saved);
             } elseif ($operator === 'Tf') {
-                $font = $this->font($operands[0] ?? null, $resources);
+                $font = $this->namedFont(PdfName::ensure($operands[0] ?? null), $resources);
             }
 
             $written = $this->operands($operator, $operands, $resources, $font, $depth);
@@ -291,6 +316,21 @@ final class PdfPageFingerprints
             return (string) ($font[0] ?? '');
         }
 
+        $known = $this->named[$resources] ?? [];
+        $key = $category . '/' . $name->value;
+        if (!isset($known[$key])) {
+            $digest = $this->followed($category, $name, $resources, $depth);
+            // Read again: following the name may have followed others.
+            $known = $this->named[$resources] ?? [];
+            $known[$key] = $digest;
+            $this->named[$resources] = $known;
+        }
+
+        return $known[$key];
+    }
+
+    private function followed(string $category, PdfName $name, PdfDictionary $resources, int $depth): string
+    {
         $value = PdfDictionary::get(
             $this->dictionary(PdfDictionary::get($resources, $category)),
             $name->value
@@ -339,6 +379,19 @@ final class PdfPageFingerprints
         return $digest;
     }
 
+    /** @return array{0: string, 1: array<string, string>|null, 2: int} */
+    private function namedFont(PdfName $name, PdfDictionary $resources): array
+    {
+        $known = $this->namedFonts[$resources] ?? [];
+        $key = 'Font/' . $name->value;
+        if (!isset($known[$key])) {
+            $known[$key] = $this->font($name, $resources);
+            $this->namedFonts[$resources] = $known;
+        }
+
+        return $known[$key];
+    }
+
     /**
      * A font as a text command uses it: its digest, and — for the subset of
      * an embedded font, which differs from one document to the next — the
@@ -346,10 +399,10 @@ final class PdfPageFingerprints
      *
      * @return array{0: string, 1: array<string, string>|null, 2: int}
      */
-    private function font(?PdfType $name, PdfDictionary $resources): array
+    private function font(PdfName $name, PdfDictionary $resources): array
     {
         $fonts = $this->dictionary(PdfDictionary::get($resources, 'Font'));
-        $reference = PdfDictionary::get($fonts, PdfName::ensure($name)->value);
+        $reference = PdfDictionary::get($fonts, $name->value);
         $number = $reference instanceof PdfIndirectObjectReference ? (int) $reference->value : null;
         if ($number !== null && isset($this->fonts[$number])) {
             return $this->fonts[$number];
@@ -406,10 +459,12 @@ final class PdfPageFingerprints
             $ranges,
             PREG_SET_ORDER
         );
+        $codes = 0;
         foreach ($ranges as $range) {
             [$from, $to] = [(int) hexdec($range[1]), (int) hexdec($range[2])];
-            if ($to - $from > 0xFFFF) {
-                throw new \UnexpectedValueException('A range of codes no font has.');
+            $codes += max(0, $to - $from) + 1;
+            if ($codes > self::MAX_CODES) {
+                throw new \UnexpectedValueException('More codes than a font has.');
             }
             preg_match_all('/<\s*([0-9A-Fa-f]+)\s*>/', $range[4] ?? '', $listed);
             $first = $range[3];

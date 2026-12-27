@@ -194,6 +194,28 @@ class PdfPageFingerprintsTest extends TestCase
     }
 
     /**
+     * Forms without resources of their own, each drawing the next one twice
+     * under two names: thirty levels would be a thousand million drawings if
+     * a name were followed each time it is met.
+     */
+    public function testFormsDrawingOneAnotherTwiceAreReadOnce(): void
+    {
+        $names = '';
+        $objects = [1500 => Pdf::stream('/A0 Do /B0 Do')];
+        for ($level = 0; $level < 30; $level++) {
+            $names .= sprintf('/A%1$d %2$d 0 R /B%1$d %2$d 0 R ', $level, 1000 + $level);
+            $next = $level === 29 ? '0 0 m 9 9 l S' : sprintf('/A%1$d Do /B%1$d Do', $level + 1);
+            $objects[1000 + $level] = Pdf::stream($next, '/Type /XObject /Subtype /Form /BBox [0 0 9 9]');
+        }
+        $start = microtime(true);
+
+        $prints = $this->fingerprints(['/Resources << /XObject << ' . $names . '>> >> /Contents 1500 0 R'], $objects);
+
+        $this->assertNotNull($prints[0]);
+        $this->assertLessThan(10.0, microtime(true) - $start);
+    }
+
+    /**
      * What a mail merge does: each document embeds the letters it uses,
      * numbered in the order it met them. « AB » is written 01 02 in one and
      * 05 04 in the other.
@@ -284,6 +306,23 @@ class PdfPageFingerprintsTest extends TestCase
             'commands that inflate without end' => [
                 '/Contents 1000 0 R',
                 [1000 => Pdf::stream((string) gzcompress(str_repeat("0 0 m\n", 1_000_000)), '/Filter /FlateDecode')],
+            ],
+            // Each within bounds, not together.
+            'commands spread over many streams' => [
+                '/Contents [1000 0 R 1000 0 R 1000 0 R 1000 0 R]',
+                [1000 => Pdf::stream((string) gzcompress(str_repeat("0 0 m\n", 100_000)), '/Filter /FlateDecode')],
+            ],
+            'a font table that never ends' => [
+                $font,
+                [
+                    1000 => $subset,
+                    1001 => Pdf::stream(
+                        (string) gzcompress("begincodespacerange <0000> <FFFF> endcodespacerange\nbeginbfrange\n"
+                            . str_repeat("<0000> <FFFF> <0041>\n", 50_000) . 'endbfrange'),
+                        '/Filter /FlateDecode'
+                    ),
+                    1002 => $text,
+                ],
             ],
             'a letter the font does not name' => [
                 $font,
