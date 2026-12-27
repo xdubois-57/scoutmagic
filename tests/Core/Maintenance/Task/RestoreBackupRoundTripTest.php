@@ -13,6 +13,8 @@ use Core\Journal\JournalService;
 use Core\Mail\MailService;
 use Core\Maintenance\BackupRepository;
 use Core\Maintenance\BackupService;
+use Core\Maintenance\Restore\InterruptedRestoreAttentionProvider;
+use Core\Maintenance\Restore\RestoreInProgress;
 use Core\Maintenance\Remote\RemoteBackupDestination;
 use Core\Maintenance\Task\RestoreBackupHandler;
 use Core\Maintenance\Task\SendRemoteBackupHandler;
@@ -1843,6 +1845,151 @@ class RestoreBackupRoundTripTest extends TestCase
         $this->assertStringContainsString('\'safety_backup_id\' => $safetyBackupId', $source);
     }
 
+    // ── an interrupted restore (issue #2139) ──────────────────────────
+
+    /**
+     * @return array<string, array{0: string, 1: bool}>
+     */
+    public static function interruptionPoints(): array
+    {
+        return [
+            'scheduled_actions dropped and not yet recreated' => ['scheduled_actions', false],
+            'just after scheduled_actions was replaced' => ['scheduled_actions', true],
+            'just after settings was replaced' => ['settings', true],
+            'just after user_accounts was replaced' => ['user_accounts', true],
+        ];
+    }
+
+    /**
+     * The process running the restore is killed while the database is
+     * being replaced — a real SIGKILL, in a child process that holds the
+     * lock as the scheduler's would. The next pass puts back, at once,
+     * exactly the database there was before the restore.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('interruptionPoints')]
+    public function testAnInterruptedRestoreIsRolledBackByTheNextPass(string $table, bool $afterTheTable): void
+    {
+        $this->setUnitName('Unité du Chêne');
+        $backupId = $this->takeServerBackup();
+        $this->setUnitName('Unité d\'aujourd\'hui');
+        // Today's own task, which the backup does not have.
+        (new SchedulerRepository($this->pdo()))
+            ->create('core', 'probe', date('Y-m-d H:i:s', time() + 86400), null, null);
+        $before = $this->fingerprint();
+
+        $this->pauseTheRestoreOf($backupId, $table, $afterTheTable);
+        $this->killTheRestoreWhilePaused(['source' => 'server', 'backup_id' => $backupId]);
+
+        $this->assertNotSame($before, $this->fingerprint(), 'the kill must have left a database half replaced');
+        $this->assertSame(RestoreInProgress::PHASE_REPLACING, $this->inProgress()->read()['phase'] ?? null);
+
+        $this->assertTrue((new RestoreBackupHandler())->recoverInterrupted($this->context()));
+
+        $this->assertSame($before, $this->fingerprint());
+        $this->assertSame('Unité d\'aujourd\'hui', $this->unitName());
+        $this->assertNull($this->inProgress()->read(), 'a successful rollback leaves no record');
+        $this->assertContains('backup_restore_interrupted', $this->journalTypes());
+        $this->assertFalse((new RestoreBackupHandler())->recoverInterrupted($this->context()));
+    }
+
+    public function testTheTaskThatRanTheInterruptedRestoreIsNotRunAgain(): void
+    {
+        $backupId = $this->takeServerBackup();
+        $taskId = (new SchedulerRepository($this->pdo()))
+            ->create('core', 'restore_backup', date('Y-m-d H:i:s'), null, null);
+        $this->pdo()->exec("UPDATE scheduled_actions SET status = 'processing' WHERE id = " . $taskId);
+
+        $this->pauseTheRestoreOf($backupId, 'settings', true);
+        $this->killTheRestoreWhilePaused(
+            ['source' => 'server', 'backup_id' => $backupId, 'scheduled_action_id' => $taskId]
+        );
+        (new RestoreBackupHandler())->recoverInterrupted($this->context());
+
+        $this->assertSame(
+            'failed',
+            $this->pdo()->query('SELECT status FROM scheduled_actions WHERE id = ' . $taskId)->fetchColumn()
+        );
+    }
+
+    public function testARestoreReallyInProgressIsLeftAlone(): void
+    {
+        $this->setUnitName('Unité du Chêne');
+        $before = $this->fingerprint();
+        [$dump, $zip] = $this->aSafetyCopyOnDisk();
+        $running = $this->inProgress();
+        $running->begin($this->record($dump, $zip));
+
+        try {
+            $this->assertFalse((new RestoreBackupHandler())->recoverInterrupted($this->context()));
+            $this->assertSame(RestoreInProgress::PHASE_REPLACING, $this->inProgress()->read()['phase'] ?? null);
+            $this->assertSame($before, $this->fingerprint());
+        } finally {
+            $running->release();
+        }
+    }
+
+    public function testARollbackThatWasItselfInterruptedStartsAgain(): void
+    {
+        $this->setUnitName('Unité du Chêne');
+        $before = $this->fingerprint();
+        [$dump, $zip] = $this->aSafetyCopyOnDisk();
+        $dying = $this->inProgress();
+        $dying->begin($this->record($dump, $zip), RestoreInProgress::PHASE_ROLLING_BACK);
+        $dying->release();
+        $this->pdo()->exec('DROP TABLE scheduled_actions');
+        $this->setUnitName('Unité à moitié restaurée');
+
+        $this->assertTrue((new RestoreBackupHandler())->recoverInterrupted($this->context()));
+
+        $this->assertSame($before, $this->fingerprint());
+        $this->assertNull($this->inProgress()->read());
+    }
+
+    public function testARollbackThatFailsKeepsTheRecordAndSaysWhereTheCopyIs(): void
+    {
+        $dying = $this->inProgress();
+        $dying->begin($this->record(
+            $this->storagePath . '/backups/auto_restore_absent.sql',
+            $this->storagePath . '/backups/auto_restore_absent.zip'
+        ));
+        $dying->release();
+
+        $this->assertTrue((new RestoreBackupHandler())->recoverInterrupted($this->context()));
+
+        $this->assertSame(RestoreInProgress::PHASE_ROLLBACK_FAILED, $this->inProgress()->read()['phase'] ?? null);
+        $points = (new InterruptedRestoreAttentionProvider($this->storagePath))->collect(0);
+        $this->assertCount(1, $points);
+        $this->assertSame('superadmin', $points[0]->roleMin);
+        $this->assertStringContainsString('storage/backups/auto_restore_absent.zip', $points[0]->why);
+        $this->assertStringNotContainsString('intact', $points[0]->why);
+        // Never retried every minute: the record is the operator's now.
+        $this->assertFalse((new RestoreBackupHandler())->recoverInterrupted($this->context()));
+    }
+
+    public function testTheRecordIsHandedOverThenGoneOnceTheRestoreHasFinished(): void
+    {
+        $this->setUnitName('Unité du Chêne');
+        $backupId = $this->takeServerBackup();
+        $this->setUnitName('Unité renommée par erreur');
+
+        $this->restore(['source' => 'server', 'backup_id' => $backupId]);
+
+        $record = $this->inProgress()->read();
+        $this->assertSame(RestoreInProgress::PHASE_HANDED_OVER, $record['phase'] ?? null);
+        $this->assertSame(0o600, fileperms($this->storagePath . '/temp/restore_in_progress.json') & 0o777);
+        $this->assertArrayNotHasKey('password', $record);
+        // The pass that resumes the migration is not mistaken for a dead one.
+        $this->assertFalse((new RestoreBackupHandler())->recoverInterrupted($this->context()));
+
+        $resume = $this->pdo()->query(
+            "SELECT payload FROM scheduled_actions WHERE task_key = 'restore_backup' ORDER BY id DESC LIMIT 1"
+        )->fetchColumn();
+        (new RestoreBackupHandler())->handle(json_decode((string) $resume, true), $this->context());
+
+        $this->assertNull($this->inProgress()->read());
+        $this->assertSame('Unité du Chêne', $this->unitName());
+    }
+
     // ── harness ───────────────────────────────────────────────────────
 
     /**
@@ -2119,17 +2266,142 @@ class RestoreBackupRoundTripTest extends TestCase
         return $this->connection->getPdo();
     }
 
+    private function inProgress(): RestoreInProgress
+    {
+        return new RestoreInProgress($this->storagePath);
+    }
+
+    /**
+     * @return array{safety_backup_id: int, safety_db_dump: string, safety_zip: string,
+     *     requested_by: ?int, scheduled_action_id: int}
+     */
+    private function record(string $dump, string $zip): array
+    {
+        return [
+            'safety_backup_id' => 0,
+            'safety_db_dump' => $dump,
+            'safety_zip' => $zip,
+            'requested_by' => null,
+            'scheduled_action_id' => 0,
+        ];
+    }
+
+    /**
+     * A safety copy of the current state, as the restore takes one: the
+     * dump and an archive in clear.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function aSafetyCopyOnDisk(): array
+    {
+        $service = new BackupService($this->connection, $this->storagePath, dirname($this->storagePath));
+
+        return [$service->createDatabaseDump(), $service->createFileBackup()];
+    }
+
+    /**
+     * Every table and its checksum, but the three a rollback legitimately
+     * writes to: the journal, and the safety copy's own row and files.
+     */
+    private function fingerprint(): string
+    {
+        $tables = $this->pdo()->query('SHOW TABLES')->fetchAll(\PDO::FETCH_COLUMN);
+        sort($tables);
+        $sums = [];
+        foreach ($tables as $table) {
+            if (in_array($table, ['event_log', 'backups', 'files'], true)) {
+                $sums[] = $table;
+                continue;
+            }
+            $row = $this->pdo()->query('CHECKSUM TABLE `' . $table . '`')->fetch(\PDO::FETCH_NUM);
+            $sums[] = $table . '=' . (string) ($row[1] ?? '');
+        }
+
+        return implode("\n", $sums);
+    }
+
+    /**
+     * Makes the backup's dump stop on a server-side pause at the given
+     * point: right after `DROP TABLE` of $table, or once $table is whole.
+     */
+    private function pauseTheRestoreOf(int $backupId, string $table, bool $afterTheTable): void
+    {
+        $backup = (new BackupRepository($this->pdo()))->findById($backupId);
+        $file = (new FileRepository($this->pdo()))->findById((int) $backup?->dbDumpFileId);
+        $path = $this->storagePath . '/' . (string) $file?->relativePath;
+        $sql = (string) file_get_contents($path);
+
+        $drop = 'DROP TABLE IF EXISTS `' . $table . '`;' . PHP_EOL;
+        $at = strpos($sql, $drop);
+        $this->assertNotFalse($at, 'the dump drops ' . $table);
+        $at += strlen($drop);
+        if ($afterTheTable) {
+            $next = strpos($sql, 'DROP TABLE IF EXISTS `', $at);
+            $at = $next === false ? strlen($sql) : $next;
+        }
+        file_put_contents($path, substr($sql, 0, $at) . "DO SLEEP(120);\n" . substr($sql, $at));
+    }
+
+    /**
+     * Runs the restore in a child process, waits until its dump reaches
+     * the pause, and kills it — the process with SIGKILL, its statement on
+     * the server — so nothing of it runs any `catch` or `finally`.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function killTheRestoreWhilePaused(array $payload): void
+    {
+        if (!function_exists('pcntl_fork') || !function_exists('posix_kill')) {
+            $this->markTestSkipped('pcntl and posix are needed to kill a restore half way.');
+        }
+        $child = pcntl_fork();
+        $this->assertNotSame(-1, $child);
+        if ($child === 0) {
+            // The child's own connection: the parent's socket is not to be
+            // written to from here.
+            try {
+                (new RestoreBackupHandler())->handle(
+                    $payload,
+                    $this->contextOn(self::productionEngineConnection($this->database))
+                );
+            } finally {
+                posix_kill(posix_getpid(), SIGKILL);
+            }
+        }
+
+        $query = $this->server->prepare(
+            "SELECT ID FROM information_schema.PROCESSLIST WHERE DB = ? AND ID <> CONNECTION_ID()"
+            . " AND INFO LIKE '%DO SLEEP(120)%'"
+        );
+        $threadId = false;
+        for ($i = 0; $i < 600 && $threadId === false; $i++) {
+            usleep(100_000);
+            $query->execute([$this->database]);
+            $threadId = $query->fetchColumn();
+        }
+        posix_kill($child, SIGKILL);
+        pcntl_waitpid($child, $status);
+        $this->assertNotFalse($threadId, 'the restore never reached its pause');
+        $this->server->exec('KILL ' . (int) $threadId);
+    }
+
     private function context(): TaskContext
     {
+        return $this->contextOn($this->connection);
+    }
+
+    private function contextOn(Connection $connection): TaskContext
+    {
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $pdo = $connection->getPdo();
 
         return new TaskContext(
-            $this->connection,
+            $connection,
             $encryption,
             $this->createStub(MailService::class),
-            new JournalService(new JournalRepository($this->pdo())),
-            new SettingService(new SettingRepository($this->pdo())),
-            new UserAccountRepository($this->pdo(), $encryption),
+            new JournalService(new JournalRepository($pdo)),
+            new SettingService(new SettingRepository($pdo)),
+            new UserAccountRepository($pdo, $encryption),
             $this->storagePath
         );
     }
