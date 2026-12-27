@@ -1274,6 +1274,7 @@ class InstallUpdateHandler implements TaskHandlerInterface
         $context->settings->setInternal('site_version', $history->versionTo);
         self::writeIntegrityFact($context, '');
         $this->refreshRootHtaccess($basePath, $context, $history);
+        $this->removeLeftoverDatabaseDump($basePath, $context);
 
         $updateHistoryRepository->markCompleted($historyId);
         $context->journal->log(
@@ -1360,6 +1361,25 @@ class InstallUpdateHandler implements TaskHandlerInterface
             $context->journal,
             dirname($context->storagePath)
         );
+    }
+
+    /**
+     * The database export an earlier restore extracted at the root of the
+     * site (issue #2139), removed once — here, where the new code runs — and
+     * journalled when there was one.
+     */
+    private function removeLeftoverDatabaseDump(string $basePath, TaskContext $context): void
+    {
+        if (\Core\Maintenance\LeftoverDatabaseDump::remove($basePath)) {
+            $context->journal->log(
+                'core',
+                'leftover_database_dump_removed',
+                'security',
+                'La copie de la base de données laissée à la racine du site par une restauration a été supprimée',
+                [],
+                null
+            );
+        }
     }
 
     /**

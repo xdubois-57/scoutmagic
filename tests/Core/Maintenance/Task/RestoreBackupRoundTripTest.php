@@ -948,11 +948,7 @@ class RestoreBackupRoundTripTest extends TestCase
      */
     public function testARestoreThatFailsKeepsItsSafetyCopyListed(): void
     {
-        $upload = $this->storagePath . '/corrompu.zip';
-        $zip = new \ZipArchive();
-        $zip->open($upload, \ZipArchive::CREATE);
-        $zip->addFromString('database.sql', 'CECI N\'EST PAS DU SQL;');
-        $zip->close();
+        $upload = $this->aFullUploadTheDatabaseRefuses();
 
         $this->restore(['source' => 'upload', 'uploaded_temp_path' => $upload]);
 
@@ -1020,11 +1016,7 @@ class RestoreBackupRoundTripTest extends TestCase
     {
         $this->declareDrive(2, 'dossier-actuel');
 
-        $upload = $this->storagePath . '/corrompu.zip';
-        $zip = new \ZipArchive();
-        $zip->open($upload, \ZipArchive::CREATE);
-        $zip->addFromString('database.sql', 'CECI N\'EST PAS DU SQL;');
-        $zip->close();
+        $upload = $this->aFullUploadTheDatabaseRefuses();
 
         $this->restore(['source' => 'upload', 'uploaded_temp_path' => $upload]);
 
@@ -1296,6 +1288,145 @@ class RestoreBackupRoundTripTest extends TestCase
         $this->assertSame('Unité du Chêne', $this->unitName());
     }
 
+    // ── an uploaded archive is what it holds (#2139) ──────────────────
+
+    /**
+     * The ticket's case: a « Configuration seule » archive, downloaded and
+     * uploaded again under any name, brings back the settings and nothing
+     * else — it used to be replayed as a whole database and empty the site.
+     */
+    public function testAnUploadedConfigurationArchiveBringsBackOnlyTheConfiguration(): void
+    {
+        $this->anAccountOfThisSite();
+        $this->setUnitName('Unité du Chêne');
+        $upload = $this->uploadOf('full_config', 'sauvegarde-complete.zip');
+        $this->setUnitName('Unité renommée par erreur');
+        $this->pdo()->exec("INSERT INTO members (desk_id) VALUES ('APRES-LA-SAUVEGARDE')");
+
+        $this->restore(['source' => 'upload', 'uploaded_temp_path' => $upload]);
+        $this->runResumedPasses();
+
+        $this->assertSame('Unité du Chêne', $this->unitName());
+        $this->assertSame(
+            1,
+            (int) $this->pdo()->query("SELECT COUNT(*) FROM members WHERE desk_id = 'APRES-LA-SAUVEGARDE'")->fetchColumn(),
+            'a configuration archive emptied the site'
+        );
+        $this->assertSame(1, (int) $this->pdo()->query('SELECT COUNT(*) FROM user_accounts')->fetchColumn());
+        $this->assertSame(
+            RestoreBackupHandler::CONFIGURATION_SCOPE,
+            $this->journalContextOf('backup_restored')['scope'] ?? null
+        );
+        $this->assertSame(
+            'Configuration restaurée',
+            (string) $this->pdo()->query("SELECT description FROM event_log WHERE event_type = 'backup_restored'")
+                ->fetchColumn()
+        );
+    }
+
+    /** From the list, the journal says « configuration » the same way. */
+    public function testAConfigurationRestoredFromTheListIsJournaledAsTheConfiguration(): void
+    {
+        $backupId = $this->takeEncryptedServerBackup('full_config');
+
+        $this->restore(['source' => 'server', 'backup_id' => $backupId]);
+        $this->runResumedPasses();
+
+        $this->assertSame(
+            RestoreBackupHandler::CONFIGURATION_SCOPE,
+            $this->journalContextOf('backup_restored')['scope'] ?? null
+        );
+    }
+
+    /**
+     * A « Base de données » export, refused from the list, is refused
+     * uploaded too — before the safety copy, with the list's reason.
+     */
+    public function testAnUploadedDatabaseExportIsRefusedBeforeAnythingIsWritten(): void
+    {
+        $this->anAccountOfThisSite();
+        $this->setUnitName('Unité du Chêne');
+        $upload = $this->uploadOf('database');
+        $this->setUnitName('Unité renommée après l\'export');
+
+        $this->restore(['source' => 'upload', 'uploaded_temp_path' => $upload]);
+
+        $this->assertSame('Unité renommée après l\'export', $this->unitName());
+        $this->assertSame('export_only', $this->journalContextOf('backup_restore_refused')['reason'] ?? null);
+        $this->assertSame(0, $this->safetyCopies(), 'a refused archive took a safety copy');
+        $this->assertFileDoesNotExist($upload);
+    }
+
+    /** A full archive of this site restores, as it always did. */
+    public function testAnUploadedFullArchiveOfThisSiteRestores(): void
+    {
+        $this->anAccountOfThisSite();
+        $this->setUnitName('Unité du Chêne');
+        $upload = $this->uploadOf('full_no_gallery');
+        $this->setUnitName('Unité renommée par erreur');
+
+        $this->restore(['source' => 'upload', 'uploaded_temp_path' => $upload]);
+        $this->runResumedPasses();
+
+        $this->assertSame('Unité du Chêne', $this->unitName());
+        $this->assertContains('backup_restored', $this->journalTypes());
+        $this->assertNull($this->journalContextOf('backup_restored')['scope'] ?? null);
+    }
+
+    /**
+     * Another installation's ordinary backup: its addresses do not read
+     * with this site's keys, and nobody could sign in once it is restored.
+     * Refused before anything is written.
+     */
+    public function testAnUploadedFullArchiveOfAnotherInstallationIsRefused(): void
+    {
+        $elsewhere = new EncryptionService(str_repeat('c', 32), str_repeat('d', 32));
+        (new UserAccountRepository($this->pdo(), $elsewhere))->create('admin@ailleurs.example', true);
+        $this->setUnitName('Unité d\'ailleurs');
+        $upload = $this->uploadOf('full_no_gallery');
+        $this->pdo()->exec('DELETE FROM user_accounts');
+        $this->setUnitName('Unité du Chêne');
+
+        $this->restore(['source' => 'upload', 'uploaded_temp_path' => $upload]);
+
+        $this->assertSame('Unité du Chêne', $this->unitName());
+        $this->assertSame('foreign', $this->journalContextOf('backup_restore_refused')['reason'] ?? null);
+        $this->assertSame(0, $this->safetyCopies());
+    }
+
+    /** A full archive without a single account would lock everybody out: refused too. */
+    public function testAnUploadedFullArchiveWithoutAnyAccountIsRefused(): void
+    {
+        // Other data than the configuration, or it would be one.
+        $this->pdo()->exec("INSERT INTO members (desk_id) VALUES ('SANS-COMPTE')");
+        $this->setUnitName('Unité sans compte');
+        $upload = $this->uploadOf('full_no_gallery');
+        $this->setUnitName('Unité du Chêne');
+
+        $this->restore(['source' => 'upload', 'uploaded_temp_path' => $upload]);
+
+        $this->assertSame('Unité du Chêne', $this->unitName());
+        $this->assertSame('no_account', $this->journalContextOf('backup_restore_refused')['reason'] ?? null);
+        $this->assertSame(0, $this->safetyCopies());
+    }
+
+    /**
+     * The archive's database export is not extracted over the site: it
+     * used to stay at its root, a complete copy of the data that only the
+     * shipped `.htaccess` kept from being served.
+     */
+    public function testNoDatabaseExportIsLeftAtTheRootOfTheSiteAfterARestore(): void
+    {
+        $this->anAccountOfThisSite();
+        $upload = $this->uploadOf('full_no_gallery');
+
+        $this->restore(['source' => 'upload', 'uploaded_temp_path' => $upload]);
+        $this->runResumedPasses();
+
+        $this->assertContains('backup_restored', $this->journalTypes());
+        $this->assertFileDoesNotExist(dirname($this->storagePath) . '/database.sql');
+    }
+
     /**
      * The temporary upload is deleted whether the restore worked or not —
      * a rejected archive left behind is a complete copy of somebody's site
@@ -1331,13 +1462,9 @@ class RestoreBackupRoundTripTest extends TestCase
     {
         $this->setUnitName('Unité du Chêne');
 
-        $upload = $this->storagePath . '/corrompu.zip';
-        $zip = new \ZipArchive();
-        $zip->open($upload, \ZipArchive::CREATE);
         // A dump the restorer will choke on, inside an otherwise valid
         // archive: refused by the database, not by the zip reader.
-        $zip->addFromString('database.sql', 'CECI N\'EST PAS DU SQL;');
-        $zip->close();
+        $upload = $this->aFullUploadTheDatabaseRefuses();
 
         $this->restore(['source' => 'upload', 'uploaded_temp_path' => $upload]);
 
@@ -1355,11 +1482,7 @@ class RestoreBackupRoundTripTest extends TestCase
         $this->initialiseSecrets();
         $this->setUnitName('Unité du Chêne');
 
-        $upload = $this->storagePath . '/corrompu.zip';
-        $zip = new \ZipArchive();
-        $zip->open($upload, \ZipArchive::CREATE);
-        $zip->addFromString('database.sql', 'CECI N\'EST PAS DU SQL;');
-        $zip->close();
+        $upload = $this->aFullUploadTheDatabaseRefuses();
 
         $this->restore(['source' => 'upload', 'uploaded_temp_path' => $upload]);
 
@@ -1392,11 +1515,7 @@ class RestoreBackupRoundTripTest extends TestCase
      */
     public function testAFailedRestoreIsNotFiledAsRoutineInformation(): void
     {
-        $upload = $this->storagePath . '/corrompu.zip';
-        $zip = new \ZipArchive();
-        $zip->open($upload, \ZipArchive::CREATE);
-        $zip->addFromString('database.sql', 'CECI N\'EST PAS DU SQL;');
-        $zip->close();
+        $upload = $this->aFullUploadTheDatabaseRefuses();
 
         $this->restore(['source' => 'upload', 'uploaded_temp_path' => $upload]);
 
@@ -1875,6 +1994,58 @@ class RestoreBackupRoundTripTest extends TestCase
         $backups->markCompleted($backupId, $zipFileId, $dumpFileId);
 
         return $backupId;
+    }
+
+    /**
+     * An archive shaped like a full backup of this site — its files, an
+     * account whose address reads with this site's keys — whose dump the
+     * database refuses at its first statement: the restore passes every
+     * check, takes its safety copy, and has to roll back.
+     */
+    private function aFullUploadTheDatabaseRefuses(): string
+    {
+        $address = $this->context()->encryption->encrypt('admin@example.com', 'user_accounts.email');
+        $upload = $this->storagePath . '/corrompu.zip';
+        $zip = new \ZipArchive();
+        $zip->open($upload, \ZipArchive::CREATE);
+        $zip->addFromString(
+            'database.sql',
+            // No quote in it: one would open a string and swallow the row.
+            "CECI EST AUTRE CHOSE QUE DU SQL;\n"
+            . 'INSERT INTO `user_accounts` (`id`, `email_encrypted`) VALUES (1,0x' . bin2hex($address) . ");\n"
+        );
+        $zip->addFromString('public/index.php', "<?php // fixture\n");
+        $zip->close();
+
+        return $upload;
+    }
+
+    /** An account whose address is encrypted with this site's keys, as the test context has them. */
+    private function anAccountOfThisSite(): void
+    {
+        (new UserAccountRepository($this->pdo(), $this->context()->encryption))->create('admin@example.com', true);
+    }
+
+    /**
+     * The archive a backup of `$scope` writes, written in clear and moved
+     * where an upload waits for its restore, under `$name`.
+     */
+    private function uploadOf(string $scope, string $name = 'upload.zip'): string
+    {
+        $service = new BackupService($this->connection, $this->storagePath, dirname($this->storagePath));
+        $result = $service->createFullBackup($scope, null);
+        @unlink($result['dbDumpPath']);
+        $upload = $this->storagePath . '/' . $name;
+        rename($result['zipPath'], $upload);
+
+        return $upload;
+    }
+
+    private function safetyCopies(): int
+    {
+        return (int) $this->pdo()->query(
+            "SELECT COUNT(*) FROM backups WHERE type = '" . RestoreBackupHandler::SAFETY_TYPE . "'"
+        )->fetchColumn();
     }
 
     /** A secrets file to keep archive passwords in, as every installed site has. */

@@ -1656,6 +1656,13 @@ class MaintenanceController extends AbstractController
         }
         $context = json_decode((string) ($latest['context'] ?? ''), true);
         $from = is_array($context) && is_string($context['restored_from'] ?? null) ? $context['restored_from'] : null;
+        // « Configuration seule » says what came back (issue #2139), from the
+        // list or from an uploaded archive alike.
+        if (is_array($context)
+            && ($context['scope'] ?? null) === \Core\Maintenance\Task\RestoreBackupHandler::CONFIGURATION_SCOPE
+        ) {
+            return \Core\Maintenance\Task\RestoreBackupHandler::completedSentence($from, true);
+        }
 
         return $from !== null
             ? 'Restauration terminée. Le site est revenu à la sauvegarde du ' . $from . '.'

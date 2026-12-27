@@ -1953,6 +1953,38 @@ class InstallUpdateHandlerTest extends TestCase
         $this->assertSame(0, (int) $logged->fetchColumn());
     }
 
+    /**
+     * Issue #2139: the export an earlier restore left at the root of the
+     * site goes with the update that brings the fix, and the journal says
+     * so; a file of that name the site did not write stays.
+     */
+    public function testAnUpdateRemovesTheExportAnEarlierRestoreLeftAtTheRoot(): void
+    {
+        $root = sys_get_temp_dir() . '/install_update_leftover_' . uniqid();
+        mkdir($root);
+        $method = new \ReflectionMethod(InstallUpdateHandler::class, 'removeLeftoverDatabaseDump');
+
+        try {
+            file_put_contents($root . '/database.sql', "-- written by hand\n");
+            $method->invoke($this->handler, $root, $this->context);
+            $this->assertFileExists($root . '/database.sql');
+
+            file_put_contents($root . '/database.sql', \Core\Maintenance\LeftoverDatabaseDump::HEADER . "\n--\n");
+            $method->invoke($this->handler, $root, $this->context);
+
+            $this->assertFileDoesNotExist($root . '/database.sql');
+            $this->assertSame(
+                'security',
+                $this->pdo->query(
+                    "SELECT level FROM event_log WHERE event_type = 'leftover_database_dump_removed'"
+                )->fetchColumn()
+            );
+        } finally {
+            @unlink($root . '/database.sql');
+            @rmdir($root);
+        }
+    }
+
     public function testDownloadRefusesANonGitHubUrlBeforeFetching(): void
     {
         $method = new \ReflectionMethod(InstallUpdateHandler::class, 'download');

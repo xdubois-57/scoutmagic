@@ -32,17 +32,20 @@ entre-temps, la restauration est refusée avant de rien modifier.
 
 Une sauvegarde « Configuration seule » ne ramène que les réglages et
 l'état des modules : les membres, les finances et tout le reste ne
-bougent pas. La phrase sous la liste le rappelle.
+bougent pas.
 
 ## Depuis un fichier téléversé
 
-Pour une archive venue d'ailleurs, choisissez « Depuis un fichier
-téléversé » : le champ du mot de passe apparaît alors. C'est celui que
-vous avez noté en téléchargeant l'archive. Une barre montre l'envoi.
+Pour une archive téléchargée depuis ce site, choisissez « Depuis un
+fichier téléversé » et saisissez le mot de passe noté au téléchargement.
+S'il est faux, le site le dit aussitôt et ne lance rien.
 
-L'archive est ensuite vérifiée avec ce mot de passe, avant que rien ne
-commence. S'il est faux, le site le dit aussitôt, supprime le fichier
-et ne lance rien : choisissez-le à nouveau.
+Le site lit ce que contient l'archive, quel que soit son nom : une
+« Configuration seule » ne ramène que les réglages et l'état des
+modules, comme depuis la liste. Un export « Base de données » est
+refusé, tout comme la sauvegarde ordinaire d'une autre installation,
+dont les données chiffrées seraient illisibles ici : pour changer de
+serveur, utilisez une sauvegarde portable.
 
 ## Une seule restauration à la fois
 
@@ -51,10 +54,9 @@ propose pas d'autre.
 
 ## Les emplacements de stockage
 
-Une restauration ne ramène pas les **emplacements de stockage** à leur
-état d'avant : les fichiers écrits depuis la sauvegarde sont restés dans
-le dossier Drive, le partage ou le disque d'aujourd'hui. Le site garde
-donc les emplacements tels qu'ils étaient juste avant la restauration :
+Les fichiers écrits depuis la sauvegarde sont restés dans le dossier
+Drive, le partage ou le disque d'aujourd'hui. Le site garde donc les
+**emplacements de stockage** tels qu'ils étaient juste avant :
 
 - un emplacement modifié depuis la sauvegarde garde sa liaison actuelle
   (dossier, identifiants et nom) ;
@@ -62,9 +64,8 @@ donc les emplacements tels qu'ils étaient juste avant la restauration :
 - un emplacement que seule la sauvegarde connaît revient, mais sa cible
   n'a pas été vérifiée.
 
-Chacun de ces emplacements porte un avertissement sur la page des
-emplacements. Vérifiez-le, puis enregistrez-le depuis **Modifier** : le
-message disparaît. Rien n'est créé, déplacé ni supprimé dans le stockage
+Chacun porte un avertissement : vérifiez-le, puis enregistrez-le depuis
+**Modifier**. Rien n'est créé, déplacé ni supprimé dans le stockage
 lui-même.
 
 ## Ce qui reste celui d'aujourd'hui
