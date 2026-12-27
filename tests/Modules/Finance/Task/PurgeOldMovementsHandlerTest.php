@@ -137,6 +137,115 @@ class PurgeOldMovementsHandlerTest extends TestCase
         $this->assertSame($middle, $remaining[0]->fiscalYearId);
     }
 
+    /**
+     * Issue #2122, the ticket's own figures: 1000 € stated on 01/09/2014, a
+     * 100 € debit dated 01/10/2015 and attached by hand to 2014-2015. The
+     * balance the purge writes stops on 31/08/2015, so deleting that debit
+     * with its year turned 900 € back into 1000 €.
+     */
+    public function testAMovementDatedAfterItsYearsEndWaitsForTheYearOfItsDate(): void
+    {
+        [$attachedTo, $dated] = $this->twoOldYears();
+        $this->checkpointRepository->create($this->accountId, '2014-09-01', 1000.0, BalanceCheckpoint::SOURCE_MANUAL);
+        $this->createTransaction($attachedTo, '2015-01-10', -50.0);
+        $late = $this->createTransaction($attachedTo, '2015-10-01', -100.0);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertSame([$late], $this->transactionIds());
+        $this->assertSame(850.0, $this->todaysBalance());
+
+        // Its date's year next: it goes then, and is counted in the balance.
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertSame([], $this->transactionIds());
+        $this->assertSame(850.0, $this->todaysBalance());
+        $this->assertSame(
+            $this->fiscalYearRepository->findById($dated)?->endDate,
+            $this->checkpointRepository->findByAccountId($this->accountId)[0]->checkpointDate
+        );
+    }
+
+    /** It is kept with its receipt as long as the year of its date is. */
+    public function testALateMovementKeepsItsReceiptWhileTheYearOfItsDateIsKept(): void
+    {
+        $attachedTo = FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        $late = $this->createTransaction($attachedTo, date('Y-m-d', strtotime('-1 month')), -100.0);
+        $fileId = $this->fileStorage->store('receipt', 'application/pdf', 'r.pdf', 'finance/receipts', 'intendant');
+        $attachmentId = $this->attachmentRepository->create(null, $fileId, 'application/pdf', 'r.pdf', null, null, null, 1);
+        $this->transactionAttachmentRepository->associate($late, $attachmentId);
+        $this->checkpointRepository->create($this->accountId, '2014-09-01', 1000.0, BalanceCheckpoint::SOURCE_MANUAL);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertSame([$late], $this->transactionIds());
+        $this->assertNotNull($this->attachmentRepository->findById($attachmentId));
+        $this->assertSame(900.0, $this->todaysBalance());
+        // Nothing to purge: nothing written, and nothing said.
+        $this->assertCount(1, $this->checkpointRepository->findByAccountId($this->accountId));
+        $this->assertSame(0, $this->countEvents('movements_purged'));
+    }
+
+    /**
+     * A year left with only such movements is not the one to purge: the
+     * purge would stand on it every month (issue #1442).
+     */
+    public function testAYearHoldingOnlyLaterDatedMovementsDoesNotStallThePurge(): void
+    {
+        $emptied = FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        $next = FinanceTestHelper::createScoutYear($this->pdo, '2015-2016', '2015-09-01', '2016-08-31');
+        $late = $this->createTransaction($emptied, date('Y-m-d', strtotime('-1 month')), -100.0);
+        $old = $this->createTransaction($next, '2016-01-01', -20.0);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertSame([$late], $this->transactionIds());
+        $this->assertNotContains($old, $this->transactionIds());
+    }
+
+    /** The other direction is unchanged: the later year keeps it. */
+    public function testAMovementAttachedToALaterYearThanItsDateStaysWithThatYear(): void
+    {
+        [$older, $later] = $this->twoOldYears();
+        $this->checkpointRepository->create($this->accountId, '2014-09-01', 1000.0, BalanceCheckpoint::SOURCE_MANUAL);
+        $this->createTransaction($older, '2015-01-10', -50.0);
+        $early = $this->createTransaction($later, '2015-08-01', -100.0);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertSame([$early], $this->transactionIds());
+        $this->assertSame(850.0, $this->todaysBalance());
+    }
+
+    /**
+     * @return array{int, int} 2014-2015 and 2015-2016, both out of retention
+     */
+    private function twoOldYears(): array
+    {
+        return [
+            FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31'),
+            FinanceTestHelper::createScoutYear($this->pdo, '2015-2016', '2015-09-01', '2016-08-31'),
+        ];
+    }
+
+    /** @return list<int> */
+    private function transactionIds(): array
+    {
+        return array_values(array_map(
+            static fn(Transaction $transaction): int => $transaction->id,
+            $this->transactionRepository->findByAccountId($this->accountId)
+        ));
+    }
+
+    private function todaysBalance(): ?float
+    {
+        $this->balanceService->forgetAccount($this->accountId);
+        $account = $this->accountRepository->findById($this->accountId);
+        \assert($account !== null);
+
+        return $this->balanceService->getBalanceAt($account, new \DateTimeImmutable());
+    }
+
     public function testHandleDeletesTransactionsInPurgedFiscalYear(): void
     {
         $fiscalYearId = FinanceTestHelper::createScoutYear($this->pdo,'2014-2015', '2014-09-01', '2015-08-31');

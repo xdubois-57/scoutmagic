@@ -12,6 +12,20 @@ use Core\Security\EncryptionService;
 
 class TransactionRepository
 {
+    /**
+     * What the purge of the scout year ending on a given day takes: a
+     * movement dated on or before that day AND attached to that year or to
+     * an earlier one. Bound twice with the year's end date.
+     *
+     * Both halves matter. The balance the purge writes down is the one on
+     * that day, so a movement dated later must stay even when it is attached
+     * to a purged year — it is counted nowhere else (issue #2122). It goes
+     * with the year of its date. And a movement attached to a later year
+     * stays with that year, however early it is dated.
+     */
+    public const PURGEABLE = 'transaction_date <= ? AND fiscal_year_id IN '
+        . '(SELECT id FROM scout_years WHERE end_date <= ?)';
+
     public function __construct(
         private \PDO $pdo,
         private EncryptionService $encryption
@@ -216,23 +230,25 @@ class TransactionRepository
     }
 
     /**
-     * Locks every movement of one account in one fiscal year, in ascending
-     * id order — what Task\PurgeOldMovementsHandler holds, after the
-     * account's receivables, before reading what those movements paid
-     * (issue #1442). Any allocation gesture locks its movement before
-     * writing (lockForUpdate()), so one aimed at a movement being purged
-     * waits for the purge to commit and then finds it gone.
+     * Locks every movement the purge of the year ending on $periodEnd takes
+     * from one account ({@see PURGEABLE}) — what
+     * Task\PurgeOldMovementsHandler holds, after the account's receivables,
+     * before reading what those movements paid (issue #1442). Any allocation
+     * gesture locks its movement before writing (lockForUpdate()), so one
+     * aimed at a movement being purged waits for the purge to commit and
+     * then finds it gone.
      */
-    public function lockAccountFiscalYear(int $accountId, int $fiscalYearId): void
+    public function lockPurgeable(int $accountId, string $periodEnd): void
     {
         if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') {
             return;
         }
 
         $lock = $this->pdo->prepare(
-            'SELECT id FROM finance_transactions WHERE account_id = ? AND fiscal_year_id = ? ORDER BY id ASC FOR UPDATE'
+            'SELECT id FROM finance_transactions WHERE account_id = ? AND ' . self::PURGEABLE
+            . ' ORDER BY id ASC FOR UPDATE'
         );
-        $lock->execute([$accountId, $fiscalYearId]);
+        $lock->execute([$accountId, $periodEnd, $periodEnd]);
         $lock->fetchAll();
     }
 
@@ -808,22 +824,22 @@ class TransactionRepository
     /**
      * @return int[]
      */
-    public function findIdsByAccountAndFiscalYear(int $accountId, int $fiscalYearId): array
+    public function findPurgeableIds(int $accountId, string $periodEnd): array
     {
-        $stmt = $this->pdo->prepare('SELECT id FROM finance_transactions WHERE account_id = ? AND fiscal_year_id = ?');
-        $stmt->execute([$accountId, $fiscalYearId]);
+        $stmt = $this->pdo->prepare('SELECT id FROM finance_transactions WHERE account_id = ? AND ' . self::PURGEABLE);
+        $stmt->execute([$accountId, $periodEnd, $periodEnd]);
         return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
     }
 
     /**
-     * Task\PurgeOldMovementsHandler purges one complete fiscal year at a
-     * time (per account) rather than a day-based cutoff — see
-     * Repository\FiscalYearRepository::findOldestWithMovementsEndingBefore().
+     * Task\PurgeOldMovementsHandler purges one scout year at a time (per
+     * account) rather than a day-based cutoff — see
+     * Repository\FiscalYearRepository::findOldestWithPurgeableMovements().
      */
-    public function deleteByAccountAndFiscalYear(int $accountId, int $fiscalYearId): int
+    public function deletePurgeable(int $accountId, string $periodEnd): int
     {
-        $stmt = $this->pdo->prepare('DELETE FROM finance_transactions WHERE account_id = ? AND fiscal_year_id = ?');
-        $stmt->execute([$accountId, $fiscalYearId]);
+        $stmt = $this->pdo->prepare('DELETE FROM finance_transactions WHERE account_id = ? AND ' . self::PURGEABLE);
+        $stmt->execute([$accountId, $periodEnd, $periodEnd]);
         return $stmt->rowCount();
     }
 
@@ -847,7 +863,7 @@ class TransactionRepository
 
     /**
      * Those movements of one account, locked in ascending id order — the
-     * same order as lockAccountFiscalYear(), and after the account's
+     * same order as lockPurgeable(), and after the account's
      * receivables like every other path. SQLite has one writer at a time.
      *
      * @return list<int>

@@ -39,8 +39,12 @@ use Modules\Finance\Service\TreasurerScope;
  * finance_retention_years cutoff AND that still has movements (issue
  * #1442: a scout year is never deleted, so "the oldest one" alone stood
  * still on the same emptied year for ever) — rather than a day-by-day
- * cutoff, per account. For each account with movements in that fiscal
- * year:
+ * cutoff, per account. What one year's purge takes is
+ * TransactionRepository::PURGEABLE: the movements dated on or before its
+ * end and attached to it or to an earlier year. A movement attached to it
+ * but dated later waits for the year of its date (issue #2122) — the
+ * consolidated balance below stops at the year's end and would not count
+ * it. For each account with such movements:
  *
  * 1. Computes the balance as of the fiscal year's end date (before
  *    deleting anything) — this becomes a single consolidated checkpoint
@@ -129,7 +133,7 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
             $context
         );
 
-        $fiscalYear = $fiscalYearRepository->findOldestWithMovementsEndingBefore($cutoffDate);
+        $fiscalYear = $fiscalYearRepository->findOldestWithPurgeableMovements($cutoffDate);
         if ($fiscalYear !== null) {
             foreach ($accountRepository->findAllOrdered() as $account) {
                 $this->purgeAccountFiscalYear(
@@ -203,13 +207,13 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
         EncryptedFileStorageService $fileStorage,
         TaskContext $context
     ): void {
-        $transactionIds = $transactionRepository->findIdsByAccountAndFiscalYear($account->id, $fiscalYear->id);
+        $transactionIds = $transactionRepository->findPurgeableIds($account->id, $fiscalYear->endDate);
         if ($transactionIds === []) {
             return;
         }
 
-        // Every receivable of the account, then every movement of the
-        // purged year, each locked in ascending id order before anything
+        // Every receivable of the account, then every movement the
+        // purge takes, each locked in ascending id order before anything
         // is read (issue #1442, review of #1592). Without the receivables,
         // a person detaching a payment between the read of the shares and
         // their freeze would see it frozen as settled, then its movement
@@ -247,9 +251,9 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
                 $allocationRepository,
                 $allocationService
             ): array {
-                $transactionRepository->lockAccountFiscalYear($account->id, $fiscalYear->id);
+                $transactionRepository->lockPurgeable($account->id, $fiscalYear->endDate);
                 // Read again under the locks: what is purged is what is held.
-                $transactionIds = $transactionRepository->findIdsByAccountAndFiscalYear($account->id, $fiscalYear->id);
+                $transactionIds = $transactionRepository->findPurgeableIds($account->id, $fiscalYear->endDate);
 
                 // Computed before any deletion — the ledger's own opinion of
                 // the balance at the fiscal year's end, seeding continuity.
@@ -264,7 +268,7 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
                 // paid what. Same transaction as the delete, so a purge
                 // rolled back freezes nothing — the allocations are still
                 // there to say it.
-                $shares = $allocationService->sharesToFreeze($account->id, $fiscalYear->id, $lockedReceivableIds);
+                $shares = $allocationService->sharesToFreeze($account->id, $fiscalYear->endDate, $lockedReceivableIds);
                 if (array_diff_key($shares, array_flip($lockedReceivableIds)) !== []) {
                     return ['postponed' => true, 'attachments' => [], 'transactions' => 0, 'receivables' => 0];
                 }
@@ -278,7 +282,7 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
                         $share['unvouched']
                     );
                 }
-                $allocationRepository->deleteOnFiscalYear($account->id, $fiscalYear->id);
+                $allocationRepository->deletePurgeable($account->id, $fiscalYear->endDate);
 
                 $affectedAttachmentIds = [];
                 foreach ($transactionIds as $transactionId) {
@@ -291,7 +295,7 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
                     $transactionAttachmentRepository->deleteAllForTransaction($transactionId);
                 }
 
-                $deleted = $transactionRepository->deleteByAccountAndFiscalYear($account->id, $fiscalYear->id);
+                $deleted = $transactionRepository->deletePurgeable($account->id, $fiscalYear->endDate);
 
                 $checkpointRepository->deleteBeforeOrAt($account->id, $fiscalYear->endDate);
                 if ($consolidatedBalance !== null) {

@@ -200,11 +200,11 @@ class ReceivableAllocationRepositoryTest extends TestCase
 
         $this->assertSame(
             [$first => ['allocated' => 4500, 'refunded' => 500, 'unvouched' => 1500]],
-            $this->repository->sharesOnFiscalYear($this->accountId, $this->fiscalYearId)
+            $this->repository->sharesOnPurgeable($this->accountId, '2026-08-31')
         );
     }
 
-    public function testDeleteOnFiscalYearLeavesTheOtherYearsAllocations(): void
+    public function testDeletePurgeableLeavesTheLaterYearsAllocations(): void
     {
         $receivable = $this->receivable();
         $this->repository->create($this->transaction(30.0), $receivable, 3000, ReceivableAllocation::SOURCE_AUTO, null);
@@ -214,7 +214,7 @@ class ReceivableAllocationRepositoryTest extends TestCase
         );
         $kept = $this->repository->create($otherTransaction, $receivable, 1500, ReceivableAllocation::SOURCE_AUTO, null);
 
-        $this->assertSame(1, $this->repository->deleteOnFiscalYear($this->accountId, $this->fiscalYearId));
+        $this->assertSame(1, $this->repository->deletePurgeable($this->accountId, '2026-08-31'));
 
         $this->assertSame(
             [$kept],
