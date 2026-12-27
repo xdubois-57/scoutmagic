@@ -194,6 +194,32 @@ class PdfPageFingerprintsTest extends TestCase
         $this->assertNotSame($prints[0], $prints[2]);
     }
 
+    /** A font that draws its letters is known by the drawings, even under the name of a subset. */
+    public function testLettersDrawnOtherwiseMakeAnotherPage(): void
+    {
+        $page = '/Resources << /Font << /F1 %d 0 R >> >> /Contents 1000 0 R';
+        $font = '<< /Type /Font /Subtype /Type3 /BaseFont /ABCDEF+Logo /ToUnicode 1001 0 R '
+            . '/FirstChar 1 /Widths [500] /CharProcs << /a %d 0 R >> >>';
+        $prints = $this->fingerprints(
+            [sprintf($page, 1002), sprintf($page, 1003), sprintf($page, 1004)],
+            [
+                1000 => Pdf::stream('BT /F1 9 Tf <01> Tj ET'),
+                1001 => Pdf::stream("begincodespacerange <00> <FF> endcodespacerange\n"
+                    . 'beginbfchar <01> <0041> endbfchar'),
+                1002 => sprintf($font, 1005),
+                1003 => sprintf($font, 1006),
+                1004 => sprintf($font, 1007),
+                1005 => Pdf::stream('0 0 m 9 9 l S'),
+                1006 => Pdf::stream('0 0 m 9 9 l S'),
+                1007 => Pdf::stream('0 9 m 9 0 l S'),
+            ]
+        );
+
+        $this->assertNotNull($prints[0]);
+        $this->assertSame($prints[0], $prints[1]);
+        $this->assertNotSame($prints[0], $prints[2]);
+    }
+
     /** The page an annotation says it is on is not something it shows. */
     public function testThePageOfAnAnnotationDoesNotMakeAnotherPage(): void
     {
@@ -623,6 +649,22 @@ class PdfPageFingerprintsTest extends TestCase
                     1001 => Pdf::stream('/Im1 Do'),
                     1002 => $text,
                 ],
+            ],
+            // As a viewer reads it, a form all the same.
+            'a form that writes its kind in code' => [
+                '/Resources << /XObject << /Fm0 1000 0 R /Im1 1001 0 R >> >> /Contents 1002 0 R',
+                [
+                    1000 => Pdf::stream(
+                        '/Im1 Do',
+                        '/Type /XObject /Subtype /F#6Frm /BBox [0 0 9 9] /Resources << /ProcSet [/PDF] >>'
+                    ),
+                    1001 => self::image('abcd'),
+                    1002 => Pdf::stream('/Fm0 Do'),
+                ],
+            ],
+            'a drawing of no known kind' => [
+                '/Resources << /XObject << /Fm0 1000 0 R >> >> /Contents 1002 0 R',
+                [1000 => Pdf::stream('n', '/BBox [0 0 9 9]'), 1002 => Pdf::stream('/Fm0 Do')],
             ],
             'a font the page does not declare' => ['/Contents 1000 0 R', [1000 => $text]],
             'text before any font' => ['/Contents 1000 0 R', [1000 => Pdf::stream('BT (Organisme) Tj ET')]],

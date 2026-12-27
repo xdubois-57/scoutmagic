@@ -233,12 +233,23 @@ final class PdfPageFingerprints
         $digests = [];
         foreach (PdfArray::ensure($value)->value as $annotation) {
             $subtype = PdfDictionary::get($this->dictionary($annotation), 'Subtype');
-            if (!$subtype instanceof PdfName || $subtype->value !== 'Link') {
+            if ($this->name($subtype) !== 'Link') {
                 $digests[] = $this->digest($annotation);
             }
         }
 
         return implode(',', $digests);
+    }
+
+    /**
+     * A name as it reads, or nothing for what is no name: a file may write
+     * `Form` as `F#6Frm`, or keep it in an object of its own.
+     */
+    private function name(mixed $value): string
+    {
+        $value = $value instanceof PdfType ? $this->resolved($value) : null;
+
+        return $value instanceof PdfName ? PdfName::unescape($value->value) : '';
     }
 
     /** The value behind a reference, or behind a few that follow one another. */
@@ -465,13 +476,17 @@ final class PdfPageFingerprints
         if ($category === 'ExtGState' && isset($this->dictionary($resolved)->value['Font'])) {
             throw new \UnexpectedValueException('A font set by a graphics state.');
         }
-        $subtype = $category === 'XObject' && $resolved instanceof PdfStream
-            ? PdfDictionary::get($resolved->value, 'Subtype')
-            : null;
+        if ($category !== 'XObject') {
+            return $this->digest($value);
+        }
 
-        return $resolved instanceof PdfStream && $subtype instanceof PdfName && $subtype->value === 'Form'
-            ? $this->form($value, $resolved, $resources)
-            : $this->digest($value);
+        $stream = PdfStream::ensure($resolved);
+
+        return match ($this->name(PdfDictionary::get($stream->value, 'Subtype'))) {
+            'Form' => $this->form($value, $stream, $resources),
+            'Image' => $this->digest($value),
+            default => throw new \UnexpectedValueException('Neither a form nor an image.'),
+        };
     }
 
     private function form(PdfType $reference, PdfStream $form, PdfDictionary $inherited): string
@@ -533,14 +548,15 @@ final class PdfPageFingerprints
         if ($dictionary->value === []) {
             throw new \UnexpectedValueException('A font these resources do not declare.');
         }
-        $base = $this->resolved(PdfDictionary::get($dictionary, 'BaseFont'));
+        $base = $this->name(PdfDictionary::get($dictionary, 'BaseFont'));
         $table = $this->resolved(PdfDictionary::get($dictionary, 'ToUnicode'));
-        $isSubset = $base instanceof PdfName && preg_match('/^[A-Z]{6}\+/', $base->value) === 1;
+        // The letters of a Type3 font are drawings of any kind, whatever it
+        // calls itself: only these are known by the letters they write.
+        $kind = $this->name(PdfDictionary::get($dictionary, 'Subtype'));
+        $isSubset = preg_match('/^[A-Z]{6}\+/', $base) === 1
+            && in_array($kind, ['Type0', 'Type1', 'MMType1', 'TrueType'], true);
         if ($isSubset && $table instanceof PdfStream) {
-            $font = [
-                'subset ' . $this->digest(PdfDictionary::get($dictionary, 'Subtype')) . substr($base->value, 7),
-                $this->subset($dictionary, $table),
-            ];
+            $font = ['subset ' . $kind . ' ' . substr($base, 7), $this->subset($dictionary, $table)];
         } else {
             $font = [$this->digest($reference) . $this->glyphDrawings($dictionary), null];
         }
@@ -575,8 +591,7 @@ final class PdfPageFingerprints
         $descendants = $this->resolved(PdfDictionary::get($font, 'DescendantFonts'));
         if ($descendants instanceof PdfArray) {
             // Under any other encoding a code is not the number of its letter.
-            $encoding = $this->resolved(PdfDictionary::get($font, 'Encoding'));
-            if (!$encoding instanceof PdfName || $encoding->value !== 'Identity-H') {
+            if ($this->name(PdfDictionary::get($font, 'Encoding')) !== 'Identity-H') {
                 throw new \UnexpectedValueException('A font whose letters are numbered through another table.');
             }
             $descendant = $this->dictionary($descendants->value[0] ?? null);
@@ -769,9 +784,11 @@ final class PdfPageFingerprints
      */
     private function drawingOf(PdfStream $stream): string
     {
-        $subtype = $this->resolved(PdfDictionary::get($stream->value, 'Subtype'));
-        $isForm = $subtype instanceof PdfName && $subtype->value === 'Form';
-        if (!$isForm && !isset($stream->value->value['PatternType'])) {
+        // One that draws has a box to draw in, whatever else it leaves out; so
+        // has a shading, whose bytes are no commands.
+        $entries = $stream->value->value;
+        $isForm = $this->name($entries['Subtype'] ?? null) === 'Form' || isset($entries['BBox']);
+        if (isset($entries['ShadingType']) || (!$isForm && !isset($entries['PatternType']))) {
             return '';
         }
         $resources = $this->dictionary(PdfDictionary::get($stream->value, 'Resources'));
@@ -810,8 +827,8 @@ final class PdfPageFingerprints
         $digest = $this->digest($object);
         // Whether an optional layer is shown is said elsewhere in the file,
         // by the layer's own number.
-        $type = $object instanceof PdfDictionary ? PdfDictionary::get($object, 'Type') : null;
-        if ($type instanceof PdfName && in_array($type->value, ['OCG', 'OCMD'], true)) {
+        $type = $object instanceof PdfDictionary ? $this->name(PdfDictionary::get($object, 'Type')) : '';
+        if (in_array($type, ['OCG', 'OCMD'], true)) {
             $digest .= ' layer ' . $number;
         }
 
@@ -820,15 +837,12 @@ final class PdfPageFingerprints
 
     private function isPage(PdfType $value): bool
     {
-        $type = PdfDictionary::get($this->dictionary($value), 'Type');
-
-        return $type instanceof PdfName && $type->value === 'Page';
+        return $this->name(PdfDictionary::get($this->dictionary($value), 'Type')) === 'Page';
     }
 
     private function digestOfDictionary(PdfDictionary $dictionary): string
     {
-        $type = PdfDictionary::get($dictionary, 'Type');
-        $type = $type instanceof PdfName ? $type->value : '';
+        $type = $this->name(PdfDictionary::get($dictionary, 'Type'));
         if (in_array($type, ['Page', 'Pages', 'Catalog'], true)) {
             throw new \UnexpectedValueException('A drawing that refers to a page.');
         }
