@@ -34,6 +34,7 @@ final class ErrorLogConfinementTest extends TestCase
     {
         ini_set('error_log', $this->previous);
         ini_set('log_errors', '1');
+        (new \ReflectionProperty(ErrorHandler::class, 'loggingOff'))->setValue(null, false);
         exec('rm -rf ' . escapeshellarg($this->root));
     }
 
@@ -130,6 +131,18 @@ final class ErrorLogConfinementTest extends TestCase
             $this->root . '/public',
             static fn (string $target): bool => false
         ));
+        $this->assertSame('0', ini_get('log_errors'));
+
+        // …and the second register() of public/index.php keeps it off —
+        // played as a second call, so no handler is installed here.
+        $registered = new \ReflectionProperty(ErrorHandler::class, 'registered');
+        $was = $registered->getValue();
+        $registered->setValue(null, true);
+        try {
+            ErrorHandler::register(false);
+        } finally {
+            $registered->setValue(null, $was);
+        }
         $this->assertSame('0', ini_get('log_errors'));
     }
 

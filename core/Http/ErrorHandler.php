@@ -110,6 +110,14 @@ final class ErrorHandler
     private static bool $registered = false;
 
     /**
+     * Set by {@see confineErrorLog()} when no safe destination took: kept
+     * across a later register(), and honoured by this class's own
+     * error_log() calls, which `log_errors = 0` does not stop (review of
+     * PR #2132).
+     */
+    private static bool $loggingOff = false;
+
+    /**
      * The site journal, once the database is up — null before that, and
      * null for ever on an installation whose database never came up. See
      * the class docblock: null is a supported, documented state here, not
@@ -140,7 +148,7 @@ final class ErrorHandler
         // Never leak internals to the browser in production; always keep a
         // server-side log. In debug, let PHP surface detail as usual.
         ini_set('display_errors', $debug ? '1' : '0');
-        ini_set('log_errors', '1');
+        ini_set('log_errors', self::$loggingOff ? '0' : '1');
         error_reporting(E_ALL);
 
         if (self::$registered) {
@@ -213,6 +221,7 @@ final class ErrorHandler
                 return 'syslog';
             }
             ini_set('log_errors', '0');
+            self::$loggingOff = true;
 
             return null;
         }
@@ -234,6 +243,14 @@ final class ErrorHandler
      * setting the host locked, and the value is read back rather than the
      * return trusted.
      */
+    /** error_log(), unless {@see confineErrorLog()} found nowhere safe to write. */
+    private static function log(string $message): void
+    {
+        if (!self::$loggingOff) {
+            error_log($message);
+        }
+    }
+
     private static function applyErrorLog(string $target): bool
     {
         return ini_set('error_log', $target) !== false && ini_get('error_log') === $target;
@@ -293,7 +310,7 @@ final class ErrorHandler
         // into support bundles, and a host that freezes
         // zend.exception_ignore_args would make the entry points' ini_set()
         // fail in silence (issue #2020).
-        error_log(
+        self::log(
             'Uncaught ' . $e::class . ': ' . $e->getMessage()
             . ' in ' . $e->getFile() . ':' . $e->getLine()
             . "\n" . implode("\n", self::sanitizeTrace($e))
@@ -445,7 +462,7 @@ final class ErrorHandler
         // the database for more of either. Uncaught THROWABLES, which is
         // what an application fault looks like in practice, are the ones
         // this iteration makes consultable from the site.
-        error_log(
+        self::log(
             'Fatal error: ' . $error['message'] . ' in ' . $error['file'] . ':' . $error['line']
         );
 
