@@ -272,6 +272,62 @@ class PdfPageFingerprintsTest extends TestCase
         $this->assertSame($prints[0], $prints[1]);
     }
 
+    /**
+     * Images that all claim the same bytes: the length each declares runs to
+     * the end of the last one. Reading stops at the size of the file, however
+     * many there are; without that, a file of a few megabytes is hashed
+     * thousands of times over.
+     */
+    public function testStreamsLaidOverOneAnotherAreNotReadForEver(): void
+    {
+        $count = 40;
+        $filler = str_repeat('x', 100_000);
+        $tail = "\nendstream\nendobj\n";
+        $heads = [];
+        $following = strlen($filler);
+        for ($image = $count - 1; $image >= 0; $image--) {
+            $head = sprintf("<< /Type /XObject /Subtype /Image /Length %08d >>\nstream\n", $following);
+            $heads[$image] = $head;
+            $following += strlen((1000 + $image) . " 0 obj\n" . $head);
+        }
+
+        $names = '';
+        $commands = '';
+        for ($image = 0; $image < $count; $image++) {
+            $names .= '/I' . $image . ' ' . (1000 + $image) . ' 0 R ';
+            $commands .= '/I' . $image . " Do\n";
+        }
+        $pdf = Pdf::buildRaw(
+            ['/Resources << /XObject << ' . $names . '>> >> /Contents 900 0 R', '/Contents 901 0 R'],
+            [900 => Pdf::stream($commands), 901 => Pdf::stream('0 0 m 9 9 l S')]
+        );
+
+        // The overlapping objects, and a table that points inside them.
+        $table = '';
+        $body = '';
+        $start = strlen($pdf);
+        for ($image = 0; $image < $count; $image++) {
+            $table .= (1000 + $image) . " 1\n" . sprintf("%010d 00000 n \n", $start + strlen($body));
+            $body .= (1000 + $image) . " 0 obj\n" . $heads[$image];
+        }
+        $body .= $filler . $tail;
+        preg_match('/startxref\n(\d+)/', $pdf, $previous);
+        $pdf .= $body . "xref\n" . $table . "trailer\n<< /Size 1100 /Root 1 0 R /Prev " . $previous[1]
+            . " >>\nstartxref\n" . ($start + strlen($body)) . "\n%%EOF\n";
+
+        $path = (string) tempnam(sys_get_temp_dir(), 'attestations_fingerprint_');
+        file_put_contents($path, $pdf);
+        try {
+            $reader = PdfPageFingerprints::open($path);
+            $this->assertNotNull($reader);
+            $this->assertNull($reader->of(1));
+            // A page that draws no image is still read.
+            $this->assertNotNull($reader->of(2));
+        } finally {
+            @unlink($path);
+        }
+    }
+
     /** The bytes of an image written among the commands are part of the page. */
     public function testAnImageWrittenAmongTheCommandsCounts(): void
     {
@@ -306,6 +362,10 @@ class PdfPageFingerprintsTest extends TestCase
             'commands that inflate without end' => [
                 '/Contents 1000 0 R',
                 [1000 => Pdf::stream((string) gzcompress(str_repeat("0 0 m\n", 1_000_000)), '/Filter /FlateDecode')],
+            ],
+            'a few commands before megabytes of nothing' => [
+                '/Contents 1000 0 R',
+                [1000 => Pdf::stream(gzcompress('0 0 m') . str_repeat('x', 3_000_000), '/Filter /FlateDecode')],
             ],
             // Each within bounds, not together.
             'commands spread over many streams' => [

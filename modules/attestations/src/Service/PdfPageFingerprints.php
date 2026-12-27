@@ -101,7 +101,13 @@ final class PdfPageFingerprints
     /** What may still be inflated for the page being read. */
     private int $bytesLeft = 0;
 
-    private function __construct(private PdfParser $parser)
+    /**
+     * @param int $rawBytesLeft what may still be read of images, embedded
+     *                          fonts and the like: the size of the file. Each
+     *                          is read once, so only streams laid over one
+     *                          another can come to more.
+     */
+    private function __construct(private PdfParser $parser, private int $rawBytesLeft)
     {
         $this->named = new \WeakMap();
         $this->namedFonts = new \WeakMap();
@@ -116,7 +122,7 @@ final class PdfPageFingerprints
         }
 
         try {
-            return new self(new PdfParser(StreamReader::createByFile($pdfPath)));
+            return new self(new PdfParser(StreamReader::createByFile($pdfPath)), (int) filesize($pdfPath));
         } catch (\Throwable) {
             return null;
         }
@@ -194,6 +200,7 @@ final class PdfPageFingerprints
     private function commandsOf(PdfStream $stream): string
     {
         $bytes = (string) $stream->getStream();
+        $read = strlen($bytes);
         $filters = array_map(
             fn(PdfType $filter): PdfType => PdfType::resolve($filter, $this->parser),
             $this->filtersOf($stream)
@@ -210,7 +217,9 @@ final class PdfPageFingerprints
             }
             $bytes = $inflated;
         }
-        $this->bytesLeft -= strlen($bytes);
+        // As read or as inflated: a few commands may be followed by megabytes
+        // that inflate to nothing.
+        $this->bytesLeft -= max($read, strlen($bytes));
         if ($this->bytesLeft < 0) {
             throw new \UnexpectedValueException('Streams larger together than a page of commands.');
         }
@@ -549,7 +558,7 @@ final class PdfPageFingerprints
 
         return match (true) {
             $value instanceof PdfStream => 'stream ' . $this->digest($value->value, $depth)
-                . hash('sha256', (string) $value->getStream()),
+                . $this->digestOfBytes($value),
             $value instanceof PdfDictionary => $this->digestOfDictionary($value, $depth),
             $value instanceof PdfArray => '[' . implode(' ', array_map(
                 fn(mixed $item): string => $this->digest($item, $depth + 1),
@@ -562,6 +571,18 @@ final class PdfPageFingerprints
             $value instanceof PdfNull => 'null',
             default => throw new \UnexpectedValueException('A value of no known kind.'),
         };
+    }
+
+    /** The bytes of a stream that is no drawing commands, as they are written. */
+    private function digestOfBytes(PdfStream $stream): string
+    {
+        if ($this->rawBytesLeft < 0) {
+            throw new \UnexpectedValueException('Streams larger together than their file.');
+        }
+        $bytes = (string) $stream->getStream();
+        $this->rawBytesLeft -= strlen($bytes);
+
+        return hash('sha256', $bytes);
     }
 
     private function digestOfObject(int $number, int $depth): string
