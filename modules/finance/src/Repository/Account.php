@@ -35,7 +35,40 @@ final class Account
         public readonly ?string $holderName,
         public readonly string $roleMinView,
         public readonly string $status,
-        public readonly bool $isDefault = false
+        public readonly bool $isDefault = false,
+        public readonly ?string $sectionName = null
     ) {
+    }
+
+    /**
+     * What a page shows for this account: a section's default account
+     * carries the name its section has NOW (issue #2159) — its stored
+     * name was the section's name or Desk code on the day it was created
+     * and is never renamed, since the transfer category and the journal
+     * are keyed to it. Any other account, a section with no name, or a
+     * section that no longer resolves, keeps the stored name.
+     */
+    public function label(): string
+    {
+        $sectionName = trim((string) $this->sectionName);
+
+        return $this->isDefault && $this->sectionId !== null && $sectionName !== '' ? $sectionName : $this->name;
+    }
+
+    /** The same account, with the current name of its section for {@see label()}. */
+    public function withSectionName(?string $sectionName): self
+    {
+        return new self(
+            $this->id,
+            $this->name,
+            $this->accountType,
+            $this->sectionId,
+            $this->iban,
+            $this->holderName,
+            $this->roleMinView,
+            $this->status,
+            $this->isDefault,
+            $sectionName
+        );
     }
 }

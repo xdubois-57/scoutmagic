@@ -53,6 +53,14 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     public const REASON_ACCOUNT = 'Compte inconnu dans ScoutMagic';
     public const REASON_NO_MATCH = 'Aucun mouvement correspondant dans ScoutMagic';
     public const REASON_SEVERAL = 'Plusieurs mouvements correspondent';
+    public const REASON_SEVERAL_ROUNDED_MOVEMENT = 'Plusieurs mouvements correspondent, dont un au libellé arrondi '
+        . 'par un tableur : importez d\'abord de nouveau l\'extrait d\'origine de la banque, qui le répare';
+    public const REASON_SEVERAL_ROUNDED_SOURCE = 'Plusieurs mouvements correspondent et la communication du fichier '
+        . 'est arrondie par un tableur : demandez un export où elle est écrite en entier';
+    /** The reasons that leave a line ambiguous: several movements could be it. */
+    private const SEVERAL = [
+        self::REASON_SEVERAL, self::REASON_SEVERAL_ROUNDED_MOVEMENT, self::REASON_SEVERAL_ROUNDED_SOURCE,
+    ];
     public const REASON_TWIN = 'Ligne identique à une autre ligne du fichier';
     public const REASON_SHARED = 'Une autre ligne du fichier désigne le même mouvement';
     public const REASON_UNKNOWN_CATEGORY_ONLY = 'Catégorie non reprise, pas de commentaire';
@@ -263,7 +271,7 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
 
         $match = $this->match($line);
         if (is_string($match)) {
-            return $match === self::REASON_SEVERAL
+            return in_array($match, self::SEVERAL, true)
                 ? ItemVerdict::ambiguous($match)
                 : ItemVerdict::ignored($match);
         }
@@ -510,10 +518,31 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
             return self::REASON_NO_MATCH;
         }
         if (count($candidates) > 1) {
+            // A rounded communication tells nothing apart (issue #2159): the
+            // line stays unmatched, and the reason says what would match it.
+            if (self::isRounded((string) ($line['communication'] ?? ''))) {
+                return self::REASON_SEVERAL_ROUNDED_SOURCE;
+            }
+            foreach ($candidates as $candidate) {
+                if (self::isRounded($candidate->bankText)) {
+                    return self::REASON_SEVERAL_ROUNDED_MOVEMENT;
+                }
+            }
+
             return self::REASON_SEVERAL;
         }
 
         return [$candidates[0], $shifted && $candidates[0]->date !== $date];
+    }
+
+    /**
+     * « 1,03195E+11 »: what a spreadsheet leaves of a long communication, its
+     * dropped digits lost — the same reading as the finance module's import,
+     * which refuses a statement carrying one.
+     */
+    private static function isRounded(string $text): bool
+    {
+        return preg_match('/^\s*[+-]?\d+(?:[.,]\d+)?\s*[eE][+-]?\d+\s*$/', $text) === 1;
     }
 
     /**

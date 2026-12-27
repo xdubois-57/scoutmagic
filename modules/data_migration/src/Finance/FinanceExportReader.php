@@ -318,6 +318,43 @@ final class FinanceExportReader
     }
 
     /**
+     * A communication the spreadsheet stored as a number (issue #2159): its
+     * digits, never a float's « 1.03195123456E+11 », and the one or two
+     * leading zeros the number dropped when putting them back makes a valid
+     * structured communication (its mod-97 check passes, which a wrong
+     * guess does in one case in 97 only, and ten or eleven digits are left).
+     * Anything else, a text cell included, is kept exactly as written.
+     */
+    private static function communication(mixed $value, string $text): string
+    {
+        if (is_float($value) && is_finite($value) && floor($value) === $value && abs($value) < 1e15) {
+            $value = (int) $value;
+        }
+        if (!is_int($value) || $value < 0) {
+            return $text;
+        }
+
+        $digits = (string) $value;
+        $padded = str_pad($digits, 12, '0', STR_PAD_LEFT);
+        if (strlen($digits) >= 10 && strlen($digits) < 12 && self::isStructuredCommunication($padded)) {
+            return $padded;
+        }
+
+        return $digits;
+    }
+
+    /** The Belgian mod-97 rule: the last two digits are the first ten modulo 97, 97 for zero. */
+    private static function isStructuredCommunication(string $digits): bool
+    {
+        if (preg_match('/^\d{12}$/', $digits) !== 1) {
+            return false;
+        }
+        $check = ((int) substr($digits, 0, 10)) % 97;
+
+        return (int) substr($digits, 10, 2) === ($check === 0 ? 97 : $check);
+    }
+
+    /**
      * @param array<int, mixed> $cells
      * @param array<string, int> $columns
      * @return array<string, mixed>
@@ -341,7 +378,10 @@ final class FinanceExportReader
             'date' => self::date($cell(self::COLUMN_DATE)),
             'cents' => self::cents($cell(self::COLUMN_AMOUNT)),
             'counterparty' => $iban(self::COLUMN_COUNTERPARTY),
-            'communication' => $text(self::COLUMN_COMMUNICATION),
+            'communication' => self::communication(
+                $cell(self::COLUMN_COMMUNICATION),
+                $text(self::COLUMN_COMMUNICATION)
+            ),
             'category' => $text(self::COLUMN_CATEGORY),
             'comment' => $text(self::COLUMN_COMMENT),
             'unreadable' => null,

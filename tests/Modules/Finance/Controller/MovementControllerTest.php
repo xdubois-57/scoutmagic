@@ -373,6 +373,36 @@ class MovementControllerTest extends TestCase
         $this->assertStringContainsString('name="account_id"', $response->getBody());
     }
 
+    /**
+     * Issue #2159 — the « Compte » filter and the page title show a section's
+     * default account by the section's current name; the option still
+     * carries the account id, so the same movements come back.
+     */
+    public function testTheAccountFilterShowsTheSectionsNameForItsDefaultAccount(): void
+    {
+        $this->pdo->exec("INSERT INTO age_branches (desk_code, label, sort_order) VALUES ('BAL', 'Baladins', 10)");
+        $this->pdo->prepare("INSERT INTO sections (desk_code, age_branch_id, name) VALUES ('SV025B1', ?, 'Dauphins')")
+            ->execute([(int) $this->pdo->lastInsertId()]);
+        $sectionAccount = $this->accountRepository->create(
+            'SV025B1', Account::TYPE_BANK, (int) $this->pdo->lastInsertId(), null, null, 'intendant', isDefault: true
+        );
+        $this->pdo->prepare("UPDATE finance_accounts SET status = 'active' WHERE id = ?")->execute([$sectionAccount]);
+        $this->transactionRepository->create(
+            $sectionAccount, $this->fiscalYearId, 'ref-dauphins', '2026-10-01', 'Achat des Dauphins', -12.0, null, null,
+            Transaction::SOURCE_MANUAL, null
+        );
+
+        $body = $this->controller->list(
+            new Request('GET', '/finance/movements', ['account_id' => (string) $sectionAccount], [], [], []),
+            []
+        )->getBody();
+
+        $this->assertMatchesRegularExpression('#<option value="' . $sectionAccount . '"[^>]*>\s*Dauphins\s*</option>#', $body);
+        $this->assertStringContainsString('<h2 class="h5 mb-3">Dauphins</h2>', $body);
+        $this->assertStringNotContainsString('SV025B1', $body);
+        $this->assertStringContainsString('Achat des Dauphins', $body);
+    }
+
     public function testListRowsCarryCounterpartyAndExtraDetailsAsDataAttributes(): void
     {
         $id = $this->transactionRepository->create(

@@ -159,6 +159,7 @@ final class BnpParser implements BankStatementParserInterface
             $extraDetails = $this->buildExtraDetails($row, $date->format('Y-m-d'), $line);
 
             $communication = trim($row[self::COL_COMMUNICATION] ?? '');
+            self::refuseSpreadsheetRounding($communication, (string) ($row[self::COL_DETAILS] ?? ''), $line);
             $bankReference = $this->extractBankReference((string) ($row[self::COL_DETAILS] ?? ''), $communication);
             if ($bankReference === null) {
                 $unimported[] = UnimportedLine::withoutReference($accountIban, $line, $date, $amount);
@@ -183,6 +184,25 @@ final class BnpParser implements BankStatementParserInterface
         }
 
         return [$lines, $unimported];
+    }
+
+    /**
+     * A communication reading « 1,03195E+11 » was never typed by anyone:
+     * a spreadsheet opened the CSV, took the digits for a number and saved
+     * it back rounded (issue #2159). The digits it dropped are lost, so the
+     * file is refused rather than stored with a value that would match no
+     * payment — or the wrong one — and the original download from the bank
+     * is asked for. Such a file may have lost leading zeros elsewhere too.
+     */
+    private static function refuseSpreadsheetRounding(string $communication, string $details, int $line): void
+    {
+        if (SpreadsheetRounding::isRounded($communication) || SpreadsheetRounding::isRounded($details)) {
+            throw new FinanceException(
+                "Ligne {$line} : la communication est écrite comme un nombre arrondi (par exemple « 1,03195E+11 »). "
+                . 'Ce fichier a été ouvert puis enregistré par un tableur, qui a perdu des chiffres. '
+                . 'Téléchargez de nouveau l\'extrait depuis la banque et importez-le sans l\'ouvrir dans un tableur.'
+            );
+        }
     }
 
     /**

@@ -146,7 +146,7 @@ class DashboardController extends AbstractController
             // shows without changing its URL structure (?account_id={id})
             // — the breadcrumb's own segment must reflect the current
             // selection, same as the section/calendar pickers elsewhere.
-            'breadcrumb_current' => 'Finances · ' . $account->name,
+            'breadcrumb_current' => 'Finances · ' . $account->label(),
         ]);
     }
 

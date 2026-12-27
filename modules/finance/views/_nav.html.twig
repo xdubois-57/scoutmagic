@@ -43,7 +43,7 @@
     {% for account in accounts %}
         {% set finance_account_items = finance_account_items|merge([{
             id: account.id,
-            label: account.name,
+            label: account.label,
             selected: selected_account is defined and selected_account and account.id == selected_account.id,
         }]) %}
     {% endfor %}

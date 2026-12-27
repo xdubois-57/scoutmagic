@@ -33,6 +33,8 @@ Chaque ligne cherche le mouvement du même compte, du même montant et de la mê
 
 - « Aucun mouvement correspondant dans ScoutMagic » : l'extrait n'est peut-être pas importé ; sinon comparez le compte, le montant (avec son signe) et la date à ceux du mouvement ;
 - « Plusieurs mouvements correspondent » ou « Une autre ligne du fichier désigne le même mouvement » : rien n'est appliqué, complétez ce mouvement à la main dans Finances › Mouvements ;
+- « … dont un au libellé arrondi par un tableur » : importez de nouveau l'extrait d'origine de la banque, qui répare le libellé, puis redéposez le fichier ;
+- « … la communication du fichier est arrondie par un tableur » : demandez un export où elle est écrite en entier ;
 - « Mouvement non finalisé sur l'ancien site » : la ligne de séquence 0.
 
 ## Les catégories créées

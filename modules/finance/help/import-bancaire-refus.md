@@ -46,6 +46,10 @@ related: importer-extraits, import-bancaire-lignes
   1,234 € comme 1 234 €, et un « 31/02 » n'existe pas. Si la ligne vient
   telle quelle de la banque, exportez le fichier à nouveau sans l'ouvrir dans
   un tableur, qui réécrit souvent montants et dates.
+- **Une communication écrite comme un nombre arrondi**, par exemple
+  `1,03195E+11` : un tableur a ouvert puis réenregistré le fichier, et les
+  chiffres perdus ne se retrouvent pas. Téléchargez de nouveau l'extrait depuis
+  la banque et importez-le sans l'ouvrir.
 
 Dans tous ces cas, **rien n'est importé**, sur aucun compte : un
 fichier entre en entier ou pas du tout.

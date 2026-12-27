@@ -538,6 +538,53 @@ class BnpParserTest extends TestCase
         }
     }
 
+    /**
+     * Issue #2159 — a communication of digits is text in the bank's CSV, and
+     * stays exactly that: twelve digits bare, leading zeros included, a long
+     * number never turned into a float.
+     */
+    public function testANumericCommunicationIsKeptAsWrittenLeadingZerosIncluded(): void
+    {
+        $path = $this->writeCsv([
+            ['2026-', '01/09/2026', '01/09/2026', '10,00', 'EUR', 'BE00000000000001', 'Virement', '', '', '012345678901',
+             'REFERENCE BANQUE : 1', 'Accepté', ''],
+            ['2026-', '02/09/2026', '02/09/2026', '10,00', 'EUR', 'BE00000000000001', 'Virement', '', '', '103195123456789012',
+             'REFERENCE BANQUE : 2', 'Accepté', ''],
+        ]);
+
+        $lines = (new BnpParser())->parse($path);
+        unlink($path);
+
+        $this->assertSame('012345678901', $lines[0]->label);
+        $this->assertSame('103195123456789012', $lines[1]->label);
+    }
+
+    /**
+     * Issue #2159 — « 1,03195E+11 » is what a spreadsheet leaves of a
+     * communication after rounding it: the digits are lost, so the file is
+     * refused whole, its line named, and the bank's original is asked for.
+     */
+    public function testACommunicationRoundedByASpreadsheetRefusesTheFile(): void
+    {
+        foreach (['1,03195E+11', '1.03195e+011', '-2E+5'] as $rounded) {
+            $path = $this->writeCsv([
+                ['2026-', '01/09/2026', '01/09/2026', '10,00', 'EUR', 'BE00000000000001', 'Virement', '', '', 'Bon',
+                 'REFERENCE BANQUE : 1', 'Accepté', ''],
+                ['2026-', '02/09/2026', '02/09/2026', '10,00', 'EUR', 'BE00000000000001', 'Virement', '', '', $rounded,
+                 'REFERENCE BANQUE : 2', 'Accepté', ''],
+            ]);
+            try {
+                (new BnpParser())->parse($path);
+                $this->fail($rounded . ' was imported');
+            } catch (FinanceException $e) {
+                $this->assertStringStartsWith('Ligne 3 : la communication est écrite comme un nombre arrondi', $e->getMessage());
+                $this->assertStringContainsString('Téléchargez de nouveau l\'extrait depuis la banque', $e->getMessage());
+            } finally {
+                unlink($path);
+            }
+        }
+    }
+
     /** A day written without its leading zero is still that day. */
     public function testADayWithoutItsLeadingZeroIsStillRead(): void
     {

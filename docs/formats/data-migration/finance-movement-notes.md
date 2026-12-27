@@ -53,7 +53,7 @@ ce fichier.
 | `Commentaires` | l'une des deux | Le commentaire libre, 5 000 caractères au plus. `Commentaire` est aussi reconnu. |
 | `Séquence` | non | La référence de la ligne sur l'ancien site. `0` désigne un mouvement **non finalisé**, qui peut encore changer : la ligne est ignorée. |
 | `Contrepartie` | non | L'IBAN de l'autre partie : il départage deux mouvements du même jour et du même montant. |
-| `Communication` | non | La communication du virement, structurée (`+++100/0000/00101+++`) ou libre : elle départage ensuite. |
+| `Communication` | non | La communication du virement, structurée (`+++100/0000/00101+++`) ou libre : elle départage ensuite. Une cellule numérique est lue comme ses chiffres ; le ou les deux zéros initiaux qu'un nombre perd sont remis quand ils donnent une communication structurée valide. |
 
 Une colonne obligatoire absente, ou une colonne nommée deux fois, fait
 **refuser le fichier entier**, avant toute écriture, avec le nom de la
@@ -114,6 +114,8 @@ Une ligne désigne le mouvement de ScoutMagic :
 | Aucun compte du site ne porte cet IBAN | Ignorée : « Compte inconnu dans ScoutMagic » |
 | Aucun mouvement | Ignorée : « Aucun mouvement correspondant dans ScoutMagic » |
 | Plusieurs mouvements, que rien ne départage | Ambiguë : « Plusieurs mouvements correspondent ». Rien n'est écrit |
+| Plusieurs mouvements, dont un au libellé qu'un tableur a arrondi (`1,03195E+11`) | Ambiguë : « … dont un au libellé arrondi par un tableur ». Réimporter l'extrait d'origine de la banque le répare |
+| Plusieurs mouvements, et la `Communication` du fichier est arrondie | Ambiguë : « … la communication du fichier est arrondie par un tableur ». Rien n'est deviné |
 | Une autre ligne du fichier a le même compte, la même date, le même montant, la même contrepartie et la même communication | Ambiguës toutes les deux : « Ligne identique à une autre ligne du fichier ». Rien n'est écrit |
 | Deux lignes du fichier, même différentes, retrouvent le même mouvement | Ambiguës toutes les deux : « Une autre ligne du fichier désigne le même mouvement ». Rien n'est écrit |
 | `Séquence` vaut `0` | Ignorée : « Mouvement non finalisé sur l'ancien site » |

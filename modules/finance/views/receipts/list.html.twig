@@ -20,7 +20,7 @@
        compte » dialog must offer exactly the same places, or a receipt
        could be sent somewhere the page cannot then show it. #}
     {% set account_options = accounts|default([])|map(account => {
-        value: account.id, label: account.name,
+        value: account.id, label: account.label,
         selected: selected_account and account.id == selected_account.id,
     }) %}
     {% if may_sort_the_pile|default(false) %}
@@ -176,7 +176,7 @@
         } only %}
     {% else %}
     {% if selected_account %}
-        <h2 class="h5 mb-3">{{ selected_account.name }}</h2>
+        <h2 class="h5 mb-3">{{ selected_account.label }}</h2>
     {% else %}
         <h2 class="h5 mb-1">Compte inconnu</h2>
         <p class="text-body-secondary small mb-3">

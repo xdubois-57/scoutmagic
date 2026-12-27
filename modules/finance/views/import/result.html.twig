@@ -94,6 +94,26 @@
                         {% endfor %}
                     </p>
                 {% endif %}
+                {% if outcome.labelsRepaired > 0 %}
+                    <p class="small text-body-secondary mb-2">
+                        {% if outcome.labelsRepaired == 1 %}
+                            1 ligne déjà présente avait un libellé arrondi par un tableur : il a été remplacé par celui de la banque.
+                        {% else %}
+                            {{ outcome.labelsRepaired }} lignes déjà présentes avaient un libellé arrondi par un tableur : il a été remplacé par celui de la banque.
+                        {% endif %}
+                        Catégories, commentaires, reçus et créances n'ont pas changé.
+                    </p>
+                {% endif %}
+                {% if outcome.labelsToCheck > 0 %}
+                    <div class="alert alert-warning mb-2">
+                        {% if outcome.labelsToCheck == 1 %}
+                            1 ligne déjà présente garde un libellé arrondi par un tableur : celui du fichier ne lui correspond pas.
+                        {% else %}
+                            {{ outcome.labelsToCheck }} lignes déjà présentes gardent un libellé arrondi par un tableur : celui du fichier ne leur correspond pas.
+                        {% endif %}
+                        Vérifiez-les dans les mouvements, sans rien réparer à la main.
+                    </div>
+                {% endif %}
                 {% if outcome.balanceDiscrepancy is not null %}
                     <div class="alert alert-warning mb-2">
                         Écart détecté entre le solde fourni et le solde calculé à partir du dernier solde de référence et des mouvements :

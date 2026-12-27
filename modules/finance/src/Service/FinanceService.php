@@ -123,11 +123,42 @@ class FinanceService
      */
     public function getAccountsForUser(Role $role): array
     {
-        return array_values(array_filter(
+        return $this->withSectionNames(array_values(array_filter(
             $this->accountRepository->findAllOrdered(),
             fn(Account $account) => $account->status === Account::STATUS_ACTIVE
                 && $this->isAccountVisibleTo($account, $role)
-        ));
+        )));
+    }
+
+    /**
+     * Gives each section's default account the name its section has now,
+     * read in one query, for {@see Account::label()} (issue #2159). The
+     * stored name is left as it is: only what a page shows follows the
+     * section.
+     *
+     * @param  Account[] $accounts
+     * @return Account[]
+     */
+    public function withSectionNames(array $accounts): array
+    {
+        $sectionIds = [];
+        foreach ($accounts as $account) {
+            if ($account->isDefault && $account->sectionId !== null) {
+                $sectionIds[] = $account->sectionId;
+            }
+        }
+        if ($sectionIds === []) {
+            return $accounts;
+        }
+
+        $sections = $this->sectionService->findByIds($sectionIds);
+
+        return array_map(
+            static fn(Account $account): Account => $account->isDefault && $account->sectionId !== null
+                ? $account->withSectionName($sections[$account->sectionId]['name'] ?? null)
+                : $account,
+            $accounts
+        );
     }
 
     /**
@@ -166,7 +197,7 @@ class FinanceService
      */
     public function getAllAccountsForConfig(): array
     {
-        return $this->accountRepository->findAllOrdered();
+        return $this->withSectionNames($this->accountRepository->findAllOrdered());
     }
 
     public function getAccount(int $id): ?Account
