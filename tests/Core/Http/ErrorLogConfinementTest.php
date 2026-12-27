@@ -23,6 +23,7 @@ final class ErrorLogConfinementTest extends TestCase
     protected function setUp(): void
     {
         $this->previous = (string) ini_get('error_log');
+        ini_set('log_errors', '1');
         $this->root = sys_get_temp_dir() . '/errorlog-' . bin2hex(random_bytes(4));
         mkdir($this->root . '/public', 0777, true);
         mkdir($this->root . '/storage', 0777, true);
@@ -160,5 +161,31 @@ final class ErrorLogConfinementTest extends TestCase
             static fn (string $target): bool => false
         ));
         $this->assertSame('error_log', ini_get('error_log'));
+        $this->assertSame('1', ini_get('log_errors'), 'a refused name keeps logging');
+    }
+
+    /**
+     * Locked on a served file the rules do not refuse: anyone could read it,
+     * so logging goes off for the request (review of PR #2132).
+     */
+    public function testALockedNameTheRulesDoNotRefuseSwitchesLoggingOff(): void
+    {
+        ini_set('error_log', $this->root . '/public/php_errors.txt');
+
+        $this->assertNull(ErrorHandler::confineErrorLog(
+            $this->root,
+            $this->root . '/public',
+            static fn (string $target): bool => false
+        ));
+        $this->assertSame('0', ini_get('log_errors'));
+    }
+
+    /** A dotfile is refused by both `.htaccess` files too: it is kept. */
+    public function testALockedDotfileKeepsLogging(): void
+    {
+        ini_set('error_log', $this->root . '/public/.php_errors');
+
+        ErrorHandler::confineErrorLog($this->root, $this->root . '/public', static fn (string $target): bool => false);
+        $this->assertSame('1', ini_get('log_errors'));
     }
 }

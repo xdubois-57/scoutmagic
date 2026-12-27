@@ -166,6 +166,16 @@ class HtaccessDenyRulesTest extends TestCase
         $this->assertSame(RootHtaccessUpgrader::CURRENT, RootHtaccessUpgrader::upgrade($this->root));
     }
 
+    /**
+     * ErrorHandler keeps a locked log only under a name these rules refuse,
+     * so its copy of the pattern must not drift from theirs.
+     */
+    public function testTheErrorHandlerReadsTheSamePattern(): void
+    {
+        preg_match('/<FilesMatch "([^"]+)">/', RootHtaccessUpgrader::DENY_BLOCK, $m);
+        $this->assertSame($m[1] ?? null, \Core\Http\ErrorHandler::REFUSED_FILE_NAMES);
+    }
+
     /** The `<FilesMatch>` pattern, as PCRE, out of the upgrader's block. */
     private static function pattern(): string
     {

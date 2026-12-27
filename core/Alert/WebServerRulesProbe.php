@@ -161,12 +161,14 @@ class WebServerRulesProbe
             // standing alert would clear on a check that proved nothing
             // (review of PR #2132). A confirmed exposure is reported anyway.
             if ($exposed === [] && $untested !== []) {
+                $names = array_map(
+                    static fn (string $id): string => self::WITNESS_LABELS[$id] ?? $id,
+                    $untested
+                );
+
                 return self::impossible(
                     'certains fichiers témoins n\'ont pas pu être écrits ou n\'ont pas reçu de réponse ('
-                    . implode(', ', array_map(
-                        static fn (string $id): string => self::WITNESS_LABELS[$id] ?? $id,
-                        $untested
-                    )) . ')'
+                    . implode(', ', $names) . ')'
                 );
             }
 

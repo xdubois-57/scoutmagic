@@ -137,6 +137,12 @@ final class ErrorHandler
     public const PHP_ERROR_LOG = 'php-errors.log';
 
     /**
+     * The `<FilesMatch>` pattern of both `.htaccess` files, as PCRE — kept
+     * identical to them by `Tests\Bootstrap\HtaccessDenyRulesTest`.
+     */
+    public const REFUSED_FILE_NAMES = '(?i)^(error_log|.*\.(key|enc|sql|log|sqlite3?|db|bak|swp))$';
+
+    /**
      * Arm the handler. Safe to call twice: the first call (before config
      * exists) installs the production-safe defaults; the second, once
      * AppConfig::isDebug() is known, only adjusts the debug flag.
@@ -229,9 +235,17 @@ final class ErrorHandler
         $target = $directory . '/' . self::PHP_ERROR_LOG;
         if (!($apply ?? self::applyErrorLog(...))($target)) {
             // Locked by the host (`php_admin_value`, a PHP-FPM pool): its
-            // file stays where it is, and nothing claims it moved. The usual
-            // name is refused by both `.htaccess` files and asked for by the
-            // daily self-check; a locked name of another kind is not.
+            // file stays where it is, and nothing claims it moved. A name
+            // both `.htaccess` files refuse — the usual `error_log` — is
+            // kept, and asked for by the daily self-check; any other name
+            // in the served area would be read by anyone, so logging goes
+            // off, as when nothing under storage/ could be made (review of
+            // PR #2132).
+            if ($current !== '' && !self::refusedByTheRules($current)) {
+                ini_set('log_errors', '0');
+                self::$loggingOff = true;
+            }
+
             return null;
         }
 
@@ -243,6 +257,17 @@ final class ErrorHandler
      * setting the host locked, and the value is read back rather than the
      * return trusted.
      */
+    /**
+     * Whether both `.htaccess` files refuse this file name: a dotfile, or
+     * {@see self::REFUSED_FILE_NAMES}.
+     */
+    private static function refusedByTheRules(string $path): bool
+    {
+        $name = basename($path);
+
+        return str_starts_with($name, '.') || preg_match('/' . self::REFUSED_FILE_NAMES . '/', $name) === 1;
+    }
+
     /** error_log(), unless {@see confineErrorLog()} found nowhere safe to write. */
     private static function log(string $message): void
     {
