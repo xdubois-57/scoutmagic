@@ -251,6 +251,34 @@ class PdfPageFingerprintsTest extends TestCase
         $this->assertNotSame($prints[0], $prints[4]);
     }
 
+    /**
+     * Many fonts on one page, each naming every code in a single range, as
+     * dompdf writes them: read as ranges, whatever they cover.
+     */
+    public function testManyFontsNamingEveryCodeTakeLittleMemory(): void
+    {
+        $names = '';
+        $commands = '';
+        $objects = [];
+        for ($font = 0; $font < 60; $font++) {
+            $names .= '/F' . $font . ' ' . (1000 + $font) . ' 0 R ';
+            $commands .= '/F' . $font . ' 9 Tf <0041> Tj ';
+            $objects[1000 + $font] = '<< /Type /Font /Subtype /Type0 /BaseFont /ABCDEF+Arial' . $font
+                . ' /Encoding /Identity-H /DescendantFonts [<< /DW 1000 /W [0 65535 500] >>] /ToUnicode '
+                . (1100 + $font) . ' 0 R >>';
+            $objects[1100 + $font] = Pdf::stream("begincodespacerange <0000> <FFFF> endcodespacerange\n"
+                . 'beginbfrange <0000> <FFFF> <0000> endbfrange');
+        }
+        $objects[1500] = Pdf::stream('BT ' . $commands . 'ET');
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+
+        $prints = $this->fingerprints(['/Resources << /Font << ' . $names . '>> >> /Contents 1500 0 R'], $objects);
+
+        $this->assertNotNull($prints[0]);
+        $this->assertLessThan(16 * 1024 * 1024, memory_get_peak_usage() - $before);
+    }
+
     /** Two-byte codes and ranges, the usual shape of an embedded font. */
     public function testRangesOfTwoByteCodesAreRead(): void
     {
@@ -268,7 +296,7 @@ class PdfPageFingerprintsTest extends TestCase
                 1000 => $font('ABCDEF', 1001, '1 [500 600 500]'),
                 1001 => $table('<0001> <0003> <0041>'),
                 1002 => Pdf::stream('BT /F1 11 Tf <000100020003> Tj ET'),
-                1010 => $font('GHIJKL', 1011, '7 9 500 8 [600]'),
+                1010 => $font('GHIJKL', 1011, '7 7 500 8 [600 500]'),
                 1020 => $font('GHIJKL', 1011, '7 9 500'),
                 1011 => $table('<0007> <0009> [<0043> <0042> <0041>]'),
                 1012 => Pdf::stream('BT /F1 11 Tf <000900080007> Tj ET'),
@@ -382,17 +410,34 @@ class PdfPageFingerprintsTest extends TestCase
                 '/Contents [1000 0 R 1000 0 R 1000 0 R 1000 0 R]',
                 [1000 => Pdf::stream((string) gzcompress(str_repeat("0 0 m\n", 100_000)), '/Filter /FlateDecode')],
             ],
-            'a font table that never ends' => [
+            'a code with two letters' => [
                 $font,
                 [
                     1000 => $subset,
                     1001 => Pdf::stream(
                         (string) gzcompress("begincodespacerange <0000> <FFFF> endcodespacerange\nbeginbfrange\n"
-                            . str_repeat("<0000> <FFFF> <0041>\n", 50_000) . 'endbfrange'),
+                            . "<0000> <FFFF> <0041>\n<0001> <0001> <0042>\n" . 'endbfrange'),
                         '/Filter /FlateDecode'
                     ),
                     1002 => $text,
                 ],
+            ],
+            'a font table larger than any font' => [
+                $font,
+                [
+                    1000 => $subset,
+                    1001 => Pdf::stream((string) gzcompress("begincodespacerange <00> <FF> endcodespacerange\n"
+                        . "beginbfchar <01> <0041> endbfchar\n" . str_repeat('%', 300_000)), '/Filter /FlateDecode'),
+                    1002 => $text,
+                ],
+            ],
+            'operands without end' => [
+                '/Contents 1000 0 R',
+                [1000 => Pdf::stream(str_repeat('0 ', 2_000) . 'm')],
+            ],
+            'a text without end' => [
+                $font,
+                [1000 => self::HELVETICA, 1002 => Pdf::stream('BT /F1 9 Tf (' . str_repeat('a', 70_000) . ') Tj ET')],
             ],
             'a letter the font does not name' => [
                 $font,
@@ -406,12 +451,12 @@ class PdfPageFingerprintsTest extends TestCase
                     1002 => $text,
                 ],
             ],
-            'widths without end' => [
+            'a letter with two widths' => [
                 $font,
                 [
                     1000 => str_replace(
                         '/Subtype',
-                        '/DescendantFonts [<< /W [0 999999999 500] >>] /Encoding /Identity-H /Subtype',
+                        '/DescendantFonts [<< /W [0 9 500 1 [600]] >>] /Encoding /Identity-H /Subtype',
                         $subset
                     ),
                     1001 => self::subsetTable(['01' => '0041']),

@@ -61,8 +61,19 @@ final class PdfPageFingerprints
 
     private const MAX_DEPTH = 40;
 
-    /** How many codes a font's table may name: those of two bytes, twice over. */
-    private const MAX_CODES = 0x20000;
+    /**
+     * What the letter tables of a page's fonts may weigh together. Read
+     * entry by entry, they take many times their size in memory; a font of
+     * one document has a table of a few kilobytes.
+     */
+    private const MAX_TABLE_BYTES = 256 * 1024;
+
+    /** How many operands one command may be given, and how long one text may be. */
+    private const MAX_OPERANDS = 1024;
+    private const MAX_TEXT_BYTES = 0xFFFF;
+
+    /** How many widths the fonts of a page may list one by one, together. */
+    private const MAX_WIDTHS = 0x20000;
 
     /** Keys that say where an object sits or when it changed, not what it shows. */
     private const BOOKKEEPING = [
@@ -84,7 +95,7 @@ final class PdfPageFingerprints
     /** @var array<int, string> object number => digest of a form drawn with its own resources */
     private array $forms = [];
 
-    /** @var array<int, array{0: string, 1: array<string, string>|null, 2: int}> object number => font */
+    /** @var array<int, array{0: string, 1: PdfSubsetFont|null}> object number => font */
     private array $fonts = [];
 
     /**
@@ -96,11 +107,17 @@ final class PdfPageFingerprints
      */
     private \WeakMap $named;
 
-    /** @var \WeakMap<PdfDictionary, array<string, array{0: string, 1: array<string, string>|null, 2: int}>> */
+    /** @var \WeakMap<PdfDictionary, array<string, array{0: string, 1: PdfSubsetFont|null}>> */
     private \WeakMap $namedFonts;
 
     /** What may still be inflated for the page being read. */
     private int $bytesLeft = 0;
+
+    /** What may still be read of its fonts' letter tables. */
+    private int $tableBytesLeft = 0;
+
+    /** How many widths may still be read for it. */
+    private int $widthsLeft = 0;
 
     /**
      * @param int $rawBytesLeft what may still be read of images, embedded
@@ -134,7 +151,11 @@ final class PdfPageFingerprints
     {
         // An object left half read by a page that failed is no cycle.
         $this->digests = array_filter($this->digests, is_string(...));
+        // Fonts are the one thing kept whole: for a page, not for the file.
+        $this->fonts = [];
         $this->bytesLeft = self::MAX_CONTENT_BYTES;
+        $this->tableBytesLeft = self::MAX_TABLE_BYTES;
+        $this->widthsLeft = self::MAX_WIDTHS;
 
         try {
             return $this->read($page);
@@ -263,6 +284,9 @@ final class PdfPageFingerprints
         while (($value = $parser->readValue()) !== false) {
             if (!$value instanceof PdfToken) {
                 $operands[] = $value;
+                if (count($operands) > self::MAX_OPERANDS) {
+                    throw new \UnexpectedValueException('More operands than a command takes.');
+                }
                 continue;
             }
 
@@ -285,7 +309,7 @@ final class PdfPageFingerprints
 
     /**
      * @param list<PdfType>                                                $operands
-     * @param array{0: string, 1: array<string, string>|null, 2: int}|null $font
+     * @param array{0: string, 1: PdfSubsetFont|null}|null $font
      *
      * @return list<string>
      */
@@ -314,7 +338,7 @@ final class PdfPageFingerprints
         return $written;
     }
 
-    /** @param array{0: string, 1: array<string, string>|null, 2: int}|null $font */
+    /** @param array{0: string, 1: PdfSubsetFont|null}|null $font */
     private function resource(
         string $category,
         PdfName $name,
@@ -389,7 +413,7 @@ final class PdfPageFingerprints
         return $digest;
     }
 
-    /** @return array{0: string, 1: array<string, string>|null, 2: int} */
+    /** @return array{0: string, 1: PdfSubsetFont|null} */
     private function namedFont(PdfName $name, PdfDictionary $resources): array
     {
         $known = $this->namedFonts[$resources] ?? [];
@@ -404,10 +428,10 @@ final class PdfPageFingerprints
 
     /**
      * A font as a text command uses it: its digest, and — for the subset of
-     * an embedded font, which differs from one document to the next — the
-     * letter behind each code and the length of a code.
+     * an embedded font, which differs from one document to the next — what
+     * its codes write.
      *
-     * @return array{0: string, 1: array<string, string>|null, 2: int}
+     * @return array{0: string, 1: PdfSubsetFont|null}
      */
     private function font(PdfName $name, PdfDictionary $resources): array
     {
@@ -423,18 +447,12 @@ final class PdfPageFingerprints
         $table = PdfType::resolve(PdfDictionary::get($dictionary, 'ToUnicode'), $this->parser);
         $isSubset = $base instanceof PdfName && preg_match('/^[A-Z]{6}\+/', $base->value) === 1;
         if ($isSubset && $table instanceof PdfStream) {
-            [$letters, $length] = self::letters($this->commandsOf($table));
-            $widths = $this->widths($dictionary);
-            foreach ($letters as $code => $letter) {
-                $letters[$code] = $letter . '/' . ($widths[(int) hexdec((string) $code)] ?? $widths['']);
-            }
             $font = [
                 'subset ' . $this->digest(PdfDictionary::get($dictionary, 'Subtype')) . substr($base->value, 7),
-                $letters,
-                $length,
+                $this->subset($dictionary, $table),
             ];
         } else {
-            $font = [$this->digest($reference), null, 1];
+            $font = [$this->digest($reference), null];
         }
         if ($number !== null) {
             $this->fonts[$number] = $font;
@@ -443,62 +461,80 @@ final class PdfPageFingerprints
         return $font;
     }
 
-    /**
-     * How far each code of a font moves the text along, and under '' how far
-     * the codes it does not list do.
-     *
-     * @return array<int|string, string>
-     */
-    private function widths(PdfDictionary $font): array
+    private function subset(PdfDictionary $font, PdfStream $table): PdfSubsetFont
     {
+        $commands = $this->commandsOf($table);
+        $this->tableBytesLeft -= strlen($commands);
+        if ($this->tableBytesLeft < 0) {
+            throw new \UnexpectedValueException('Letter tables larger together than the fonts of a page.');
+        }
+
         $descendants = PdfType::resolve(PdfDictionary::get($font, 'DescendantFonts'), $this->parser);
-        if (!$descendants instanceof PdfArray) {
-            $descriptor = $this->dictionary(PdfDictionary::get($font, 'FontDescriptor'));
-            $first = PdfType::resolve(PdfDictionary::get($font, 'FirstChar'), $this->parser);
-            $first = $first instanceof PdfNumeric ? (int) $first->value : 0;
-            $widths = ['' => $this->digest(PdfDictionary::get($descriptor, 'MissingWidth'))];
-            foreach ($this->items(PdfDictionary::get($font, 'Widths')) as $index => $width) {
-                $widths[$first + $index] = $this->digest($width);
+        if ($descendants instanceof PdfArray) {
+            // Under any other encoding a code is not the number of its letter.
+            $encoding = PdfType::resolve(PdfDictionary::get($font, 'Encoding'), $this->parser);
+            if (!$encoding instanceof PdfName || $encoding->value !== 'Identity-H') {
+                throw new \UnexpectedValueException('A font whose letters are numbered through another table.');
             }
-
-            return $widths;
+            $descendant = $this->dictionary($descendants->value[0] ?? null);
+            $widths = $this->widthsByNumber($this->items(PdfDictionary::get($descendant, 'W')));
+            $default = PdfDictionary::get($descendant, 'DW');
+        } else {
+            $first = PdfType::resolve(PdfDictionary::get($font, 'FirstChar'), $this->parser);
+            $widths = new PdfCodeRanges();
+            $this->addWidths(
+                $widths,
+                $first instanceof PdfNumeric ? (int) $first->value : 0,
+                $this->items(PdfDictionary::get($font, 'Widths'))
+            );
+            $descriptor = $this->dictionary(PdfDictionary::get($font, 'FontDescriptor'));
+            $default = PdfDictionary::get($descriptor, 'MissingWidth');
         }
 
-        // Under any other encoding a code is not the number of its letter.
-        $encoding = PdfType::resolve(PdfDictionary::get($font, 'Encoding'), $this->parser);
-        if (!$encoding instanceof PdfName || $encoding->value !== 'Identity-H') {
-            throw new \UnexpectedValueException('A font whose letters are numbered through another table.');
-        }
+        $letters = self::letters($commands);
 
-        $descendant = $this->dictionary($descendants->value[0] ?? null);
-        $widths = ['' => $this->digest(PdfDictionary::get($descendant, 'DW'))];
-        // « 5 [500 600] » gives 5 and 6 their widths, « 5 9 500 » all from 5 to 9.
-        $items = $this->items(PdfDictionary::get($descendant, 'W'));
-        $codes = 0;
+        return new PdfSubsetFont($letters, self::codeLength($commands), $widths, $this->digest($default));
+    }
+
+    /**
+     * « 5 [500 600] » gives 5 and 6 their widths, « 5 9 500 » all from 5 to 9.
+     *
+     * @param list<PdfType> $items
+     */
+    private function widthsByNumber(array $items): PdfCodeRanges
+    {
+        $widths = new PdfCodeRanges();
         for ($index = 0; $index + 1 < count($items);) {
-            $from = (int) PdfNumeric::ensure(PdfType::resolve($items[$index], $this->parser))->value;
+            $first = (int) PdfNumeric::ensure(PdfType::resolve($items[$index], $this->parser))->value;
             $next = PdfType::resolve($items[$index + 1], $this->parser);
             if ($next instanceof PdfArray) {
-                foreach (array_values($next->value) as $offset => $width) {
-                    $widths[$from + $offset] = $this->digest($width);
-                }
-                $codes += count($next->value);
+                $this->addWidths($widths, $first, array_values($next->value));
                 $index += 2;
             } else {
-                $to = (int) PdfNumeric::ensure($next)->value;
-                $codes += max(0, $to - $from) + 1;
+                $this->countWidths(1);
                 $width = $this->digest($items[$index + 2] ?? new PdfNull());
-                for ($code = $from; $code <= $to && $codes <= self::MAX_CODES; $code++) {
-                    $widths[$code] = $width;
-                }
+                $widths->add($first, (int) PdfNumeric::ensure($next)->value, $width);
                 $index += 3;
-            }
-            if ($codes > self::MAX_CODES) {
-                throw new \UnexpectedValueException('More widths than a font has letters.');
             }
         }
 
         return $widths;
+    }
+
+    /** @param list<PdfType> $listed */
+    private function addWidths(PdfCodeRanges $widths, int $first, array $listed): void
+    {
+        $this->countWidths(count($listed));
+        $digests = array_map(fn(PdfType $width): string => $this->digest($width), $listed);
+        $widths->add($first, $first + count($listed) - 1, $digests);
+    }
+
+    private function countWidths(int $count): void
+    {
+        $this->widthsLeft -= $count;
+        if ($this->widthsLeft < 0) {
+            throw new \UnexpectedValueException('More widths than the fonts of a page have.');
+        }
     }
 
     /** @return list<PdfType> */
@@ -509,27 +545,27 @@ final class PdfPageFingerprints
         return $value instanceof PdfArray ? array_values($value->value) : [];
     }
 
-    /**
-     * A ToUnicode table: the letters (UTF-16, in hexadecimal) behind each
-     * code (in hexadecimal), and how many bytes a code takes.
-     *
-     * @return array{0: array<string, string>, 1: int}
-     */
-    private static function letters(string $table): array
+    /** How many bytes a code takes, as a ToUnicode table declares it. */
+    private static function codeLength(string $table): int
     {
         preg_match_all('/begincodespacerange(.*?)endcodespacerange/s', $table, $spaces);
         preg_match_all('/<\s*([0-9A-Fa-f]+)\s*>/', implode(' ', $spaces[1]), $bounds);
-        $lengths = array_values(array_unique(array_map(strlen(...), $bounds[1])));
-        if (count($lengths) !== 1 || !in_array($lengths[0], [2, 4], true)) {
+        $digits = array_values(array_unique(array_map(strlen(...), $bounds[1])));
+        if (count($digits) !== 1 || !in_array($digits[0], [2, 4], true)) {
             throw new \UnexpectedValueException('A font whose codes have no single length.');
         }
-        $digits = $lengths[0];
 
-        $letters = [];
+        return intdiv($digits[0], 2);
+    }
+
+    /** The letters behind each code, UTF-16 in hexadecimal, in a ToUnicode table. */
+    private static function letters(string $table): PdfCodeRanges
+    {
+        $letters = new PdfCodeRanges();
         preg_match_all('/beginbfchar(.*?)endbfchar/s', $table, $blocks);
         preg_match_all('/<\s*([0-9A-Fa-f]+)\s*>\s*<\s*([0-9A-Fa-f]+)\s*>/', implode(' ', $blocks[1]), $pairs);
         foreach ($pairs[1] as $index => $code) {
-            $letters[strtoupper($code)] = strtoupper($pairs[2][$index]);
+            $letters->add((int) hexdec($code), (int) hexdec($code), $pairs[2][$index]);
         }
 
         preg_match_all('/beginbfrange(.*?)endbfrange/s', $table, $blocks);
@@ -539,36 +575,19 @@ final class PdfPageFingerprints
             $ranges,
             PREG_SET_ORDER
         );
-        $codes = 0;
         foreach ($ranges as $range) {
-            [$from, $to] = [(int) hexdec($range[1]), (int) hexdec($range[2])];
-            $codes += max(0, $to - $from) + 1;
-            if ($codes > self::MAX_CODES) {
-                throw new \UnexpectedValueException('More codes than a font has.');
+            $value = $range[3];
+            if ($value === '') {
+                preg_match_all('/<\s*([0-9A-Fa-f]+)\s*>/', $range[4] ?? '', $listed);
+                $value = $listed[1];
             }
-            preg_match_all('/<\s*([0-9A-Fa-f]+)\s*>/', $range[4] ?? '', $listed);
-            $first = $range[3];
-            for ($code = $from; $code <= $to; $code++) {
-                $letter = $first !== ''
-                    ? substr($first, 0, -4) . sprintf('%04X', (int) hexdec(substr($first, -4)) + $code - $from)
-                    : ($listed[1][$code - $from] ?? null);
-                if ($letter !== null) {
-                    $letters[sprintf('%0' . $digits . 'X', $code)] = strtoupper($letter);
-                }
-            }
+            $letters->add((int) hexdec($range[1]), (int) hexdec($range[2]), $value);
         }
 
-        // « Unknown », nothing, or a number of the font's own: two different
-        // drawings may share it, so such a code stands for no letter.
-        $letters = array_filter(
-            $letters,
-            static fn(string $letter): bool => preg_match('/^(?:(?!0000|FFFD|E|F[0-8])[0-9A-F]{4})+$/', $letter) === 1
-        );
-
-        return [$letters, intdiv($digits, 2)];
+        return $letters;
     }
 
-    /** @param array{0: string, 1: array<string, string>|null, 2: int}|null $font */
+    /** @param array{0: string, 1: PdfSubsetFont|null}|null $font */
     private function shownText(PdfType $operand, ?array $font): string
     {
         if ($operand instanceof PdfArray) {
@@ -583,18 +602,12 @@ final class PdfPageFingerprints
             throw new \UnexpectedValueException('Text shown before any font is chosen.');
         }
 
-        $hex = strtoupper(bin2hex(self::bytes($operand)));
-        if ($font[1] === null || $hex === '') {
-            return '(' . $hex . ')';
+        $bytes = self::bytes($operand);
+        if (strlen($bytes) > self::MAX_TEXT_BYTES) {
+            throw new \UnexpectedValueException('A text longer than one command shows.');
         }
 
-        $letters = [];
-        foreach (str_split($hex, $font[2] * 2) as $code) {
-            // A code the table leaves out could draw anything.
-            $letters[] = $font[1][$code] ?? throw new \UnexpectedValueException('A letter the font does not name.');
-        }
-
-        return '(' . implode('.', $letters) . ')';
+        return '(' . ($font[1] === null ? bin2hex($bytes) : $font[1]->read($bytes)) . ')';
     }
 
     private static function bytes(PdfString|PdfHexString $value): string
