@@ -45,9 +45,11 @@
             return name;
         }
         input.classList.add('is-invalid');
+        input.setAttribute('aria-invalid', 'true');
         errorBox?.classList.remove('d-none');
         input.addEventListener('input', function () {
             input.classList.remove('is-invalid');
+            input.removeAttribute('aria-invalid');
             errorBox?.classList.add('d-none');
         }, { once: true });
         input.focus();

@@ -520,10 +520,12 @@ class AccountController extends AbstractController
         }
         // The name is required (#2110), here as in both forms: it is how the
         // holder tells a key they did not add from their own.
-        $deviceLabel = trim($deviceLabel);
-        if ($deviceLabel === '') {
+        // Blank in Unicode's sense, as the forms' trim() reads it: a name of
+        // non-breaking or em spaces is no name either.
+        if (preg_match('/^[\s\p{Z}\x{FEFF}]*$/u', $deviceLabel) === 1) {
             return $this->json(['success' => false, 'error' => 'Donnez un nom à cette clé.'], 400);
         }
+        $deviceLabel = trim($deviceLabel);
 
         try {
             $credentialId = $this->webAuthnService->verifyRegistration($userId, $body, $deviceLabel);

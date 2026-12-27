@@ -97,12 +97,14 @@ describe('passkey-register.js — the shared registration ceremony', () => {
 
         expect(window.ScoutMagicPasskeys.readName(input, error)).toBe('');
         expect(input.classList.contains('is-invalid')).toBe(true);
+        expect(input.getAttribute('aria-invalid')).toBe('true');
         expect(error.classList.contains('d-none')).toBe(false);
         expect(document.activeElement).toBe(input);
 
         input.value = '  Mon téléphone ';
         input.dispatchEvent(new Event('input'));
         expect(input.classList.contains('is-invalid')).toBe(false);
+        expect(input.hasAttribute('aria-invalid')).toBe(false);
         expect(error.classList.contains('d-none')).toBe(true);
         expect(window.ScoutMagicPasskeys.readName(input, error)).toBe('Mon téléphone');
     });
