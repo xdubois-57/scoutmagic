@@ -426,12 +426,17 @@ class MemberEmailService
 
     /**
      * @throws MemberEmailException when the address doesn't belong to this
-     *         member or is the Desk-imported one
+     *         member or is the Desk-imported one, a `manual` row standing at
+     *         that address included
      */
     public function deleteEmail(int $memberId, int $emailId, ?int $actorId): void
     {
         $row = $this->requireOwnRow($memberId, $emailId);
-        if ($row->isDeskSourced()) {
+        // Deleting a deactivated row there would bring the Desk address back
+        // without what reactivateEmail() asks, warns and journals (issue #2143).
+        if ($row->isDeskSourced()
+            || MemberService::isSameDeskAddress($row->email, $this->memberService->currentDeskEmailOf($memberId))
+        ) {
             throw new MemberEmailException("L'adresse importée depuis Desk ne peut pas être supprimée.");
         }
 

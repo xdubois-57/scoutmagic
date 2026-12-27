@@ -1723,6 +1723,23 @@ class MemberEmailServiceTest extends TestCase
         $this->assertTrue($this->service->unblockBounce($this->memberId, 0, 'desk@example.com'));
     }
 
+    /** Deleting it would lift the deactivation by the back door. */
+    #[\PHPUnit\Framework\Attributes\TestWith([MemberEmail::STATUS_INACTIVE])]
+    #[\PHPUnit\Framework\Attributes\TestWith([MemberEmail::STATUS_PENDING])]
+    public function testARowAtTheDeskAddressCannotBeDeleted(string $status): void
+    {
+        $this->giveTheMemberADeskAddress('desk@example.com');
+        $rowId = $this->manualRow('desk@example.com', $status);
+
+        try {
+            $this->service->deleteEmail($this->memberId, $rowId, null);
+            $this->fail('The row standing at the Desk address was deleted.');
+        } catch (MemberEmailException $e) {
+            $this->assertSame("L'adresse importée depuis Desk ne peut pas être supprimée.", $e->getMessage());
+        }
+        $this->assertSame($status, $this->repository->findById($rowId)?->status);
+    }
+
     /** Desk vouches for it, so an unconfirmed row there can lift its block. */
     public function testAnUnconfirmedRowAtTheDeskAddressIsProvenByDesk(): void
     {
