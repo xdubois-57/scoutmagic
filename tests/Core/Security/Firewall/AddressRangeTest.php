@@ -16,6 +16,21 @@ use Tests\DatabaseTestHelper;
 #[Group('database')]
 final class AddressRangeTest extends TestCase
 {
+    public function testTheBoundsOfABlockAreItsFirstAndLastAddress(): void
+    {
+        foreach ([
+            '198.51.100.77/25' => ['::ffff:198.51.100.0', '::ffff:198.51.100.127'],
+            '192.0.2.7' => ['::ffff:192.0.2.7', '::ffff:192.0.2.7'],
+            '2001:db8:a::/47' => ['2001:db8:a::', '2001:db8:b:ffff:ffff:ffff:ffff:ffff'],
+        ] as $range => $expected) {
+            $this->assertSame(
+                array_map(inet_pton(...), $expected),
+                AddressRange::parse($range)?->bounds(),
+                $range
+            );
+        }
+    }
+
     /** @return iterable<string, array{string, string, bool}> */
     public static function lookups(): iterable
     {

@@ -24,7 +24,9 @@ use Core\Security\RateLimitAddress;
  *
  * Asked twice per request: intercept() before the session and the router,
  * recordOutcome() once the answer has left. An ordinary request costs ONE
- * read on a primary key, no write, no network.
+ * read on a primary key, no write, no network. Only a source that already
+ * behaved like a robot gets a second opinion (SecondOpinion\SecondOpinion),
+ * and only if the superadmin set one up.
  *
  * **It never blocks because something broke**: every failure, wherever it
  * comes from, lets the request through and is said in the journal, once an
@@ -38,8 +40,14 @@ class Firewall
     private ?string $sourceHash = null;
     /** Whether its refusal counts towards a burst: not when its signature already did. */
     private bool $isCounted = false;
-    /** Whether another site's page asked for it: then it is only a figure. */
-    private bool $isForeign = false;
+    /**
+     * Whether another site's page asked for it: then it is only a figure.
+     * Null when the request was not looked at.
+     */
+    private ?bool $isForeign = null;
+    private bool $isHoneypotFilled = false;
+    /** The visitor's address, for the second opinion only; never stored. */
+    private string $address = '';
 
     /** @param \Closure(): \DateTimeImmutable $clock */
     public function __construct(
@@ -79,26 +87,46 @@ class Firewall
     }
 
     /**
+     * HumanCheckService found a form's honeypot filled. Only noted: what
+     * follows may ask a service, and waits for the answer to have left.
+     */
+    public function noteFilledHoneypot(): void
+    {
+        $this->isHoneypotFilled = true;
+    }
+
+    /**
      * After the answer: a 404 on an address the site does not have, or a
-     * refused form, counts towards a burst.
+     * refused form, counts towards a burst; a filled honeypot asks for the
+     * second opinion.
      */
     public function recordOutcome(bool $unknownAddress, bool $csrfRefused): void
     {
-        if ($this->sourceHash === null || !$this->isCounted || (!$unknownAddress && !$csrfRefused)) {
+        $isHoneypot = $this->isHoneypotFilled && $this->isForeign !== null;
+        $isRefusal = $this->isCounted && ($unknownAddress || $csrfRefused);
+        if ($this->sourceHash === null || (!$isHoneypot && !$isRefusal)) {
             return;
         }
         try {
-            if ($this->isForeign) {
-                $this->ledger->recordForeign(($this->clock)());
+            $now = ($this->clock)();
+            if ($this->isForeign === true) {
+                $this->ledger->recordForeign($now);
 
                 return;
             }
-            $this->ledger->recordRefusal(
-                $this->sourceHash,
-                $csrfRefused ? FirewallRule::CsrfBurst : FirewallRule::NotFoundBurst,
-                $this->settings->mode(),
-                ($this->clock)()
-            );
+            $mode = $this->settings->mode();
+            if ($isHoneypot) {
+                $this->ledger->recordHoneypot($this->sourceHash, $mode, $now, $this->address);
+            }
+            if ($isRefusal) {
+                $this->ledger->recordRefusal(
+                    $this->sourceHash,
+                    $csrfRefused ? FirewallRule::CsrfBurst : FirewallRule::NotFoundBurst,
+                    $mode,
+                    $now,
+                    $this->address
+                );
+            }
         } catch (\Throwable $e) {
             $this->failures->report($this->journal, $e);
         }
@@ -112,7 +140,8 @@ class Firewall
             return $isCheck ? $this->sendBack($request) : null;
         }
 
-        $sourceHash = self::sourceHash($this->encryption, (string) $request->getServer('REMOTE_ADDR', ''));
+        $this->address = (string) $request->getServer('REMOTE_ADDR', '');
+        $sourceHash = self::sourceHash($this->encryption, $this->address);
         $this->sourceHash = $sourceHash;
         $source = $this->sources->find($sourceHash);
 
@@ -133,7 +162,15 @@ class Firewall
             if ($this->isForeign) {
                 $this->ledger->recordForeign($now);
             } else {
-                $source = $this->ledger->recordSignatures($sourceHash, $source, $rules, $probe, $mode, $now);
+                $source = $this->ledger->recordSignatures(
+                    $sourceHash,
+                    $source,
+                    $rules,
+                    $probe,
+                    $mode,
+                    $now,
+                    $this->address
+                );
             }
         }
 

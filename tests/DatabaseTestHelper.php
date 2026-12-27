@@ -1159,12 +1159,21 @@ class DatabaseTestHelper
             last_hit_at TEXT NULL,
             reason TEXT NULL,
             reason_detail TEXT NULL,
+            is_listed INTEGER NULL,
+            reputation_service TEXT NULL,
+            reputation_score INTEGER NULL,
+            reputation_at TEXT NULL,
+            confirmed_by TEXT NULL,
             journaled_at TEXT NULL,
             expires_at TEXT NOT NULL
         )');
         $pdo->exec('CREATE TABLE firewall_used_puzzles (
             challenge TEXT NOT NULL PRIMARY KEY,
             expires_at TEXT NOT NULL
+        )');
+        $pdo->exec('CREATE TABLE firewall_credentials (
+            service TEXT NOT NULL PRIMARY KEY,
+            secret_encrypted BLOB NOT NULL
         )');
         $pdo->exec('CREATE TABLE firewall_daily_counts (
             count_date TEXT NOT NULL,

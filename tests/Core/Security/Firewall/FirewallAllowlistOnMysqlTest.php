@@ -14,6 +14,7 @@ use Core\Security\Firewall\FirewallCounterRepository;
 use Core\Security\Firewall\FirewallOverview;
 use Core\Security\Firewall\FirewallSettings;
 use Core\Security\Firewall\FirewallSourceRepository;
+use Core\Security\Firewall\SecondOpinion\SecondOpinion;
 use Core\Security\Firewall\SourceLedger;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -90,7 +91,12 @@ final class FirewallAllowlistOnMysqlTest extends TestCase
         return [$settings, new FirewallAllowlist(
             $settings,
             new FirewallOverview($settings, $sources, $counters, $journal, $encryption),
-            new SourceLedger($sources, $counters, new JournalService($journal))
+            new SourceLedger(
+                $sources,
+                $counters,
+                new JournalService($journal),
+                self::createStub(SecondOpinion::class)
+            )
         )];
     }
 

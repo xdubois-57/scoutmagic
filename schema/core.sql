@@ -1614,7 +1614,10 @@ CREATE TABLE human_check_rate_limits (
 -- without a signed-in account looks up, and the only read it costs.
 -- `expires_at` is when Core\Security\Firewall\Task\PurgeFirewallHandler may
 -- delete the row: an hour after a few 404, seven days after a suspicious
--- request, thirty after an offence.
+-- request, thirty after an offence. `is_listed` and `reputation_*` are the
+-- second opinion (Core\Security\Firewall\SecondOpinion): the score is
+-- cleared after a day. `confirmed_by` is who confirmed the offence, a name
+-- without a score, cleared once the source is no longer held back.
 CREATE TABLE firewall_sources (
     source_hash CHAR(64) NOT NULL PRIMARY KEY,
     score INT UNSIGNED NOT NULL DEFAULT 0,
@@ -1629,6 +1632,11 @@ CREATE TABLE firewall_sources (
     last_hit_at DATETIME NULL,
     reason VARCHAR(40) NULL,
     reason_detail VARCHAR(60) NULL,
+    is_listed TINYINT(1) NULL,
+    reputation_service VARCHAR(20) NULL,
+    reputation_score TINYINT UNSIGNED NULL,
+    reputation_at DATETIME NULL,
+    confirmed_by VARCHAR(20) NULL,
     journaled_at DATETIME NULL,
     expires_at DATETIME NOT NULL,
     INDEX idx_firewall_sources_tier_until (tier_until),
@@ -1645,8 +1653,16 @@ CREATE TABLE firewall_used_puzzles (
     INDEX idx_firewall_used_puzzles_expires_at (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- firewall_credentials: the CrowdSec integration's access and the key of each
+-- reputation service, one row each, encrypted like every other secret.
+CREATE TABLE firewall_credentials (
+    service VARCHAR(20) NOT NULL PRIMARY KEY,
+    secret_encrypted BLOB NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- firewall_daily_counts: how many requests each detector recognised on a day,
--- and how many were set aside.
+-- how many were set aside, and how many lookups each reputation service was
+-- sent (that day in UTC).
 -- A date, a name and a number: no source, nothing personal.
 CREATE TABLE firewall_daily_counts (
     count_date DATE NOT NULL,

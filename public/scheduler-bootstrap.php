@@ -463,6 +463,13 @@ function scoutmagicBootstrapScheduler(
                                     $storageLocations,
                                     $context->storagePath
                                 )
+                            ),
+                            new \Core\Security\Firewall\SecondOpinion\SecondOpinionFactory(
+                                $pdo,
+                                $settingService,
+                                $journalService,
+                                $encryptionService,
+                                $context->storagePath
                             )
                         ));
 

@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Core\Security\Firewall;
 
+use Core\Security\Firewall\SecondOpinion\ReputationServices;
+use Core\Security\Firewall\SecondOpinion\SecondOpinion;
 use Core\Security\RateLimitAddress;
 
 /** One line of « Sources freinées en ce moment », worded (#2108). */
@@ -20,6 +22,8 @@ final class HeldBackSource
      * @param bool $isDetailPath whether the detail is an address, shown as code
      * @param bool $hasSignedIn whether somebody signed in from it this week:
      *   a person, most likely
+     * @param list<array{label: string, tone: string}> $badges the second opinion, in words;
+     *   the tone is `bad` for who confirmed it, `good`, or `neutral`
      */
     private function __construct(
         public readonly string $sourceHash,
@@ -30,7 +34,8 @@ final class HeldBackSource
         public readonly bool $isDetailPath,
         public readonly string $tierLabel,
         public readonly \DateTimeImmutable $until,
-        public readonly bool $hasSignedIn
+        public readonly bool $hasSignedIn,
+        public readonly array $badges
     ) {
     }
 
@@ -60,7 +65,50 @@ final class HeldBackSource
             $isProbe,
             $source->tier->label(),
             $until,
-            $hasSignedIn
+            $hasSignedIn,
+            self::badges($source)
         );
+    }
+
+    /**
+     * What was asked, and only that: a source nobody was asked about has none.
+     *
+     * @return list<array{label: string, tone: string}>
+     */
+    private static function badges(FirewallSource $source): array
+    {
+        $badges = [];
+        if ($source->confirmedBy === SecondOpinion::CROWDSEC || $source->isListed === true) {
+            $badges[] = ['label' => 'Liste CrowdSec', 'tone' => 'bad'];
+        } elseif ($source->isListed === false) {
+            // No good sign once somebody else confirms the source.
+            $badges[] = [
+                'label' => 'Absente de la liste CrowdSec',
+                'tone' => $source->confirmedBy === null ? 'good' : 'neutral',
+            ];
+        }
+        $reputation = self::reputationBadge($source);
+
+        return $reputation === null ? $badges : [...$badges, $reputation];
+    }
+
+    /** @return ?array{label: string, tone: string} */
+    private static function reputationBadge(FirewallSource $source): ?array
+    {
+        $score = $source->reputationScore;
+        if ($source->confirmedBy !== null && $source->confirmedBy !== SecondOpinion::CROWDSEC) {
+            // The score goes after a day; who confirmed the source stays as long as it is held back.
+            $isItsScore = $score !== null && $source->reputationService === $source->confirmedBy;
+
+            return [
+                'label' => ReputationServices::labelOf($source->confirmedBy) . ($isItsScore ? ' ' . $score : ''),
+                'tone' => 'bad',
+            ];
+        }
+
+        return $score === null || $source->reputationService === null ? null : [
+            'label' => ReputationServices::labelOf($source->reputationService) . ' ' . $score,
+            'tone' => $score === 0 ? 'good' : 'neutral',
+        ];
     }
 }

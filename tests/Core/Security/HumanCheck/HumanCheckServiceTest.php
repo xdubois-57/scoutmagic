@@ -66,6 +66,27 @@ class HumanCheckServiceTest extends TestCase
         return ['human_check_token' => $token, $trapField => $trapValue];
     }
 
+    /** Issue #2108, D5: only a filled honeypot is told, and the refusal is the same. */
+    public function testOnlyAFilledHoneypotIsToldToTheListener(): void
+    {
+        $told = 0;
+        $this->service->onHoneypotFilled(static function () use (&$told): void {
+            $told++;
+        });
+        $verify = fn(array $form, bool $identified = false): ?string =>
+            $this->service->verify(self::FORM_KEY, $identified, $form, '203.0.113.1')->reason;
+
+        $verify($this->buildFormData(time() - 10));
+        $this->assertSame('submitted_too_fast', $verify($this->buildFormData(time())));
+        $this->assertSame('form_expired', $verify($this->buildFormData(time() - 1000)));
+        $verify($this->buildFormData(time() - 10, 'rempli', 'forged'));
+        $verify($this->buildFormData(time() - 10, 'rempli'), true);
+        $this->assertSame(0, $told);
+
+        $this->assertSame('honeypot_filled', $verify($this->buildFormData(time() - 10, 'rempli')));
+        $this->assertSame(1, $told);
+    }
+
     public function testGeneratedChallengeIsAcceptedWhenSubmittedAfterTheMinimumDelay(): void
     {
         $formData = $this->buildFormData(time() - 10);

@@ -10,11 +10,15 @@ namespace Tests\Core\Privacy\Notice;
 
 use Core\Module\SubProcessorView;
 use Core\Privacy\Notice\CoreSubProcessors;
+use Core\Security\Firewall\SecondOpinion\AbuseIpDbService;
+use Core\Security\Firewall\SecondOpinion\ReportedIpService;
+use Core\Security\Firewall\SecondOpinion\ReputationService;
 use Core\Storage\Location\Config\GoogleDriveLocationConfig;
 use Core\Storage\Location\Config\LocalLocationConfig;
 use Core\Storage\Location\Config\LocationConfig;
 use Core\Storage\Location\Config\ObjectStorageLocationConfig;
 use PHPUnit\Framework\TestCase;
+use Tests\Core\Security\Firewall\FakeHttpClient;
 
 /**
  * The sub-processors core engages itself (chantier RGPD, IT-05): the host,
@@ -101,6 +105,30 @@ final class CoreSubProcessorsTest extends TestCase
                 SubProcessorView::CATEGORY_BACKUP
             )
         );
+    }
+
+    /** Issue #2108: named while it is the one asked, with where the address goes. */
+    public function testTheFirewallsReputationServiceIsNamedWithItsLocation(): void
+    {
+        $http = new FakeHttpClient();
+        foreach ([
+            ['ReportedIP (Allemagne, UE)', false, new ReportedIpService($http)],
+            ['AbuseIPDB (États-Unis, hors UE)', true, new AbuseIpDbService($http)],
+        ] as [$name, $isTransfer, $service]) {
+            $views = $this->ofCategory((new CoreSubProcessors(
+                static fn(): array => [],
+                static fn(): ?LocationConfig => null,
+                static fn(): ReputationService => $service
+            ))->getSubProcessors(), SubProcessorView::CATEGORY_IP_REPUTATION);
+
+            $this->assertCount(1, $views);
+            $this->assertSame($name, $views[0]->name);
+            $this->assertSame($isTransfer, $views[0]->transfersOutsideEea);
+        }
+        $this->assertSame([], $this->ofCategory(
+            $this->processors([], null),
+            SubProcessorView::CATEGORY_IP_REPUTATION
+        ));
     }
 
     public function testNothingIsReadBeforeTheNoticeAsks(): void

@@ -179,6 +179,7 @@ final class EncryptedCoreColumnsAreAccountedForTest extends TestCase
         // secret or an address the unit itself owns, and the reason is the
         // decision this list exists to record.
         'storage_locations' => [11, 'none: `secret_encrypted` is a remote storage credential'],
+        'firewall_credentials' => [2, 'none: the unit\'s own access to CrowdSec and to a reputation service'],
         'mail_return_probes' => [9, 'none: the address is the site\'s own, never a member\'s'],
         // Section 4.1's « Boîtes témoins de délivrabilité » documents this
         // table at length — the hosting providers as full sub-processors, the
