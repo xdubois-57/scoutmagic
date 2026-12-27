@@ -159,6 +159,89 @@ class PdfPageFingerprintsTest extends TestCase
         ];
     }
 
+    /**
+     * What is shown through another object: the value of a field, kept by the
+     * field and not by its place on the page, and the layers one depends on.
+     *
+     * @return array<string, array{string, string, string}>
+     */
+    public static function valuesKeptElsewhere(): array
+    {
+        return [
+            'a field with its value in its parent' => [
+                '/Contents 1000 0 R /Annots [<< /Subtype /Widget /Rect [0 0 9 9] /Parent %s >>]',
+                '<< /FT /Tx /T (montant) /V (39,00) >>',
+                '<< /FT /Tx /T (montant) /V (41,00) >>',
+            ],
+            'a drawing shown under another condition' => [
+                '/Contents 1000 0 R /Annots [<< /Subtype /Stamp /Rect [0 0 9 9] /OC << /Type /OCMD /P %s >> >>]',
+                '/AllOn',
+                '/AllOff',
+            ],
+        ];
+    }
+
+    #[DataProvider('valuesKeptElsewhere')]
+    public function testAValueKeptElsewhereMakesAnotherPage(string $page, string $one, string $other): void
+    {
+        $prints = $this->fingerprints(
+            [sprintf($page, '1001 0 R'), sprintf($page, '1002 0 R'), sprintf($page, '1003 0 R')],
+            [1000 => Pdf::stream('0 0 m 9 9 l S'), 1001 => $one, 1002 => $one, 1003 => $other]
+        );
+
+        $this->assertNotNull($prints[0]);
+        $this->assertSame($prints[0], $prints[1]);
+        $this->assertNotSame($prints[0], $prints[2]);
+    }
+
+    /** The page an annotation says it is on is not something it shows. */
+    public function testThePageOfAnAnnotationDoesNotMakeAnotherPage(): void
+    {
+        $page = '/Contents 1000 0 R /Annots [<< /Subtype /Stamp /Rect [0 0 9 9] /P %d 0 R >>]';
+        $prints = $this->fingerprints(
+            [sprintf($page, 3), sprintf($page, 4)],
+            [1000 => Pdf::stream('0 0 m 9 9 l S')]
+        );
+
+        $this->assertNotNull($prints[0]);
+        $this->assertSame($prints[0], $prints[1]);
+    }
+
+    /**
+     * Patterns that lead to one another through their commands alone, each
+     * met once: values and drawings are counted together, or this would go
+     * as deep as the file has objects.
+     */
+    public function testDrawingsThatLeadToOneAnotherAreFollowedOnlySoFar(): void
+    {
+        $chain = function (int $length): ?string {
+            $objects = [1000 => Pdf::stream('<< /X 1001 0 R >> n')];
+            for ($number = 1001; $number < 1000 + $length; $number++) {
+                $objects[$number] = Pdf::stream('<< /X ' . ($number + 1) . ' 0 R >> n', '/PatternType 1');
+            }
+            $objects[1000 + $length] = Pdf::stream('n', '/PatternType 1');
+
+            return $this->fingerprints(['/Contents 1000 0 R'], $objects)[0];
+        };
+
+        $this->assertNotNull($chain(5));
+        $this->assertNull($chain(200));
+    }
+
+    public function testReferencesToReferencesAreFollowedOnlySoFar(): void
+    {
+        $objects = [];
+        for ($number = 1000; $number < 1200; $number++) {
+            $objects[$number] = ($number + 1) . ' 0 R';
+        }
+        $objects[1200] = Pdf::stream('0 0 m 9 9 l S');
+
+        $prints = $this->fingerprints(['/Contents 1000 0 R', '/Contents 1195 0 R'], $objects);
+
+        $this->assertNull($prints[0]);
+        $this->assertNotNull($prints[1]);
+    }
+
     /** @param array<int, string> $objects */
     #[DataProvider('differentPages')]
     public function testAPageThatShowsAnythingElseIsAnotherPage(string $second, array $objects): void

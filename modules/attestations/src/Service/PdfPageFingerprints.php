@@ -85,9 +85,12 @@ final class PdfPageFingerprints
     /** Colour spaces every page has without declaring them. */
     private const DEVICE_COLOURS = ['DeviceGray', 'DeviceRGB', 'DeviceCMYK', 'Pattern'];
 
-    /** Keys that say where an object sits or when it changed, not what it shows. */
+    /**
+     * Keys that say where an object sits or when it changed, not what it
+     * shows. `Parent` is none of them: a form field may keep its value there.
+     */
     private const BOOKKEEPING = [
-        'Parent', 'P', 'StructParent', 'StructParents', 'Metadata', 'LastModified', 'PieceInfo', 'NM', 'M',
+        'StructParent', 'StructParents', 'Metadata', 'LastModified', 'PieceInfo', 'NM', 'M',
         'Length', 'MCID',
     ];
 
@@ -119,6 +122,9 @@ final class PdfPageFingerprints
 
     /** @var \WeakMap<PdfDictionary, array<string, array{0: string, 1: PdfSubsetFont|null}>> */
     private \WeakMap $namedFonts;
+
+    /** How many drawings and values are being read, one inside the other. */
+    private int $depth = 0;
 
     /** What may still be inflated for the page being read. */
     private int $bytesLeft = 0;
@@ -176,6 +182,7 @@ final class PdfPageFingerprints
         $this->digests = array_filter($this->digests, is_string(...));
         // Fonts are the one thing kept whole: for a page, not for the file.
         $this->fonts = [];
+        $this->depth = 0;
         $this->bytesLeft = self::MAX_CONTENT_BYTES;
         $this->tableBytesLeft = self::MAX_TABLE_BYTES;
         $this->widthsLeft = self::MAX_WIDTHS;
@@ -202,15 +209,15 @@ final class PdfPageFingerprints
         }
         $parts[] = 'Annots=' . $this->annotations(PdfDictionary::get($dictionary, 'Annots'));
 
-        $contents = PdfType::resolve(PdfDictionary::get($dictionary, 'Contents'), $this->parser);
+        $contents = $this->resolved(PdfDictionary::get($dictionary, 'Contents'));
         $streams = $contents instanceof PdfArray ? $contents->value : [$contents];
         $commands = '';
         foreach ($streams as $stream) {
-            $commands .= $this->commandsOf(PdfStream::ensure(PdfType::resolve($stream, $this->parser))) . "\n";
+            $commands .= $this->commandsOf(PdfStream::ensure($this->resolved($stream))) . "\n";
         }
 
         $resources = $page->getAttribute('Resources');
-        $parts[] = $this->drawing($commands, $this->dictionary($resources), 0);
+        $parts[] = $this->drawing($commands, $this->dictionary($resources));
 
         return hash('sha256', implode("\n", $parts));
     }
@@ -218,7 +225,7 @@ final class PdfPageFingerprints
     /** What is drawn over the page. A link draws nothing and is not carried into the cut. */
     private function annotations(PdfType $value): string
     {
-        $value = PdfType::resolve($value, $this->parser);
+        $value = $this->resolved($value);
         if ($value instanceof PdfNull) {
             return '';
         }
@@ -234,9 +241,25 @@ final class PdfPageFingerprints
         return implode(',', $digests);
     }
 
+    /** The value behind a reference, or behind a few that follow one another. */
+    private function resolved(PdfType $value): PdfType
+    {
+        for ($step = 0; $step < self::MAX_DEPTH; $step++) {
+            if ($value instanceof PdfIndirectObjectReference) {
+                $value = $this->parser->getIndirectObject((int) $value->value);
+            }
+            if (!$value instanceof PdfIndirectObject) {
+                return $value;
+            }
+            $value = $value->value;
+        }
+
+        throw new \UnexpectedValueException('References that lead to no value.');
+    }
+
     private function dictionary(mixed $value): PdfDictionary
     {
-        $value = $value instanceof PdfType ? PdfType::resolve($value, $this->parser) : null;
+        $value = $value instanceof PdfType ? $this->resolved($value) : null;
 
         return $value instanceof PdfDictionary ? $value : PdfDictionary::create();
     }
@@ -247,11 +270,11 @@ final class PdfPageFingerprints
         $bytes = (string) $stream->getStream();
         $read = strlen($bytes);
         $filters = array_map(
-            fn(PdfType $filter): PdfType => PdfType::resolve($filter, $this->parser),
+            fn(PdfType $filter): PdfType => $this->resolved($filter),
             $this->filtersOf($stream)
         );
         foreach ($filters as $filter) {
-            $parameters = PdfType::resolve(PdfDictionary::get($stream->value, 'DecodeParms'), $this->parser);
+            $parameters = $this->resolved(PdfDictionary::get($stream->value, 'DecodeParms'));
             $isPlainFlate = $filter instanceof PdfName
                 && in_array($filter->value, ['FlateDecode', 'Fl'], true)
                 && count($filters) === 1
@@ -275,7 +298,7 @@ final class PdfPageFingerprints
     /** @return list<PdfType> */
     private function filtersOf(PdfStream $stream): array
     {
-        $value = PdfType::resolve(PdfDictionary::get($stream->value, 'Filter'), $this->parser);
+        $value = $this->resolved(PdfDictionary::get($stream->value, 'Filter'));
 
         return match (true) {
             $value instanceof PdfNull => [],
@@ -292,15 +315,33 @@ final class PdfPageFingerprints
      * look it up in those of the page around, and draw there what this
      * comparison would not have seen.
      */
-    private function drawing(string $commands, PdfDictionary $resources, int $depth): string
+    private function drawing(string $commands, PdfDictionary $resources): string
     {
-        if ($depth > self::MAX_DEPTH) {
-            throw new \UnexpectedValueException('Forms nested too deep.');
+        $this->goDeeper();
+        $digest = $this->commandsRead($commands, $resources);
+        $this->depth--;
+
+        return $digest;
+    }
+
+    /**
+     * One level more, of drawings and of values together: each can lead to
+     * the other, and a count that began again on the way would bound nothing.
+     * A page that fails leaves it where it was, and the next begins at zero.
+     */
+    private function goDeeper(): void
+    {
+        if (++$this->depth > self::MAX_DEPTH) {
+            throw new \UnexpectedValueException('Drawings or values nested too deep.');
         }
+    }
+
+    private function commandsRead(string $commands, PdfDictionary $resources): string
+    {
         // The bytes of an image written among the commands are not commands:
         // such a page is compared as it is written, whole.
         if (preg_match('/(?:^|\s)BI\s/', $commands) === 1) {
-            if ($depth > 0) {
+            if ($this->depth > 1) {
                 throw new \UnexpectedValueException('An image written inside a form, whose names are not read.');
             }
 
@@ -348,7 +389,7 @@ final class PdfPageFingerprints
                 $font = $this->namedFont(PdfName::ensure($operands[0] ?? null), $resources);
             }
 
-            $written = $this->operands($operator, $operands, $resources, $font, $depth);
+            $written = $this->operands($operator, $operands, $resources, $font);
             hash_update($hash, implode(' ', $written) . ' ' . $operator . "\n");
             $operands = [];
         }
@@ -364,8 +405,7 @@ final class PdfPageFingerprints
         string $operator,
         array $operands,
         PdfDictionary $resources,
-        ?array $font,
-        int $depth
+        ?array $font
     ): array {
         if (in_array($operator, ['Tj', 'TJ', '\'', '"'], true)) {
             return array_map(fn(PdfType $operand): string => $this->shownText($operand, $font), $operands);
@@ -378,7 +418,7 @@ final class PdfPageFingerprints
             $isResource = $category !== null && $operand instanceof PdfName
                 && ($category !== 'Properties' || $index === 1);
             $written[] = $isResource
-                ? $this->resource($category, $operand, $resources, $font, $depth)
+                ? $this->resource($category, $operand, $resources, $font)
                 : $this->digest($operand);
         }
 
@@ -390,8 +430,7 @@ final class PdfPageFingerprints
         string $category,
         PdfName $name,
         PdfDictionary $resources,
-        ?array $font,
-        int $depth
+        ?array $font
     ): string {
         if ($category === 'Font') {
             return (string) ($font[0] ?? '');
@@ -400,7 +439,7 @@ final class PdfPageFingerprints
         $known = $this->named[$resources] ?? [];
         $key = $category . '/' . $name->value;
         if (!isset($known[$key])) {
-            $digest = $this->followed($category, $name, $resources, $depth);
+            $digest = $this->followed($category, $name, $resources);
             // Read again: following the name may have followed others.
             $known = $this->named[$resources] ?? [];
             $known[$key] = $digest;
@@ -410,13 +449,13 @@ final class PdfPageFingerprints
         return $known[$key];
     }
 
-    private function followed(string $category, PdfName $name, PdfDictionary $resources, int $depth): string
+    private function followed(string $category, PdfName $name, PdfDictionary $resources): string
     {
         $value = PdfDictionary::get(
             $this->dictionary(PdfDictionary::get($resources, $category)),
             $name->value
         );
-        $resolved = PdfType::resolve($value, $this->parser);
+        $resolved = $this->resolved($value);
         if ($resolved instanceof PdfNull) {
             if ($category === 'ColorSpace' && in_array($name->value, self::DEVICE_COLOURS, true)) {
                 return '/' . $name->value;
@@ -431,11 +470,11 @@ final class PdfPageFingerprints
             : null;
 
         return $resolved instanceof PdfStream && $subtype instanceof PdfName && $subtype->value === 'Form'
-            ? $this->form($value, $resolved, $resources, $depth)
+            ? $this->form($value, $resolved, $resources)
             : $this->digest($value);
     }
 
-    private function form(PdfType $reference, PdfStream $form, PdfDictionary $inherited, int $depth): string
+    private function form(PdfType $reference, PdfStream $form, PdfDictionary $inherited): string
     {
         // A form without resources of its own draws with its page's, so its
         // digest is only good for that page.
@@ -451,8 +490,7 @@ final class PdfPageFingerprints
         }
         $parts[] = $this->drawing(
             $this->commandsOf($form),
-            $own ? $this->dictionary(PdfDictionary::get($form->value, 'Resources')) : $inherited,
-            $depth + 1
+            $own ? $this->dictionary(PdfDictionary::get($form->value, 'Resources')) : $inherited
         );
         $digest = hash('sha256', implode("\n", $parts));
         if ($number !== null) {
@@ -495,8 +533,8 @@ final class PdfPageFingerprints
         if ($dictionary->value === []) {
             throw new \UnexpectedValueException('A font these resources do not declare.');
         }
-        $base = PdfType::resolve(PdfDictionary::get($dictionary, 'BaseFont'), $this->parser);
-        $table = PdfType::resolve(PdfDictionary::get($dictionary, 'ToUnicode'), $this->parser);
+        $base = $this->resolved(PdfDictionary::get($dictionary, 'BaseFont'));
+        $table = $this->resolved(PdfDictionary::get($dictionary, 'ToUnicode'));
         $isSubset = $base instanceof PdfName && preg_match('/^[A-Z]{6}\+/', $base->value) === 1;
         if ($isSubset && $table instanceof PdfStream) {
             $font = [
@@ -519,8 +557,8 @@ final class PdfPageFingerprints
         $digests = '';
         $resources = $this->dictionary(PdfDictionary::get($font, 'Resources'));
         foreach ($this->dictionary(PdfDictionary::get($font, 'CharProcs'))->value as $glyph) {
-            $glyph = PdfStream::ensure(PdfType::resolve($glyph, $this->parser));
-            $digests .= ' ' . $this->drawing($this->commandsOf($glyph), $resources, 1);
+            $glyph = PdfStream::ensure($this->resolved($glyph));
+            $digests .= ' ' . $this->drawing($this->commandsOf($glyph), $resources);
         }
 
         return $digests;
@@ -534,10 +572,10 @@ final class PdfPageFingerprints
             throw new \UnexpectedValueException('Letter tables larger together than the fonts of a page.');
         }
 
-        $descendants = PdfType::resolve(PdfDictionary::get($font, 'DescendantFonts'), $this->parser);
+        $descendants = $this->resolved(PdfDictionary::get($font, 'DescendantFonts'));
         if ($descendants instanceof PdfArray) {
             // Under any other encoding a code is not the number of its letter.
-            $encoding = PdfType::resolve(PdfDictionary::get($font, 'Encoding'), $this->parser);
+            $encoding = $this->resolved(PdfDictionary::get($font, 'Encoding'));
             if (!$encoding instanceof PdfName || $encoding->value !== 'Identity-H') {
                 throw new \UnexpectedValueException('A font whose letters are numbered through another table.');
             }
@@ -545,7 +583,7 @@ final class PdfPageFingerprints
             $widths = $this->widthsByNumber($this->items(PdfDictionary::get($descendant, 'W')));
             $default = PdfDictionary::get($descendant, 'DW');
         } else {
-            $first = PdfType::resolve(PdfDictionary::get($font, 'FirstChar'), $this->parser);
+            $first = $this->resolved(PdfDictionary::get($font, 'FirstChar'));
             $widths = new PdfCodeRanges();
             $this->addWidths(
                 $widths,
@@ -571,8 +609,8 @@ final class PdfPageFingerprints
         $widths = new PdfCodeRanges();
         $index = 0;
         while ($index + 1 < count($items)) {
-            $first = (int) PdfNumeric::ensure(PdfType::resolve($items[$index], $this->parser))->value;
-            $next = PdfType::resolve($items[$index + 1], $this->parser);
+            $first = (int) PdfNumeric::ensure($this->resolved($items[$index]))->value;
+            $next = $this->resolved($items[$index + 1]);
             if ($next instanceof PdfArray) {
                 $this->addWidths($widths, $first, array_values($next->value));
                 $index += 2;
@@ -606,7 +644,7 @@ final class PdfPageFingerprints
     /** @return list<PdfType> */
     private function items(PdfType $value): array
     {
-        $value = PdfType::resolve($value, $this->parser);
+        $value = $this->resolved($value);
 
         return $value instanceof PdfArray ? array_values($value->value) : [];
     }
@@ -693,23 +731,29 @@ final class PdfPageFingerprints
      * itself, or to a page, says something of its place in the document
      * rather than of what is drawn: no answer.
      */
-    private function digest(mixed $value, int $depth = 0): string
+    private function digest(mixed $value): string
     {
-        if ($depth > self::MAX_DEPTH) {
-            throw new \UnexpectedValueException('Values nested too deep.');
-        }
+        $this->goDeeper();
+        $digest = $this->valueRead($value);
+        $this->depth--;
+
+        return $digest;
+    }
+
+    private function valueRead(mixed $value): string
+    {
         if ($value instanceof PdfIndirectObjectReference) {
-            return $this->digestOfObject((int) $value->value, $depth);
+            return $this->digestOfObject((int) $value->value);
         }
         if ($value instanceof PdfIndirectObject) {
-            return $this->digest($value->value, $depth);
+            return $this->digest($value->value);
         }
 
         return match (true) {
-            $value instanceof PdfStream => 'stream ' . $this->digest($value->value, $depth)
-                . $this->digestOfBytes($value) . $this->drawingOf($value, $depth),
-            $value instanceof PdfDictionary => $this->digestOfDictionary($value, $depth),
-            $value instanceof PdfArray => $this->digestOfArray($value, $depth),
+            $value instanceof PdfStream => 'stream ' . $this->digest($value->value)
+                . $this->digestOfBytes($value) . $this->drawingOf($value),
+            $value instanceof PdfDictionary => $this->digestOfDictionary($value),
+            $value instanceof PdfArray => $this->digestOfArray($value),
             $value instanceof PdfString, $value instanceof PdfHexString => '(' . bin2hex(self::bytes($value)) . ')',
             $value instanceof PdfName => '/' . PdfName::unescape($value->value),
             $value instanceof PdfNumeric => (string) round((float) $value->value, 4),
@@ -723,21 +767,21 @@ final class PdfPageFingerprints
      * What a stream met outside the page's own commands draws — a pattern, a
      * mask, what an annotation shows —, or nothing when it is no drawing.
      */
-    private function drawingOf(PdfStream $stream, int $depth): string
+    private function drawingOf(PdfStream $stream): string
     {
-        $subtype = PdfType::resolve(PdfDictionary::get($stream->value, 'Subtype'), $this->parser);
+        $subtype = $this->resolved(PdfDictionary::get($stream->value, 'Subtype'));
         $isForm = $subtype instanceof PdfName && $subtype->value === 'Form';
         if (!$isForm && !isset($stream->value->value['PatternType'])) {
             return '';
         }
         $resources = $this->dictionary(PdfDictionary::get($stream->value, 'Resources'));
 
-        return ' ' . $this->drawing($this->commandsOf($stream), $resources, $depth + 1);
+        return ' ' . $this->drawing($this->commandsOf($stream), $resources);
     }
 
-    private function digestOfArray(PdfArray $array, int $depth): string
+    private function digestOfArray(PdfArray $array): string
     {
-        $items = array_map(fn(mixed $item): string => $this->digest($item, $depth + 1), $array->value);
+        $items = array_map(fn(mixed $item): string => $this->digest($item), $array->value);
 
         return '[' . implode(' ', $items) . ']';
     }
@@ -754,7 +798,7 @@ final class PdfPageFingerprints
         return hash('sha256', $bytes);
     }
 
-    private function digestOfObject(int $number, int $depth): string
+    private function digestOfObject(int $number): string
     {
         if (array_key_exists($number, $this->digests)) {
             return $this->digests[$number]
@@ -763,7 +807,7 @@ final class PdfPageFingerprints
 
         $this->digests[$number] = null;
         $object = $this->parser->getIndirectObject($number)->value;
-        $digest = $this->digest($object, $depth + 1);
+        $digest = $this->digest($object);
         // Whether an optional layer is shown is said elsewhere in the file,
         // by the layer's own number.
         $type = $object instanceof PdfDictionary ? PdfDictionary::get($object, 'Type') : null;
@@ -774,7 +818,14 @@ final class PdfPageFingerprints
         return $this->digests[$number] = hash('sha256', $digest);
     }
 
-    private function digestOfDictionary(PdfDictionary $dictionary, int $depth): string
+    private function isPage(PdfType $value): bool
+    {
+        $type = PdfDictionary::get($this->dictionary($value), 'Type');
+
+        return $type instanceof PdfName && $type->value === 'Page';
+    }
+
+    private function digestOfDictionary(PdfDictionary $dictionary): string
     {
         $type = PdfDictionary::get($dictionary, 'Type');
         $type = $type instanceof PdfName ? $type->value : '';
@@ -786,8 +837,10 @@ final class PdfPageFingerprints
         foreach ($dictionary->value as $key => $value) {
             // `Name` is what an old image or font calls itself on its page.
             $isLabel = $key === 'Name' && in_array($type, ['XObject', 'Font'], true);
-            if (!$isLabel && !in_array((string) $key, self::BOOKKEEPING, true)) {
-                $entries[(string) $key] = $key . ' ' . $this->digest($value, $depth + 1);
+            // `P` is the page an annotation is on, and other things elsewhere.
+            $isPlace = $key === 'P' && $this->isPage($value);
+            if (!$isLabel && !$isPlace && !in_array((string) $key, self::BOOKKEEPING, true)) {
+                $entries[(string) $key] = $key . ' ' . $this->digest($value);
             }
         }
         ksort($entries);
