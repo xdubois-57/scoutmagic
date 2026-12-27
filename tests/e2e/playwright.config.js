@@ -144,7 +144,18 @@ export default defineConfig({
     // The third one names the red scenarios as annotations and in the job
     // summary on GitHub Actions, where an agent reading the API can see
     // them (issue #912); it does nothing anywhere else.
-    reporter: [['list'], ['html', { outputFolder: './playwright-report', open: 'never' }], ['../../scripts/e2e-summary-reporter.mjs']],
+    //
+    // The fourth is the evidence run's alone: CI splits the suite over
+    // several jobs (issue #2096), and a `blob` report is what each part
+    // leaves for scripts/e2e-merge-parts.sh to make ONE HTML report of. CI
+    // names the file (PLAYWRIGHT_BLOB_OUTPUT_FILE), so no two parts can
+    // carry the same name.
+    reporter: [
+        ['list'],
+        ['html', { outputFolder: './playwright-report', open: 'never' }],
+        ['../../scripts/e2e-summary-reporter.mjs'],
+        ...(process.env.PLAYWRIGHT_BLOB_OUTPUT_FILE ? [/** @type {['blob']} */ (['blob'])] : []),
+    ],
     use: {
         baseURL,
         // Diagnostics on failure only — a green run leaves nothing behind

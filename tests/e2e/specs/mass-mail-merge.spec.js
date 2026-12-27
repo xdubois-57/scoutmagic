@@ -49,7 +49,7 @@ import { answerCookieBanner } from '../support/cookie-banner.js';
 import { autoConfirm } from '../support/confirm-dialog.js';
 import { loginAsAdmin } from '../support/admin-login.js';
 import { readMailbox, waitForMail } from '../support/maildrop.js';
-import { runScheduler } from '../support/scheduler.js';
+import { deferAutoBackup, runScheduler } from '../support/scheduler.js';
 import { scaled } from '../support/timeouts.js';
 
 const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
@@ -227,6 +227,10 @@ test('a mail merge refuses a bad file line by line, previews each row, and deliv
     await page.waitForURL(/\/mass-mail\/\d+$/, { waitUntil: 'load' });
     await expect(page.locator('#mm-status')).toHaveText(/Envoi en cours|Envoyé/);
 
+    // One pass has to deliver both, and the mailbox is only waited on for
+    // seconds: the instance's first automatic backup, due since its first
+    // request, must not come first when no earlier spec has run it.
+    await deferAutoBackup();
     await runScheduler();
 
     const memberMail = await waitForMail(

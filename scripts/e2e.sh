@@ -59,7 +59,13 @@ set -euo pipefail
 #       root) for SonarQube Cloud. Off by default: it needs pcov or Xdebug
 #       loaded and it slows every request down, neither of which a
 #       developer running the suite for its result should pay for. CI's
-#       e2e-tests job turns it on — see .github/workflows/ci.yml.
+#       e2e-tests job turns it on — see .github/workflows/checks.yml.
+#   E2E_COVERAGE_PART_FILE
+#       Set by CI, which splits the suite over several jobs. With it, a run
+#       that records coverage writes one folded coverage fragment there
+#       instead of a Clover report: a part of the suite has only a part of
+#       the coverage. scripts/e2e-merge-parts.sh makes the report from all
+#       of them.
 #   E2E_ADMIN_EMAIL / E2E_ADMIN_PASSWORD
 #   E2E_MEMBER_EMAIL / E2E_MEMBER_PASSWORD
 #       Credentials of the throwaway instance's two accounts — a
@@ -117,6 +123,7 @@ E2E_DOCKER_MYSQL="${E2E_DOCKER_MYSQL:-1}"
 E2E_SERVER_TIMEOUT="${E2E_SERVER_TIMEOUT:-60}"
 E2E_COVERAGE="${E2E_COVERAGE:-0}"
 E2E_COVERAGE_FILE="${E2E_COVERAGE_FILE:-${REPO_ROOT}/coverage-e2e.xml}"
+E2E_COVERAGE_PART_FILE="${E2E_COVERAGE_PART_FILE:-}"
 E2E_ADMIN_EMAIL="${E2E_ADMIN_EMAIL:-admin@example.invalid}"
 # Generated per run rather than hardcoded — see this script's header. PHP
 # rather than openssl/urandom so the one interpreter this harness already
@@ -379,7 +386,7 @@ if [[ "${E2E_COVERAGE}" != "0" ]]; then
     COVERAGE_DIR="${INSTANCE_DIR}/coverage"
     mkdir -p "${COVERAGE_DIR}"
     export E2E_COVERAGE_DIR="${COVERAGE_DIR}"
-    echo "E2E: recording PHP coverage into ${E2E_COVERAGE_FILE}."
+    echo "E2E: recording PHP coverage into ${E2E_COVERAGE_PART_FILE:-${E2E_COVERAGE_FILE}}."
 fi
 
 attempt=0
@@ -532,7 +539,11 @@ set -e
 # ---------------------------------------------------------------
 if [[ -n "${COVERAGE_DIR}" ]]; then
     stop_server
-    php "${SUPPORT}" merge-coverage "${COVERAGE_DIR}" "${E2E_COVERAGE_FILE}" \
+    coverage_command=(merge-coverage "${COVERAGE_DIR}" "${E2E_COVERAGE_FILE}")
+    if [[ -n "${E2E_COVERAGE_PART_FILE}" ]]; then
+        coverage_command=(fold-coverage "${COVERAGE_DIR}" "${E2E_COVERAGE_PART_FILE}")
+    fi
+    php "${SUPPORT}" "${coverage_command[@]}" \
         || echo "WARNING: the E2E coverage report could not be produced (the test result above is unaffected)." >&2
 fi
 

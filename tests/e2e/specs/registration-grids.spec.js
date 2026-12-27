@@ -30,21 +30,21 @@
 //
 // ORDERING
 // ----------------------------------------------------------------------------
-// Runs after registration-flow.spec.js (alphabetical: -flow < -grids),
-// and reuses the registration request that scenario left WITHDRAWN: the
-// Passage page lists accepted requests, so this one reverts it, accepts
-// it, drives the grid, and withdraws it again — ending, like its
-// predecessor, in the final state that keeps the scout-year transition
-// unvetoed for the spec that runs it later.
+// None. The Passage page lists accepted requests, so the scenario files one
+// of its own (support/registration-request.js), accepts it, drives the grid
+// and withdraws it again — ending in the final state that keeps the
+// scout-year transition unvetoed for the spec that runs it later.
 import { expect, test } from '@playwright/test';
 
 import { answerCookieBanner } from '../support/cookie-banner.js';
 import { autoConfirm } from '../support/confirm-dialog.js';
 import { loginAsAdmin } from '../support/admin-login.js';
+import { fileWithdrawnRequest } from '../support/registration-request.js';
 import { chooseInSelectBar } from '../support/select-bar.js';
 import { waitForServerResponse } from '../support/response.js';
 
 const MEMBER_NAME = 'Kaa Serpent';
+const CHILD_FIRST_NAME = `Lise${Date.now() % 100000}`;
 const DEPARTURE_COMMENT = 'Déménage à Namur cet été.';
 
 /**
@@ -88,7 +88,7 @@ async function setWaitlist(page, on) {
     expect(response.status(), 'the waitlist switch saved').toBe(200);
 }
 
-test('the departures and passage grids save on change, with no save button anywhere', async ({ page }) => {
+test('the departures and passage grids save on change, with no save button anywhere', async ({ page, browser }) => {
     /** @type {string[]} */
     const pageErrors = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
@@ -176,14 +176,13 @@ test('the departures and passage grids save on change, with no save button anywh
     await expect(page.getByRole('checkbox', { name: `Ne sera plus là l'année prochaine — ${MEMBER_NAME}` })).not.toBeChecked();
 
     // ---------------------------------------------------------------
-    // Passage. Bring the withdrawn request of registration-flow.spec.js
-    // back to ACCEPTED so the grid has a row to save.
+    // Passage. Bring a withdrawn request back to ACCEPTED so the grid has
+    // a row to save.
     // ---------------------------------------------------------------
+    await fileWithdrawnRequest(browser, { firstName: CHILD_FIRST_NAME, email: 'famille-passage@example.invalid' });
     await page.goto('/config/inscriptions/demandes', { waitUntil: 'domcontentloaded' });
-    // One request exists on a canonical run — registration-flow's. first()
-    // keeps a developer's re-run against a lived-in instance from tripping
-    // on its own older copies.
-    await page.getByRole('row', { name: /Zoé/ }).first().getByRole('link', { name: /Zoé/ }).click();
+    await page.getByRole('row', { name: new RegExp(CHILD_FIRST_NAME) })
+        .getByRole('link', { name: new RegExp(CHILD_FIRST_NAME) }).click();
     await page.waitForURL(/\/config\/inscriptions\/demandes\/\d+$/, { waitUntil: 'domcontentloaded' });
 
     // Waited for by the STATUS each POST produces, not by the URL.
@@ -194,8 +193,7 @@ test('the departures and passage grids save on change, with no save button anywh
     // The next click then went out against a page whose POST had not
     // landed: the acceptance was lost, the child never reached /passage,
     // and the failure surfaced twenty lines below as a row that does not
-    // exist — with the two specs after this one failing in turn, since
-    // they inherit its request.
+    // exist.
     //
     // request_detail.html.twig renders the state as a badge, so waiting
     // for the badge waits for the fact rather than for an address that
@@ -212,13 +210,14 @@ test('the departures and passage grids save on change, with no save button anywh
 
     // The accepted child is in the grid, with the section picker
     // the CSP post-mortem is about.
-    await expect(page.getByRole('row', { name: /Zoé/ }).first()).toBeVisible();
+    await expect(page.getByRole('row', { name: new RegExp(CHILD_FIRST_NAME) })).toBeVisible();
 
     // ---------------------------------------------------------------
     // Back to the final state.
     // ---------------------------------------------------------------
     await page.goto('/config/inscriptions/demandes', { waitUntil: 'domcontentloaded' });
-    await page.getByRole('row', { name: /Zoé/ }).first().getByRole('link', { name: /Zoé/ }).click();
+    await page.getByRole('row', { name: new RegExp(CHILD_FIRST_NAME) })
+        .getByRole('link', { name: new RegExp(CHILD_FIRST_NAME) }).click();
     await page.waitForURL(/\/config\/inscriptions\/demandes\/\d+$/, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'Retirer' }).click();
     await page.waitForURL(/\/config\/inscriptions\/demandes\/\d+$/, { waitUntil: 'domcontentloaded' });

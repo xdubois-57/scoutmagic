@@ -124,7 +124,8 @@ that `ci.yml` calls — which is why a pull request shows them as
 | `Checks / test` | `vendor/bin/phpstan analyse --memory-limit=1G`, then `vendor/bin/phpunit --coverage-clover coverage.xml --log-junit phpunit-report.xml` |
 | `Checks / database-mariadb (ubuntu-24.04)`, `Checks / database-mariadb (ubuntu-26.04)` | `vendor/bin/phpunit --log-junit phpunit-mariadb.xml` against a MariaDB 10.11 reachable through `TEST_DB_*`, on the named runner image |
 | `Checks / javascript-tests` | `npm run typecheck`, then `npm run test:coverage` |
-| `Checks / End-to-end (browser)` | `E2E_COVERAGE=1 npm run e2e` |
+| `Checks / End-to-end (browser) (confidence 1/3)`, and `2/3`, `3/3` | `E2E_COVERAGE=1 npm run e2e -- --shard=1/3` (the part the job's name gives), or the red spec alone: `E2E_COVERAGE=1 npm run e2e -- <spec>.spec.js` |
+| `Checks / End-to-end report` | `./scripts/e2e-merge-parts.sh <directory of the parts>` — skipped whenever a part above is red: start from the part |
 | `Checks / Authorization matrix` | `./scripts/dast.sh --profile=standard` |
 | `Checks / Dynamic scan (passive)` | `./scripts/dast.sh --profile=passive` |
 | `Checks / security` | `composer audit` |
