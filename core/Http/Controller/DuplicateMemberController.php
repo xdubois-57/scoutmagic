@@ -114,11 +114,12 @@ class DuplicateMemberController extends AbstractController
             ['new_pairs' => $found],
             AuthSession::getUserAccountId()
         );
-        FlashMessage::set('success', match ($found) {
+        $message = match ($found) {
             0 => 'Aucune nouvelle paire détectée.',
             1 => '1 nouvelle paire détectée.',
             default => $found . ' nouvelles paires détectées.',
-        });
+        };
+        FlashMessage::set('success', $message);
 
         return $this->redirect('/admin/doublons');
     }
