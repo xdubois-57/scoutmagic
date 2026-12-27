@@ -361,11 +361,11 @@ class MergeDraftServiceTest extends TestCase
     /** #2124: the same default as the composer's, for a draft another module creates. */
     public function testADraftOfAUnitChiefWithNoLinkedMemberStartsFromTheStaffDu(): void
     {
-        $this->pdo->exec("INSERT INTO age_branches (desk_code, label, sort_order) VALUES ('STAFFDU', 'Staff', 50)");
+        $this->pdo->prepare('INSERT INTO age_branches (desk_code, label, sort_order) VALUES (?, ?, ?)')
+            ->execute(['STAFFDU', 'Staff', 50]);
         $branchId = (int) $this->pdo->lastInsertId();
-        $this->pdo->exec(
-            "INSERT INTO sections (desk_code, age_branch_id, name) VALUES ('STAFFDU', {$branchId}, 'Staff')"
-        );
+        $this->pdo->prepare('INSERT INTO sections (desk_code, age_branch_id, name) VALUES (?, ?, ?)')
+            ->execute(['STAFFDU', $branchId, 'Staff']);
         $staffId = (int) $this->pdo->lastInsertId();
 
         $url = $this->createDraft([['email' => 'a@test.be', 'values' => ['Contact' => 'a@test.be']]]);
