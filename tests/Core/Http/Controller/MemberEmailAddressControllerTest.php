@@ -7,6 +7,9 @@ namespace Tests\Core\Http\Controller;
 use Core\Http\Controller\MemberEmailAddressController;
 use Core\Http\Request;
 use Core\Mail\MailException;
+use Core\Member\MemberEmail;
+use Core\Member\MemberEmailAddition;
+use Core\Member\MemberEmailAdditionOutcome;
 use Core\Member\MemberEmailException;
 use Core\Member\MemberEmailService;
 use Core\Member\MemberNotFoundException;
@@ -160,7 +163,8 @@ class MemberEmailAddressControllerTest extends TestCase
         $this->memberService->method('getMemberProfile')->willReturn($this->makeProfile(42));
         $this->memberEmailService->expects($this->once())
             ->method('addEmail')
-            ->with(42, 'new@example.com', 1);
+            ->with(42, 'new@example.com', 1)
+            ->willReturn($this->addition(MemberEmailAdditionOutcome::Added));
 
         $response = $this->controller->add(
             new Request('POST', '/members/1/emails', [], ['email' => 'new@example.com', '_csrf_token' => $token], [], []),
@@ -169,6 +173,63 @@ class MemberEmailAddressControllerTest extends TestCase
 
         $this->assertSame(302, $response->getStatusCode());
         $this->assertSame('/members/1', $response->getHeaders()['Location']);
+    }
+
+    /** Issue #2143: an e-mail is announced only when one left. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('additionMessages')]
+    public function testAddSaysWhatBecameOfTheAddress(
+        MemberEmailAdditionOutcome $outcome,
+        string $type,
+        string $message
+    ): void {
+        $token = $this->startSessionWithCsrfToken();
+        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('getMemberProfile')->willReturn($this->makeProfile(42));
+        $this->memberEmailService->method('addEmail')->willReturn($this->addition($outcome));
+
+        $this->controller->add(
+            new Request('POST', '/members/1/emails', [], ['email' => 'new@example.com', '_csrf_token' => $token], [], []),
+            ['id' => '1']
+        );
+
+        $this->assertSame(['type' => $type, 'message' => $message], \Core\Http\FlashMessage::get());
+    }
+
+    public static function additionMessages(): iterable
+    {
+        yield 'new address' => [
+            MemberEmailAdditionOutcome::Added,
+            'success',
+            'Adresse ajoutée — un email de confirmation vient de vous être envoyé.',
+        ];
+        yield 'sent again' => [
+            MemberEmailAdditionOutcome::ConfirmationResent,
+            'success',
+            'Un nouvel email de confirmation vient de vous être envoyé.',
+        ];
+        yield 'too soon to send again' => [
+            MemberEmailAdditionOutcome::AwaitingConfirmation,
+            'warning',
+            'Cette adresse attend déjà sa confirmation. Vérifiez votre boîte de réception.',
+        ];
+        yield 'confirmed' => [
+            MemberEmailAdditionOutcome::AlreadyConfirmed, 'warning', 'Cette adresse est déjà confirmée.',
+        ];
+        yield 'deactivated' => [
+            MemberEmailAdditionOutcome::Deactivated,
+            'warning',
+            'Cette adresse est désactivée. Réactivez-la dans la liste.',
+        ];
+    }
+
+    private function addition(MemberEmailAdditionOutcome $outcome): MemberEmailAddition
+    {
+        $row = new MemberEmail(
+            5, 42, 'new@example.com', MemberEmail::SOURCE_MANUAL, MemberEmail::STATUS_PENDING,
+            null, null, null, null, null, new \DateTimeImmutable()
+        );
+
+        return new MemberEmailAddition($row, $outcome);
     }
 
     // --- a recent login (issue #1531) ---

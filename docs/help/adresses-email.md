@@ -29,10 +29,10 @@ peut les gérer — jamais un animateur.
 
 La première ligne est l'adresse importée depuis la base de la
 fédération : elle ne peut pas être supprimée ici — elle se corrige
-auprès du Staff d'Unité. Si la fédération la remplace ou la retire,
-l'ancienne adresse perd aussitôt tout accès à cet animé. La fiche d'une
-année passée montre encore l'ancienne adresse, sans son état ni ses
-boutons : « Ouvrir la fiche actuelle » mène à celle qui vaut aujourd'hui.
+auprès du Staff d'Unité. Elle ne peut pas être ajoutée une seconde fois. Si la fédération la remplace ou la retire,
+l'ancienne adresse perd aussitôt tout accès à cet animé. Sur la fiche
+d'une année passée, « Ouvrir la fiche actuelle » mène à celle qui vaut
+aujourd'hui.
 
 ## Ajouter une adresse
 
@@ -61,11 +61,10 @@ La carte indique alors « Désinscrite des e-mails groupés ».
 
 « Rétablir les e-mails groupés » réabonne cette adresse, après confirmation,
 partout où elle sert. Les autres adresses, les envois déjà lancés, les
-confirmations en attente et les suspensions pour rebonds ne changent pas.
+confirmations en attente et les suspensions ne changent pas.
 
-« Réactiver » ne concerne qu'une adresse réellement inactive : cela rétablit
-sa validité pour la connexion, sans modifier son choix pour les e-mails groupés.
-Une suspension pour rebonds se lève séparément.
+« Réactiver » ne concerne qu'une adresse inactive : elle permet à nouveau de
+se connecter, sans changer le choix pour les e-mails groupés.
 « Supprimer » retire
 définitivement une adresse en attente ou inactive.
 

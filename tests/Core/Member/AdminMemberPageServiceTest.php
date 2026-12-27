@@ -306,6 +306,32 @@ class AdminMemberPageServiceTest extends TestCase
     }
 
     /**
+     * Issue #2143: a `manual` row standing at the Desk address (the fixture's
+     * « famille@ex.be ») is that address, and the Desk half already shows it.
+     */
+    public function testASecondaryRowAtTheDeskAddressIsNotListedAgain(): void
+    {
+        $this->emailRepository->create($this->memberId, 'Famille@ex.be', 'manual', 'pending', null, null);
+        $this->emailRepository->create($this->memberId, 'margaux@ex.be', 'manual', 'valid', null, null);
+
+        $addresses = array_column($this->build()['member_emails'], 'address');
+
+        $this->assertSame(['margaux@ex.be'], $addresses);
+    }
+
+    /** The list leaves that row out, so the Desk line has to say it is deactivated (issue #2143). */
+    public function testADeactivatedRowAtTheDeskAddressIsSaidOnTheDeskLine(): void
+    {
+        $this->assertFalse($this->build()['desk_email_inactive']);
+
+        $rowId = $this->emailRepository->create($this->memberId, 'famille@ex.be', 'manual', 'pending', null, null);
+        $this->assertFalse($this->build()['desk_email_inactive']);
+
+        $this->emailRepository->markInactive($rowId);
+        $this->assertTrue($this->build()['desk_email_inactive']);
+    }
+
+    /**
      * The private documents block — the reverse of what this test used to
      * assert, and deliberately so: `files.owner_member_id`'s
      * no-chief-and-no-admin-bypass guarantee was withdrawn (ARCHITECTURE.md

@@ -12,6 +12,7 @@ use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Mail\MailException;
+use Core\Member\MemberEmailAdditionOutcome;
 use Core\Member\MemberEmailException;
 use Core\Member\MemberEmailService;
 use Core\Member\MemberNotFoundException;
@@ -79,12 +80,12 @@ class MemberEmailAddressController extends AbstractController
         }
 
         try {
-            $this->memberEmailService->addEmail(
+            $addition = $this->memberEmailService->addEmail(
                 $memberId,
                 (string) $request->getBody('email', ''),
                 AuthSession::getUserAccountId()
             );
-            FlashMessage::set('success', 'Adresse ajoutée — un email de confirmation vient de vous être envoyé.');
+            $this->flashAddition($addition->outcome);
         } catch (MemberEmailException $e) {
             FlashMessage::set('error', $e->getMessage());
         } catch (MailException) {
@@ -96,6 +97,27 @@ class MemberEmailAddressController extends AbstractController
         }
 
         return $this->redirect('/members/' . $memberYearId);
+    }
+
+    /** One sentence per outcome, announcing an e-mail only when one left (issue #2143). */
+    private function flashAddition(MemberEmailAdditionOutcome $outcome): void
+    {
+        [$type, $message] = match ($outcome) {
+            MemberEmailAdditionOutcome::Added => [
+                'success', 'Adresse ajoutée — un email de confirmation vient de vous être envoyé.',
+            ],
+            MemberEmailAdditionOutcome::ConfirmationResent => [
+                'success', 'Un nouvel email de confirmation vient de vous être envoyé.',
+            ],
+            MemberEmailAdditionOutcome::AwaitingConfirmation => [
+                'warning', 'Cette adresse attend déjà sa confirmation. Vérifiez votre boîte de réception.',
+            ],
+            MemberEmailAdditionOutcome::AlreadyConfirmed => ['warning', 'Cette adresse est déjà confirmée.'],
+            MemberEmailAdditionOutcome::Deactivated => [
+                'warning', 'Cette adresse est désactivée. Réactivez-la dans la liste.',
+            ],
+        };
+        FlashMessage::set($type, $message);
     }
 
     /**
