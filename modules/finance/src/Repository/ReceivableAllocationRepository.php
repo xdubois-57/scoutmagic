@@ -172,8 +172,8 @@ class ReceivableAllocationRepository
     }
 
     /**
-     * What the allocations on one account's movements of one fiscal year
-     * settle and refund, per receivable — the share Task\
+     * What the allocations on the movements the purge of one year takes
+     * from one account settle and refund, per receivable — the share Task\
      * PurgeOldMovementsHandler freezes on each receivable before deleting
      * those movements (issue #1442). A zero-amount tombstone carries
      * nothing and names no receivable here. Refunds come back as a
