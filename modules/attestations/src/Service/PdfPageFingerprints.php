@@ -75,6 +75,9 @@ final class PdfPageFingerprints
     /** How many widths the fonts of a page may list one by one, together. */
     private const MAX_WIDTHS = 0x20000;
 
+    /** Colour spaces every page has without declaring them. */
+    private const DEVICE_COLOURS = ['DeviceGray', 'DeviceRGB', 'DeviceCMYK', 'Pattern'];
+
     /** Keys that say where an object sits or when it changed, not what it shows. */
     private const BOOKKEEPING = [
         'Parent', 'P', 'StructParent', 'StructParents', 'Metadata', 'LastModified', 'PieceInfo', 'NM', 'M',
@@ -215,7 +218,7 @@ final class PdfPageFingerprints
     {
         $value = $value instanceof PdfType ? PdfType::resolve($value, $this->parser) : null;
 
-        return $value instanceof PdfDictionary ? $value : new PdfDictionary();
+        return $value instanceof PdfDictionary ? $value : PdfDictionary::create();
     }
 
     /** A content stream, inflated within what is left for the page. */
@@ -264,6 +267,10 @@ final class PdfPageFingerprints
     /**
      * The digest of a sequence of drawing commands, each resource name
      * replaced by the digest of what it stands for.
+     *
+     * A name these resources do not declare gives no answer: a viewer may
+     * look it up in those of the page around, and draw there what this
+     * comparison would not have seen.
      */
     private function drawing(string $commands, PdfDictionary $resources, int $depth): string
     {
@@ -273,15 +280,31 @@ final class PdfPageFingerprints
         // The bytes of an image written among the commands are not commands:
         // such a page is compared as it is written, whole.
         if (preg_match('/(?:^|\s)BI\s/', $commands) === 1) {
+            if ($depth > 0) {
+                throw new \UnexpectedValueException('An image written inside a form, whose names are not read.');
+            }
+
             return hash('sha256', $commands . "\n" . $this->digest($resources));
         }
 
-        $parser = new PdfParser(StreamReader::createByString($commands . "\n"));
+        // The parser stops the same way at the end and at what it cannot
+        // read: only this word, which no file can know, tells them apart.
+        $end = 'end' . bin2hex(random_bytes(8));
+        $parser = new PdfParser(StreamReader::createByString($commands . "\n" . $end . "\n"));
         $hash = hash_init('sha256');
+        // Declared, these change what the device colours look like.
+        $colours = $this->dictionary(PdfDictionary::get($resources, 'ColorSpace'));
+        foreach (['DefaultGray', 'DefaultRGB', 'DefaultCMYK'] as $name) {
+            hash_update($hash, $this->digest(PdfDictionary::get($colours, $name)) . "\n");
+        }
         $operands = [];
         $font = null;
         $saved = [];
-        while (($value = $parser->readValue()) !== false) {
+        while (true) {
+            $value = $parser->readValue();
+            if ($value === false) {
+                throw new \UnexpectedValueException('Commands that cannot be read to their end.');
+            }
             if (!$value instanceof PdfToken) {
                 $operands[] = $value;
                 if (count($operands) > self::MAX_OPERANDS) {
@@ -291,6 +314,12 @@ final class PdfPageFingerprints
             }
 
             $operator = $value->value;
+            if ($operator === $end) {
+                return hash_final($hash);
+            }
+            if ($operator === 'BI') {
+                throw new \UnexpectedValueException('An image written among the commands, met too late.');
+            }
             if ($operator === 'q') {
                 $saved[] = $font;
             } elseif ($operator === 'Q') {
@@ -303,8 +332,6 @@ final class PdfPageFingerprints
             hash_update($hash, implode(' ', $written) . ' ' . $operator . "\n");
             $operands = [];
         }
-
-        return hash_final($hash);
     }
 
     /**
@@ -371,8 +398,10 @@ final class PdfPageFingerprints
         );
         $resolved = PdfType::resolve($value, $this->parser);
         if ($resolved instanceof PdfNull) {
-            // A device colour space, or a name the page never declared.
-            return '/' . $name->value;
+            if ($category === 'ColorSpace' && in_array($name->value, self::DEVICE_COLOURS, true)) {
+                return '/' . $name->value;
+            }
+            throw new \UnexpectedValueException('A name these resources do not declare.');
         }
         if ($category === 'ExtGState' && isset($this->dictionary($resolved)->value['Font'])) {
             throw new \UnexpectedValueException('A font set by a graphics state.');
@@ -443,6 +472,9 @@ final class PdfPageFingerprints
         }
 
         $dictionary = $this->dictionary($reference);
+        if ($dictionary->value === []) {
+            throw new \UnexpectedValueException('A font these resources do not declare.');
+        }
         $base = PdfType::resolve(PdfDictionary::get($dictionary, 'BaseFont'), $this->parser);
         $table = PdfType::resolve(PdfDictionary::get($dictionary, 'ToUnicode'), $this->parser);
         $isSubset = $base instanceof PdfName && preg_match('/^[A-Z]{6}\+/', $base->value) === 1;
@@ -452,13 +484,26 @@ final class PdfPageFingerprints
                 $this->subset($dictionary, $table),
             ];
         } else {
-            $font = [$this->digest($reference), null];
+            $font = [$this->digest($reference) . $this->glyphDrawings($dictionary), null];
         }
         if ($number !== null) {
             $this->fonts[$number] = $font;
         }
 
         return $font;
+    }
+
+    /** The letters of a font that draws them with commands, as any drawing. */
+    private function glyphDrawings(PdfDictionary $font): string
+    {
+        $digests = '';
+        $resources = $this->dictionary(PdfDictionary::get($font, 'Resources'));
+        foreach ($this->dictionary(PdfDictionary::get($font, 'CharProcs'))->value as $glyph) {
+            $glyph = PdfStream::ensure(PdfType::resolve($glyph, $this->parser));
+            $digests .= ' ' . $this->drawing($this->commandsOf($glyph), $resources, 1);
+        }
+
+        return $digests;
     }
 
     private function subset(PdfDictionary $font, PdfStream $table): PdfSubsetFont
@@ -641,7 +686,7 @@ final class PdfPageFingerprints
 
         return match (true) {
             $value instanceof PdfStream => 'stream ' . $this->digest($value->value, $depth)
-                . $this->digestOfBytes($value),
+                . $this->digestOfBytes($value) . $this->drawingOf($value, $depth),
             $value instanceof PdfDictionary => $this->digestOfDictionary($value, $depth),
             $value instanceof PdfArray => $this->digestOfArray($value, $depth),
             $value instanceof PdfString, $value instanceof PdfHexString => '(' . bin2hex(self::bytes($value)) . ')',
@@ -651,6 +696,22 @@ final class PdfPageFingerprints
             $value instanceof PdfNull => 'null',
             default => throw new \UnexpectedValueException('A value of no known kind.'),
         };
+    }
+
+    /**
+     * What a stream met outside the page's own commands draws — a pattern, a
+     * mask, what an annotation shows —, or nothing when it is no drawing.
+     */
+    private function drawingOf(PdfStream $stream, int $depth): string
+    {
+        $subtype = PdfType::resolve(PdfDictionary::get($stream->value, 'Subtype'), $this->parser);
+        $isForm = $subtype instanceof PdfName && $subtype->value === 'Form';
+        if (!$isForm && !isset($stream->value->value['PatternType'])) {
+            return '';
+        }
+        $resources = $this->dictionary(PdfDictionary::get($stream->value, 'Resources'));
+
+        return ' ' . $this->drawing($this->commandsOf($stream), $resources, $depth + 1);
     }
 
     private function digestOfArray(PdfArray $array, int $depth): string

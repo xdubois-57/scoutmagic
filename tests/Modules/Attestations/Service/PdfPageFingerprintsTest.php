@@ -124,6 +124,10 @@ class PdfPageFingerprintsTest extends TestCase
                 [1010 => '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>'],
             ],
             'another size of paper' => [$page . ' /MediaBox [0 0 842 595]', []],
+            'other colours under the same names' => [
+                str_replace('/Font', '/ColorSpace << /DefaultGray [/CalGray << /Gamma 2 >>] >> /Font', $page),
+                [],
+            ],
             'a page turned round' => [$page . ' /Rotate 90', []],
             'a value filled in over the page' => [
                 $page . ' /Annots [<< /Subtype /Widget /Rect [0 0 9 9] /V (39,00) >>]',
@@ -431,6 +435,14 @@ class PdfPageFingerprintsTest extends TestCase
                     1002 => $text,
                 ],
             ],
+            'commands broken half way' => [
+                '/Contents 1000 0 R',
+                [1000 => Pdf::stream('0 0 m 9 9 l S [1 2 0 0 m 5 5 l S')],
+            ],
+            'an image stuck to the command before it' => [
+                '/Contents 1000 0 R',
+                [1000 => Pdf::stream("[]BI /W 1 /H 1 /BPC 8 /CS /G ID x\nEI")],
+            ],
             'operands without end' => [
                 '/Contents 1000 0 R',
                 [1000 => Pdf::stream(str_repeat('0 ', 2_000) . 'm')],
@@ -467,6 +479,46 @@ class PdfPageFingerprintsTest extends TestCase
                 $font,
                 [1000 => $subset, 1001 => self::subsetTable(['01' => 'FFFD']), 1002 => $text],
             ],
+            // The page has an image of that name: a viewer may well draw it.
+            'a form that uses a name it does not declare' => [
+                '/Resources << /XObject << /Fm0 1000 0 R /Im1 1001 0 R >> >> /Contents 1002 0 R',
+                [
+                    1000 => Pdf::stream(
+                        '/Im1 Do',
+                        '/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << /ProcSet [/PDF] >>'
+                    ),
+                    1001 => self::image('abcd'),
+                    1002 => Pdf::stream('/Fm0 Do'),
+                ],
+            ],
+            'a form with an image among its commands' => [
+                '/Resources << /XObject << /Fm0 1000 0 R /Im1 1001 0 R >> >> /Contents 1002 0 R',
+                [
+                    1000 => Pdf::stream(
+                        "BI /W 1 /H 1 /BPC 8 /CS /G ID x\nEI /Im1 Do",
+                        '/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << /ProcSet [/PDF] >>'
+                    ),
+                    1001 => self::image('abcd'),
+                    1002 => Pdf::stream('/Fm0 Do'),
+                ],
+            ],
+            'a pattern that uses a name it does not declare' => [
+                '/Resources << /Pattern << /P1 1000 0 R >> /XObject << /Im1 1001 0 R >> >> /Contents 1002 0 R',
+                [
+                    1000 => Pdf::stream('/Im1 Do', '/PatternType 1 /PaintType 1 /BBox [0 0 9 9] /XStep 9 /YStep 9'),
+                    1001 => self::image('abcd'),
+                    1002 => Pdf::stream('/Pattern cs /P1 scn 0 0 9 9 re f'),
+                ],
+            ],
+            'a drawn letter that uses a name its font does not declare' => [
+                $font,
+                [
+                    1000 => '<< /Type /Font /Subtype /Type3 /CharProcs << /a 1001 0 R >> >>',
+                    1001 => Pdf::stream('/Im1 Do'),
+                    1002 => $text,
+                ],
+            ],
+            'a font the page does not declare' => ['/Contents 1000 0 R', [1000 => $text]],
             'text before any font' => ['/Contents 1000 0 R', [1000 => Pdf::stream('BT (Organisme) Tj ET')]],
             'a form that draws itself' => [
                 '/Resources << /XObject << /Fm0 1000 0 R >> >> /Contents 1002 0 R',
