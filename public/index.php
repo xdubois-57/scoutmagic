@@ -5922,6 +5922,9 @@ $router->addRoute('GET', '/pwa/icon-{size}.png', \Core\Http\Controller\PwaContro
 $router->addRoute('GET', '/favicon.ico', \Core\Http\Controller\PwaController::class, 'favicon', 'public');
 $router->addRoute('GET', '/offline', \Core\Http\Controller\PwaController::class, 'offline', 'public');
 
+// What search engines are asked to leave alone.
+$router->addRoute('GET', '/robots.txt', \Core\Http\Controller\RobotsController::class, 'index', 'public');
+
 // Setup routes (admin, but bypassed when not initialized)
 $router->addRoute(
     'GET',
@@ -8456,6 +8459,10 @@ $frontController->registerController(UploadController::class, $uploadController)
 $frontController->registerController(
     \Core\Http\Controller\PwaController::class,
     new \Core\Http\Controller\PwaController($twig, $settingService, $unitLogoService)
+);
+$frontController->registerController(
+    \Core\Http\Controller\RobotsController::class,
+    new \Core\Http\Controller\RobotsController($twig)
 );
 $frontController->registerController(
     JournalController::class,

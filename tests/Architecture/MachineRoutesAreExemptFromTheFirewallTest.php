@@ -104,6 +104,7 @@ final class MachineRoutesAreExemptFromTheFirewallTest extends TestCase
             '/calendar/feed/personal/{token}.ics',
             '/locations/suivi/{id}/{token}/calendrier.ics',
             '/mass-mail/unsubscribe/{id}',
+            '/robots.txt',
         ] as $path) {
             $this->assertContains($path, $exempt);
         }

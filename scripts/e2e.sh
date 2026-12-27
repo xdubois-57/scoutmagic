@@ -406,9 +406,11 @@ while true; do
     # asserts against), while still leaving the real error somewhere the
     # failure path below can print.
     #
-    # When coverage is on, auto_prepend_file runs the collector before the
-    # application boots on every request — the only seam that exists, since
-    # the code under test runs in this server process and not in the test's.
+    # auto_prepend_file runs before the application boots on every request.
+    # It lets a scenario come from an outside address, and starts the
+    # coverage collector when coverage is on — the only seam that exists,
+    # since the code under test runs in this server process and not in the
+    # test's.
     # One array built up front, never spliced from a possibly-empty one:
     # "${array[@]}" on a declared-but-empty array is treated as an unset
     # variable under `set -u` on bash < 4.4 (macOS's own /bin/bash is 3.2)
@@ -434,6 +436,7 @@ while true; do
         # The run's IMAP server certificate, trusted alongside the
         # system's authorities (scripts/e2e-imap.sh).
         -d openssl.cafile="${E2E_IMAP_CA_BUNDLE}"
+        -d "auto_prepend_file=${REPO_ROOT}/scripts/e2e-client-address.php"
     )
     if [[ -n "${COVERAGE_DIR}" ]]; then
         # pcov.directory has to span both trees the run executes PHP from:
@@ -443,7 +446,6 @@ while true; do
         # so vendor/ and node_modules/ are excluded by pattern instead —
         # otherwise every request would pay to instrument the SDKs too.
         php_options+=(
-            -d "auto_prepend_file=${REPO_ROOT}/scripts/e2e-coverage-prepend.php"
             -d 'pcov.enabled=1'
             -d 'pcov.directory=/'
             -d 'pcov.exclude=~/(vendor|node_modules)/~'
