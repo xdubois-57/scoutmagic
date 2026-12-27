@@ -74,6 +74,35 @@ final class FirewallOverview
     }
 
     /**
+     * The week's figures day by day, newest first, a day with nothing left
+     * out. The journal keeps a line only for an offence, one an hour and a
+     * source at most (SourceLedger), so this is where every detection the
+     * week card counts can be read.
+     *
+     * @return list<array{date: string, probes: int, parameters: int, bursts: int, honeypots: int, checksFailed: int}>
+     */
+    public function days(\DateTimeImmutable $now): array
+    {
+        $daily = $this->counters->dailySince(self::firstDay($now));
+        krsort($daily);
+        $days = [];
+        foreach ($daily as $date => $totals) {
+            $line = [
+                'probes' => $totals[FirewallCounterRepository::PROBES] ?? 0,
+                'parameters' => $totals[FirewallCounterRepository::PARAMETERS] ?? 0,
+                'bursts' => $totals[FirewallCounterRepository::BURSTS] ?? 0,
+                'honeypots' => $totals[FirewallCounterRepository::HONEYPOTS] ?? 0,
+                'checksFailed' => $totals[FirewallCounterRepository::CHECKS_FAILED] ?? 0,
+            ];
+            if (array_sum($line) > 0) {
+                $days[] = ['date' => (string) $date] + $line;
+            }
+        }
+
+        return $days;
+    }
+
+    /**
      * @param array<string, int> $totals
      * @return array<string, int>
      */

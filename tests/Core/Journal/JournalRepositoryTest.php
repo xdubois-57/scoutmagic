@@ -253,6 +253,22 @@ class JournalRepositoryTest extends TestCase
         $this->assertSame(3, $this->repo->count());
     }
 
+    /** Issue #2145: the firewall page links to all its detections at once. */
+    public function testATrailingStarFiltersOnAFamilyOfEventTypes(): void
+    {
+        $this->repo->insert('core', 'waf_probe', 'security', 'a', null, null);
+        $this->repo->insert('core', 'waf_honeypot', 'security', 'b', null, null);
+        $this->repo->insert('core', 'firewall_mode_changed', 'security', 'c', null, null);
+        // The underscore is a letter here, not a wildcard.
+        $this->repo->insert('core', 'wafer_ordered', 'security', 'd', null, null);
+
+        $types = array_column($this->repo->search(eventType: 'waf_*'), 'event_type');
+        sort($types);
+
+        $this->assertSame(['waf_honeypot', 'waf_probe'], $types);
+        $this->assertSame(2, $this->repo->count(eventType: 'waf_*'));
+    }
+
     /**
      * Issue #1531: one account's occurrences of one event since a moment,
      * optionally at one level — the counter behind the bounded

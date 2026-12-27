@@ -20,7 +20,7 @@
     {% if firewall_mode == 'observe' %}
         <div class="alert alert-info" id="firewall-state">
             <strong>Mode observation.</strong> Rien n'est bloqué : chaque requête qui l'aurait été est seulement
-            comptée et journalisée. Regardez ce qui suit pendant deux à quatre semaines, puis passez en mode actif.
+            comptée, et le journal note les sources qui auraient été freinées. Regardez ce qui suit pendant deux à quatre semaines, puis passez en mode actif.
         </div>
     {% elseif firewall_mode == 'off' %}
         <div class="alert alert-secondary" id="firewall-state">
@@ -93,8 +93,44 @@
                             aussi servi à une connexion au site : sans doute des personnes. Regardez pourquoi avant de passer en mode actif.
                         {% endif %}
                     {% endif %}
-                    <a href="/admin/journal?level=security&amp;search=Pare-feu&amp;date_from={{ first_day }}">Voir dans le journal</a>
+                    <a href="/admin/journal?level=security&amp;type=waf_*&amp;date_from={{ first_day }}">Voir dans le journal</a>
                 </p>
+                <p class="small text-body-secondary mt-1 mb-0" id="firewall-week-journal">
+                    Le journal ne garde une ligne que pour une source {{ _is_active ? 'freinée' : 'qui aurait été freinée' }}
+                    (ou une vérification échouée), au plus une par heure et par source : une détection isolée se compte
+                    ci-dessus sans y figurer.
+                </p>
+                {% if days is not empty %}
+                    <details class="small mt-2" id="firewall-week-days">
+                        <summary>Détail par jour</summary>
+                        <div class="table-responsive mt-2">
+                            <table class="table table-sm align-middle mb-0">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Jour</th>
+                                        <th scope="col" class="text-end">Sondes</th>
+                                        <th scope="col" class="text-end">Paramètres</th>
+                                        <th scope="col" class="text-end">Rafales</th>
+                                        <th scope="col" class="text-end">Honeypots</th>
+                                        <th scope="col" class="text-end">Vérifications échouées</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for day in days %}
+                                        <tr>
+                                            <th scope="row" class="fw-normal text-nowrap">{{ day.date|french_date }}</th>
+                                            <td class="text-end">{{ day.probes }}</td>
+                                            <td class="text-end">{{ day.parameters }}</td>
+                                            <td class="text-end">{{ day.bursts }}</td>
+                                            <td class="text-end">{{ day.honeypots }}</td>
+                                            <td class="text-end">{{ day.checksFailed }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </details>
+                {% endif %}
                 {# A robot can say so too: the figure tells whether that door is used. #}
                 <p class="small text-body-secondary mt-1 mb-0" id="firewall-week-foreign">
                     Non comptée{{ week.foreign > 1 ? 's' }} ici : <strong>{{ week.foreign|number_format(0, ',', ' ') }}</strong> requête{{ week.foreign > 1 ? 's' }} suspecte{{ week.foreign > 1 ? 's' }} qui se {{ week.foreign > 1 ? 'disent venues' : 'dit venue' }} d'un autre site.

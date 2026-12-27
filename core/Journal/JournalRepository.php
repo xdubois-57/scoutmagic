@@ -360,7 +360,12 @@ class JournalRepository
             $where[] = 'category = ?';
             $params[] = $category;
         }
-        if ($eventType !== null && $eventType !== '') {
+        // A trailing star asks for a family of types: « waf_* » is every key
+        // that starts with « waf_ », the underscore taken literally.
+        if ($eventType !== null && str_ends_with($eventType, '*')) {
+            $where[] = 'event_type LIKE ?' . LikePattern::ESCAPE;
+            $params[] = LikePattern::escape(substr($eventType, 0, -1)) . '%';
+        } elseif ($eventType !== null && $eventType !== '') {
             $where[] = 'event_type = ?';
             $params[] = $eventType;
         }
