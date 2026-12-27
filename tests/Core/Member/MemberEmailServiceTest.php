@@ -1746,6 +1746,23 @@ class MemberEmailServiceTest extends TestCase
         $this->assertSame(MemberEmailAdditionOutcome::Added, $added->outcome);
     }
 
+    /** The mailing reaches the member through such a row, so its unsubscribe is journalled too. */
+    public function testUnsubscribingThroughAPendingRowAtTheDeskAddressIsJournalled(): void
+    {
+        $this->giveTheMemberADeskAddress('desk@example.com');
+        $this->manualRow('desk@example.com');
+        // A claim on somebody else's address stays unjournalled: nothing proves it.
+        $this->manualRow('claimed@example.com');
+
+        $this->service->unsubscribe('claimed@example.com');
+        $this->service->unsubscribe('desk@example.com');
+
+        $lines = $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'member_email_unsubscribed'"
+        )->fetchColumn();
+        $this->assertSame(1, (int) $lines);
+    }
+
     /** A past year's record lists no Desk line, and not the current one as a secondary either. */
     public function testAPastRecordDoesNotListTheCurrentDeskAddressAsSecondary(): void
     {

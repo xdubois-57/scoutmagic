@@ -319,6 +319,18 @@ class AdminMemberPageServiceTest extends TestCase
         $this->assertSame(['margaux@ex.be'], $addresses);
     }
 
+    /** The list leaves that row out, so the Desk line has to say it is deactivated (issue #2143). */
+    public function testADeactivatedRowAtTheDeskAddressIsSaidOnTheDeskLine(): void
+    {
+        $this->assertFalse($this->build()['desk_email_inactive']);
+
+        $rowId = $this->emailRepository->create($this->memberId, 'famille@ex.be', 'manual', 'pending', null, null);
+        $this->assertFalse($this->build()['desk_email_inactive']);
+
+        $this->emailRepository->markInactive($rowId);
+        $this->assertTrue($this->build()['desk_email_inactive']);
+    }
+
     /**
      * The private documents block — the reverse of what this test used to
      * assert, and deliberately so: `files.owner_member_id`'s

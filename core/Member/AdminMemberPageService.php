@@ -177,6 +177,7 @@ class AdminMemberPageService
             'functions' => $this->buildFunctions($profile),
             'section_history' => $this->buildSectionHistory($profile->memberId, $scoutYearId),
             'desk_email_suspension' => $this->deskEmailSuspension($profile),
+            'desk_email_inactive' => $this->isDeskEmailInactive($profile),
             'member_emails' => $this->buildReadOnlyEmails($profile),
             'member_documents' => $this->buildDocuments($profile->memberId),
             'open_payments' =>
@@ -377,6 +378,21 @@ class AdminMemberPageService
         }
 
         return $rows;
+    }
+
+    /**
+     * Whether the member deactivated their Desk address. The row saying so
+     * may be a `manual` one, which the secondary list leaves out (issue
+     * #2143): the Desk line is then the only place to say it.
+     */
+    private function isDeskEmailInactive(MemberProfile $profile): bool
+    {
+        if ($profile->email === null || $profile->email === '') {
+            return false;
+        }
+
+        return $this->memberEmailRepository->findByMemberAndEmail($profile->memberId, $profile->email)
+            ?->isInactive() ?? false;
     }
 
     /**

@@ -785,16 +785,16 @@ class MemberEmailService
     public function unsubscribe(string $email, ?callable $deferNotification = null): void
     {
         $email = mb_strtolower(trim($email));
-        $rows = array_filter(
-            $this->repository->findAllByEmail($email),
-            fn(MemberEmail $row): bool => $this->controlIsProven($row)
-        );
+        $rows = $this->repository->findAllByEmail($email);
         $currentYear = $this->scoutYearResolver?->getCurrentPublicYear() ?? $this->scoutYearService->getCurrentYear();
         $affectedMemberNames = [];
         foreach ($rows as $index => $row) {
             $profile = $this->memberService->findProfileByMemberAndYear($row->memberId, (int) $currentYear['id']);
+            $atDeskAddress = mb_strtolower(trim($profile->email ?? '')) === $email;
             // Desk overrides survive imports, so only the current profile proves this address's link.
-            if ($row->isDeskSourced() && mb_strtolower(trim($profile->email ?? '')) !== $email) {
+            // An unconfirmed row is proven the same way, and only that way (issue #2143): the
+            // mailing now reaches the member through it.
+            if (($row->isDeskSourced() || !$this->controlIsProven($row)) && !$atDeskAddress) {
                 unset($rows[$index]);
                 continue;
             }

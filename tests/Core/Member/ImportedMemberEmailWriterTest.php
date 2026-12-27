@@ -174,6 +174,19 @@ final class ImportedMemberEmailWriterTest extends TestCase
         $this->writer->write($this->memberId, 'sixieme@example.org', null, null);
     }
 
+    /** As in addEmail(): a row standing at the Desk address is that address (issue #2143). */
+    public function testARowAtTheDeskAddressTakesNoPlaceUnderTheCap(): void
+    {
+        $this->deskAddress('desk@example.org');
+        $this->emails->create($this->memberId, 'desk@example.org', MemberEmail::SOURCE_MANUAL, MemberEmail::STATUS_PENDING, null, null);
+        for ($i = 1; $i <= 4; $i++) {
+            $this->writer->write($this->memberId, "a{$i}@example.org", null, null);
+        }
+
+        $this->assertSame(4, $this->writer->secondaryCount($this->memberId));
+        $this->assertNull($this->writer->rejectionReason($this->memberId, 'cinquieme@example.org'));
+    }
+
     public function testTheAnalysisCountsTheAddressesItIsAboutToAdd(): void
     {
         $this->writer->write($this->memberId, 'a1@example.org', null, null);
