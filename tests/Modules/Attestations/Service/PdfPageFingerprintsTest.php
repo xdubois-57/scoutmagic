@@ -40,6 +40,29 @@ class PdfPageFingerprintsTest extends TestCase
         }
     }
 
+    /**
+     * The limits of a page say nothing of a file with thousands of them: once
+     * its time is up, the pages left give no answer.
+     */
+    public function testAFileGetsNoMoreThanItsTime(): void
+    {
+        $page = '/Contents 1000 0 R';
+        $path = (string) tempnam(sys_get_temp_dir(), 'attestations_fingerprint_');
+        file_put_contents($path, Pdf::buildRaw([$page, $page], [1000 => Pdf::stream('0 0 m 9 9 l S')]));
+
+        try {
+            $inTime = PdfPageFingerprints::open($path);
+            $late = PdfPageFingerprints::open($path, 0.0);
+
+            $this->assertNotNull($inTime?->of(2));
+            $this->assertNotNull($late);
+            $this->assertNull($late->of(1));
+            $this->assertNull($late->of(2));
+        } finally {
+            @unlink($path);
+        }
+    }
+
     /** One image of four grey points. */
     private static function image(string $points, string $entries = ''): string
     {

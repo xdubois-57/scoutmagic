@@ -62,6 +62,13 @@ final class PdfPageFingerprints
     private const MAX_DEPTH = 40;
 
     /**
+     * How long the pages of one file may take together. The limits below
+     * hold for a page, and a file can have thousands: past this, the pages
+     * left give no answer. Several hundred certificates take a second or two.
+     */
+    private const MAX_SECONDS = 10.0;
+
+    /**
      * What the letter tables of a page's fonts may weigh together. Read
      * entry by entry, they take many times their size in memory; a font of
      * one document has a table of a few kilobytes.
@@ -127,8 +134,9 @@ final class PdfPageFingerprints
      *                          fonts and the like: the size of the file. Each
      *                          is read once, so only streams laid over one
      *                          another can come to more.
+     * @param float $deadline   on the clock of {@see now()}
      */
-    private function __construct(private PdfParser $parser, private int $rawBytesLeft)
+    private function __construct(private PdfParser $parser, private int $rawBytesLeft, private float $deadline)
     {
         $this->named = new \WeakMap();
         $this->namedFonts = new \WeakMap();
@@ -136,22 +144,34 @@ final class PdfPageFingerprints
     }
 
     /** Null when the file cannot be opened: nothing in it can be compared. */
-    public static function open(string $pdfPath): ?self
+    public static function open(string $pdfPath, float $seconds = self::MAX_SECONDS): ?self
     {
         if (!is_readable($pdfPath)) {
             return null;
         }
 
         try {
-            return new self(new PdfParser(StreamReader::createByFile($pdfPath)), (int) filesize($pdfPath));
+            $parser = new PdfParser(StreamReader::createByFile($pdfPath));
+
+            return new self($parser, (int) filesize($pdfPath), self::now() + $seconds);
         } catch (\Throwable) {
             return null;
         }
     }
 
+    /** Seconds on a clock nobody sets. */
+    private static function now(): float
+    {
+        return hrtime(true) / 1e9;
+    }
+
     /** @param int $page 1-based */
     public function of(int $page): ?string
     {
+        if (self::now() >= $this->deadline) {
+            return null;
+        }
+
         // An object left half read by a page that failed is no cycle.
         $this->digests = array_filter($this->digests, is_string(...));
         // Fonts are the one thing kept whole: for a page, not for the file.
