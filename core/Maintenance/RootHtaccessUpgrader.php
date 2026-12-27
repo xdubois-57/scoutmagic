@@ -75,7 +75,7 @@ HTACCESS;
 # PHP's own error log under its usual relative name, and the files the site
 # or its host may leave in a served directory — keys, encrypted secrets,
 # database dumps, logs, databases, backups and editor swap files.
-<FilesMatch "(?i)^(error_log|.+\.(key|enc|sql|log|sqlite3?|db|bak|swp))$">
+<FilesMatch "(?i)^(error_log|.*\.(key|enc|sql|log|sqlite3?|db|bak|swp))$">
 HTACCESS;
 
     public const NOT_APPLICABLE = 'not_applicable';

@@ -151,6 +151,77 @@ final class WebServerRulesProbeTest extends TestCase
         $this->assertSame(3, $server->requests);
     }
 
+    /** A witness that got no answer was not tested: impossible, never « all refused ». */
+    public function testAWitnessWithoutAnswerMakesTheCheckImpossible(): void
+    {
+        $server = new FakeWebServer($this->root . '/public', refused: ['dotfile'], silent: ['error_log']);
+        $probe = $this->probe($server);
+
+        $this->assertSame(WebServerRulesProbe::IMPOSSIBLE, $probe->read()['status']);
+        $this->assertStringContainsString('error_log', $probe->read()['reason']);
+        $this->assertFalse((new WebServerRulesCheck($probe))->read()->underRearm);
+    }
+
+    /** …but a witness served is reported even when another went untested. */
+    public function testAServedWitnessIsReportedWhateverWentUntested(): void
+    {
+        $server = new FakeWebServer($this->root . '/public', silent: ['error_log']);
+
+        $this->assertSame(['dotfile'], $this->probe($server)->read()['exposed']);
+    }
+
+    /** A witness that could not be written was not tested either. */
+    public function testAWitnessThatCannotBeWrittenMakesTheCheckImpossible(): void
+    {
+        touch($this->root . '/index.php');
+        rmdir($this->root . '/storage');
+        touch($this->root . '/storage');
+        $server = new FakeWebServer($this->root, refused: ['dotfile', 'error_log']);
+        $probe = $this->probe($server);
+
+        $this->assertSame(WebServerRulesProbe::IMPOSSIBLE, $probe->read()['status']);
+        $this->assertStringContainsString('storage/', $probe->read()['reason']);
+    }
+
+    /** In the single-tree layout PHP's own log under storage/logs/ is asked for, never written. */
+    public function testTheConfinedPhpLogIsAskedForWhenItExists(): void
+    {
+        touch($this->root . '/index.php');
+        mkdir($this->root . '/storage/logs');
+        file_put_contents($this->root . '/storage/logs/php-errors.log', "[27-Dec-2026] PHP Notice\n");
+        $server = new FakeWebServer($this->root, refused: ['dotfile', 'error_log', 'storage_php']);
+
+        $this->assertSame(['storage_file', 'php_error_log'], $this->probe($server)->read()['exposed']);
+        $this->assertSame(
+            "[27-Dec-2026] PHP Notice\n",
+            file_get_contents($this->root . '/storage/logs/php-errors.log')
+        );
+
+        unlink($this->root . '/storage/logs/php-errors.log');
+        $this->assertNotContains('php_error_log', $this->probe($server)->read()['exposed']);
+        $this->assertFileDoesNotExist($this->root . '/storage/logs/php-errors.log', 'never written');
+    }
+
+    /**
+     * A witness somebody else wrote to meanwhile — a PHP worker with a
+     * host-locked `error_log` — is left with what it holds.
+     */
+    public function testAWitnessChangedMeanwhileIsNotRemoved(): void
+    {
+        $server = new FakeWebServer(
+            $this->root . '/public',
+            refused: ['dotfile', 'error_log'],
+            onRequest: function (string $path): void {
+                if ($path === '/error_log') {
+                    file_put_contents($this->root . '/public/error_log', "PHP Warning\n", FILE_APPEND);
+                }
+            }
+        );
+        $this->probe($server)->read();
+
+        $this->assertStringEndsWith("PHP Warning\n", (string) file_get_contents($this->root . '/public/error_log'));
+    }
+
     public function testOnlyAPlainWebAddressIsUsed(): void
     {
         $this->assertSame(
@@ -196,11 +267,14 @@ final class FakeWebServer extends BoundedHttpClient
 
     /**
      * @param list<string> $refused witness kinds: control, dotfile, error_log, storage_file, storage_php
+     * @param list<string> $silent  witness kinds that get no answer at all, as a timeout
      */
     public function __construct(
         private readonly string $documentRoot,
         private readonly array $refused = [],
-        private readonly bool $unreachable = false
+        private readonly bool $unreachable = false,
+        private readonly array $silent = [],
+        private readonly ?\Closure $onRequest = null
     ) {
     }
 
@@ -223,6 +297,12 @@ final class FakeWebServer extends BoundedHttpClient
         }
 
         $path = rawurldecode((string) parse_url($url, PHP_URL_PATH));
+        if ($this->onRequest !== null) {
+            ($this->onRequest)($path);
+        }
+        if (in_array(self::kind($path), $this->silent, true)) {
+            return new BoundedHttpResponse([], null, true, 'Operation timed out');
+        }
         $file = $this->documentRoot . $path;
         if (in_array(self::kind($path), $this->refused, true)) {
             return new BoundedHttpResponse(['HTTP/1.1 403 Forbidden'], 'Forbidden');

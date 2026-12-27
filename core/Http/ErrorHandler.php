@@ -175,7 +175,8 @@ final class ErrorHandler
      * @param string|null $publicDir the directory of the front controller, when known
      * @param (callable(string): bool)|null $apply sets `error_log` and says whether it
      *        took — {@see applyErrorLog()}; a test plays the locked host with it
-     * @return string|null the path now in use when it was changed, null when kept
+     * @return string|null the path now in use when it was changed (`syslog` when
+     *         no directory can be made under `storage/logs`), null when kept
      */
     public static function confineErrorLog(
         string $basePath,
@@ -201,7 +202,16 @@ final class ErrorHandler
 
         $directory = rtrim($basePath, '/') . '/storage/logs';
         if (!is_dir($directory) && !@mkdir($directory, 0750, true) && !is_dir($directory)) {
-            // Nowhere safe to write: no log at all beats one the web serves.
+            // Nowhere under storage/: the system logger, which no web server
+            // serves. A setting, not `log_errors = 0`, so that explicit
+            // `error_log()` calls follow it too and a later register() —
+            // which turns `log_errors` back on — cannot reopen the served
+            // file (review of PR #2132). Logging goes off only when even
+            // that does not take.
+            $apply ??= self::applyErrorLog(...);
+            if ($apply('syslog')) {
+                return 'syslog';
+            }
             ini_set('log_errors', '0');
 
             return null;

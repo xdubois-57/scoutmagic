@@ -1385,7 +1385,9 @@ class InstallUpdateHandler implements TaskHandlerInterface
             \Core\Maintenance\RootHtaccessUpgrader::UPGRADED
                 => 'Le fichier .htaccess de la racine du site a été mis à jour : les fichiers du projet '
                     . '(VERSION, composer.lock, documentation…), le journal d\'erreurs PHP et les fichiers '
-                    . 'sensibles (journaux, clés, sauvegardes) ne sont plus servis par le serveur web',
+                    . 'sensibles (journaux, clés, sauvegardes) y sont désormais refusés, pour autant que '
+                    . 'le serveur web applique ce fichier — le contrôle quotidien '
+                    . '« Règles du serveur web » le vérifie',
             \Core\Maintenance\RootHtaccessUpgrader::UNRECOGNISED
                 => 'Le fichier .htaccess de la racine du site n\'a pas la forme attendue : il n\'a pas été modifié. '
                     . 'VERSION, composer.lock, la documentation et le journal d\'erreurs PHP peuvent y rester '

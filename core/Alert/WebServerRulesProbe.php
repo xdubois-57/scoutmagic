@@ -10,6 +10,7 @@ namespace Core\Alert;
 
 use Core\Config\SettingService;
 use Core\Http\BoundedHttpClient;
+use Core\Http\ErrorHandler;
 use Core\Storage\Location\WebServedArea;
 
 /**
@@ -24,7 +25,8 @@ use Core\Storage\Location\WebServedArea;
  * while the only visible sign is that the site has stopped working.
  *
  * **What is asked for.** Witness files written for the occasion with a
- * random content and removed right after, never a real file of the site:
+ * random content, created only where nothing is (never overwriting) and
+ * removed right after if still as written; two real files are only read:
  *
  * - a control file in the document root, which MUST be served as written —
  *   when it is not, nothing else proves anything, and the reading is
@@ -34,8 +36,14 @@ use Core\Storage\Location\WebServedArea;
  *   a real one is there, it is left untouched and the answer is compared
  *   with its first bytes, read here and sent nowhere;
  * - in the single-tree layout only, a file and a `.php` file under
- *   `storage/`, where every upload goes. In the public-directory layout
- *   `storage/` is outside the document root and has no address.
+ *   `storage/`, where every upload goes, and PHP's own log there when it
+ *   exists ({@see ErrorHandler::confineErrorLog()}), compared like a real
+ *   `error_log`. In the public-directory layout `storage/` is outside the
+ *   document root and has no address.
+ *
+ * A witness that could not be written, or got no answer at all, was not
+ * tested: unless another one was served, the reading is « impossible » —
+ * never « all refused » on a pass that proved nothing.
  *
  * **The address is `base_url`**, the one the superadmin gave the setup
  * wizard and every e-mail link is built from — never the `Host` of a request,
@@ -67,6 +75,7 @@ class WebServerRulesProbe
         'error_log' => 'le journal d\'erreurs PHP (error_log)',
         'storage_file' => 'un fichier du dossier storage/',
         'storage_php' => 'un fichier PHP du dossier storage/',
+        'php_error_log' => 'le journal d\'erreurs PHP du site (storage/logs/)',
     ];
 
     private const TIMEOUT_SECONDS = 10.0;
@@ -106,7 +115,7 @@ class WebServerRulesProbe
 
         $documentRoot = $this->documentRoot();
         $token = 'scoutmagic-witness-' . bin2hex(random_bytes(8));
-        /** @var list<string> $written */
+        /** @var array<string, string> $written */
         $written = [];
 
         try {
@@ -126,49 +135,84 @@ class WebServerRulesProbe
             }
 
             $exposed = [];
+            $untested = [];
             foreach ($this->witnesses($documentRoot) as $id => $witness) {
-                [$path, $url] = $witness;
+                [$path, $url, $readOnly] = $witness;
                 $existing = is_file($path);
-                if (!$existing && !$this->write($path, $token, $written)) {
+                if (!$existing && ($readOnly || !$this->write($path, $token, $written))) {
+                    if (!$readOnly) {
+                        $untested[] = $id;
+                    }
                     continue;
                 }
                 $answer = $this->fetch($base, $url);
+                if ($answer['status'] === null) {
+                    $untested[] = $id;
+                    continue;
+                }
                 $expected = $existing ? self::head($path, strlen((string) $answer['body'])) : $token;
                 if (self::served($answer, $expected, $id === 'storage_php' ? $token : null)) {
                     $exposed[] = $id;
                 }
             }
 
+            // A witness that could not be written, or got no answer, was not
+            // tested: « all refused » is only said of a complete pass, or a
+            // standing alert would clear on a check that proved nothing
+            // (review of PR #2132). A confirmed exposure is reported anyway.
+            if ($exposed === [] && $untested !== []) {
+                return self::impossible(
+                    'certains fichiers témoins n\'ont pas pu être écrits ou n\'ont pas reçu de réponse ('
+                    . implode(', ', array_map(
+                        static fn (string $id): string => self::WITNESS_LABELS[$id] ?? $id,
+                        $untested
+                    )) . ')'
+                );
+            }
+
             return ['status' => $exposed === [] ? self::OK : self::EXPOSED, 'exposed' => $exposed, 'reason' => ''];
         } finally {
-            foreach ($written as $file) {
-                @unlink($file);
+            foreach ($written as $file => $content) {
+                // Removed only as written: a PHP worker that took the path
+                // since (a host-locked `error_log`) keeps what it wrote.
+                if (@file_get_contents($file) === $content) {
+                    @unlink($file);
+                }
             }
         }
     }
 
     /**
-     * The witnesses beside the control, by id: where each is written, and
-     * the path it answers on below the public address.
+     * The witnesses beside the control, by id: where each is written, the
+     * path it answers on below the public address, and whether it is only
+     * read — a real file asked for when it exists, never written.
      *
-     * @return array<string, array{0: string, 1: string}>
+     * @return array<string, array{0: string, 1: string, 2: bool}>
      */
     private function witnesses(string $documentRoot): array
     {
         $suffix = bin2hex(random_bytes(6));
         $witnesses = [
-            'dotfile' => [$documentRoot . '/.scoutmagic-witness-' . $suffix, '.scoutmagic-witness-' . $suffix],
-            'error_log' => [$documentRoot . '/error_log', 'error_log'],
+            'dotfile' => [$documentRoot . '/.scoutmagic-witness-' . $suffix, '.scoutmagic-witness-' . $suffix, false],
+            'error_log' => [$documentRoot . '/error_log', 'error_log', false],
         ];
         if (WebServedArea::isLayoutB($this->basePath)) {
             $storage = rtrim($this->basePath, '/') . '/storage';
             $witnesses['storage_file'] = [
                 $storage . '/scoutmagic-witness-' . $suffix . '.txt',
                 'storage/scoutmagic-witness-' . $suffix . '.txt',
+                false,
             ];
             $witnesses['storage_php'] = [
                 $storage . '/scoutmagic-witness-' . $suffix . '.php',
                 'storage/scoutmagic-witness-' . $suffix . '.php',
+                false,
+            ];
+            // Where ErrorHandler::confineErrorLog() now puts PHP's log.
+            $witnesses['php_error_log'] = [
+                $storage . '/logs/' . ErrorHandler::PHP_ERROR_LOG,
+                'storage/logs/' . ErrorHandler::PHP_ERROR_LOG,
+                true,
             ];
         }
 
@@ -195,17 +239,26 @@ class WebServerRulesProbe
     }
 
     /**
-     * @param list<string> $written
+     * Created, never overwritten (`x`): a file that appeared since it was
+     * looked for is somebody else's.
+     *
+     * @param array<string, string> $written path => content, for the cleanup
      */
     private function write(string $path, string $token, array &$written): bool
     {
         $content = str_ends_with($path, '.php') ? '<?php echo \'' . $token . '\';' : $token;
-        if (@file_put_contents($path, $content) !== strlen($content)) {
+        $handle = @fopen($path, 'x');
+        if ($handle === false) {
+            return false;
+        }
+        $complete = fwrite($handle, $content) === strlen($content);
+        fclose($handle);
+        if (!$complete) {
             @unlink($path);
 
             return false;
         }
-        $written[] = $path;
+        $written[$path] = $content;
 
         return true;
     }

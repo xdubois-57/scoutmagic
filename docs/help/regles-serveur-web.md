@@ -30,8 +30,10 @@ configuration. Elle les efface aussitôt après. Sont demandés :
 - dans l'arborescence unique, un fichier et un fichier PHP du dossier
   `storage/`, où arrive tout ce qui est envoyé au site.
 
-Aucun vrai fichier du site n'est lu ni envoyé, aucune redirection n'est
-suivie, et l'alerte nomme les témoins servis sans leur contenu.
+Un vrai `error_log`, ou le journal d'erreurs du site sous `storage/logs/`,
+est demandé tel quel : ses premiers octets sont lus sur le serveur pour
+comparer, sans être modifiés ni effacés ni envoyés. Aucune redirection
+n'est suivie, et l'alerte nomme les témoins servis sans leur contenu.
 
 ## « Le serveur web sert des fichiers qu'il devrait refuser »
 
@@ -51,7 +53,8 @@ témoin qui devait être servi. La raison est donnée avec l'alerte :
   dans sa configuration ;
 - **adresse injoignable** : certains hébergeurs empêchent le serveur
   d'appeler sa propre adresse ; demandez-leur de l'autoriser ;
-- **autre réponse que le témoin** : l'adresse mène ailleurs, ou redirige.
+- **autre réponse que le témoin** : l'adresse mène ailleurs, ou redirige ;
+- **témoin non écrit ou sans réponse** : le contrôle est incomplet.
 
 Tant que le contrôle ne peut pas se faire, rien ne dit si les fichiers
 privés sont encore protégés.

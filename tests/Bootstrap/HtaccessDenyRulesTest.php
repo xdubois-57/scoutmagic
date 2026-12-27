@@ -61,6 +61,8 @@ class HtaccessDenyRulesTest extends TestCase
             'a log, other case' => ['Debug.LOG'],
             'a database dump' => ['dump.sql'],
             'the master key' => ['master.key'],
+            'an extension-only name (review of PR #2132)' => ['.key'],
+            'an extension-only log' => ['.LOG'],
             'encrypted secrets' => ['secrets.enc'],
             'a SQLite database' => ['site.sqlite'],
             'a SQLite 3 database' => ['site.sqlite3'],

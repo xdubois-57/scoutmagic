@@ -98,17 +98,39 @@ final class ErrorLogConfinementTest extends TestCase
         $this->assertSame('', ini_get('error_log'));
     }
 
-    public function testNoWritableStorageTurnsLoggingOffRatherThanServingIt(): void
+    /**
+     * No directory can be made under storage/ (a file stands where it should
+     * be, whoever runs the suite): the system logger, which nothing serves,
+     * for automatic logging and explicit `error_log()` calls alike — and a
+     * later register() turning `log_errors` back on does not reopen the
+     * served file (review of PR #2132).
+     */
+    public function testNoWritableStorageFallsBackToTheSystemLogger(): void
     {
-        // A file where storage/ should be: no directory can be made there,
-        // whoever runs the suite.
+        rmdir($this->root . '/storage');
+        touch($this->root . '/storage');
+        ini_set('error_log', $this->root . '/public/error_log');
+
+        $this->assertSame('syslog', ErrorHandler::confineErrorLog($this->root, $this->root . '/public'));
+        $this->assertSame('syslog', ini_get('error_log'));
+        ini_set('log_errors', '1');
+        error_log('ScoutMagic test #2104: this line goes to the system logger');
+        $this->assertFileDoesNotExist($this->root . '/public/error_log', 'nothing writes to the served file');
+    }
+
+    /** When even the system logger does not take, logging goes off rather than serving the file. */
+    public function testNoWritableStorageAndNoSystemLoggerTurnsLoggingOff(): void
+    {
         rmdir($this->root . '/storage');
         touch($this->root . '/storage');
         ini_set('error_log', 'error_log');
 
-        $this->assertNull(ErrorHandler::confineErrorLog($this->root, $this->root . '/public'));
+        $this->assertNull(ErrorHandler::confineErrorLog(
+            $this->root,
+            $this->root . '/public',
+            static fn (string $target): bool => false
+        ));
         $this->assertSame('0', ini_get('log_errors'));
-        $this->assertSame('error_log', ini_get('error_log'), 'and nothing writes to the served file');
     }
 
     /**
