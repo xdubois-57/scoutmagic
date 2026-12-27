@@ -795,15 +795,21 @@ class AccountControllerTest extends TestCase
         yield 'invalid JSON' => ['{"response":'];
         yield 'a JSON string' => ['"bonjour"'];
         yield 'a JSON number' => ['12'];
-        yield 'response is a string' => [(string) json_encode(['response' => 'abc'])];
+        yield 'response is a string' => [(string) json_encode(['device_label' => 'Clé', 'response' => 'abc'])];
         yield 'clientDataJSON is a number' => [(string) json_encode([
+            'device_label' => 'Clé',
             'response' => ['clientDataJSON' => 5, 'attestationObject' => $truncatedCbor],
         ])];
-        yield 'attestationObject missing' => [(string) json_encode(['response' => ['clientDataJSON' => $clientData]])];
+        yield 'attestationObject missing' => [(string) json_encode([
+            'device_label' => 'Clé',
+            'response' => ['clientDataJSON' => $clientData],
+        ])];
         yield 'attestationObject is not base64url' => [(string) json_encode([
+            'device_label' => 'Clé',
             'response' => ['clientDataJSON' => $clientData, 'attestationObject' => '%%%'],
         ])];
         yield 'truncated CBOR' => [(string) json_encode([
+            'device_label' => 'Clé',
             'response' => ['clientDataJSON' => $clientData, 'attestationObject' => $truncatedCbor],
         ])];
         yield 'device_label is an array' => [(string) json_encode([
@@ -837,6 +843,42 @@ class AccountControllerTest extends TestCase
             json_decode($response->getBody(), true)
         );
         $this->assertSame([], $this->webAuthnRepo->findByUserAccountId($this->userId));
+    }
+
+    /** @return iterable<string, array{array<string, string>}> */
+    public static function namelessRegistrations(): iterable
+    {
+        yield 'no name at all' => [[]];
+        yield 'an empty name' => [['device_label' => '']];
+        yield 'spaces only' => [['device_label' => '   ']];
+        yield 'non-breaking and em spaces only' => [['device_label' => "\u{00A0}\u{2003}"]];
+        yield 'zero-width characters only' => [['device_label' => "\u{200B}\u{200C}\u{200D}\u{2060}\u{FEFF}"]];
+    }
+
+    /**
+     * Issue #2110: the name is required by the server too, not only by the forms.
+     *
+     * @param array<string, string> $body
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('namelessRegistrations')]
+    public function testAPasskeyWithoutANameIsRefused(array $body): void
+    {
+        $webAuthn = $this->createMock(WebAuthnService::class);
+        $webAuthn->expects($this->never())->method('verifyRegistration');
+        $controller = $this->controllerWithAlerts($webAuthn);
+
+        $response = $controller->passkeyRegister($this->makeJsonRequest(
+            $body,
+            ['HTTP_X_CSRF_TOKEN' => CsrfGuard::generateToken()]
+        ), []);
+
+        $this->assertSame(400, $response->getStatusCode());
+        $this->assertSame(
+            ['success' => false, 'error' => 'Donnez un nom à cette clé.'],
+            json_decode($response->getBody(), true)
+        );
+        $this->assertSame([], $this->alertsSent);
+        $this->assertSame([], $this->journaledEvents());
     }
 
     /** The technical reason stays in the exception; the visitor reads the generic sentence. */

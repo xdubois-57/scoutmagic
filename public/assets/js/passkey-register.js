@@ -28,6 +28,47 @@
 //                                             `/login?` address
 //   {status: 'error', message}              — anything else
 (function () {
+    var MISSING_NAME = 'Donnez un nom à cette clé.';
+    // Something must show: the server's rule (AccountController), so that
+    // the refusal comes before the device's prompt. `trim()` alone keeps
+    // zero-width characters.
+    var VISIBLE = /[\p{L}\p{N}\p{P}\p{S}]/u;
+
+    /**
+     * @param {string|null|undefined} value
+     * @returns {string} the trimmed name, or '' when nothing in it shows
+     */
+    function usableName(value) {
+        var name = (value || '').trim();
+        return VISIBLE.test(name) ? name : '';
+    }
+
+    /**
+     * The key's name is required in both forms (#2110). Reads it from the
+     * field, and says so beside the field when it is missing — the error
+     * clears as soon as the reader types.
+     *
+     * @param {HTMLInputElement|null} input
+     * @param {Element|null} errorBox the field's own error line
+     * @returns {string} the trimmed name, or '' after marking the field
+     */
+    function readName(input, errorBox) {
+        var name = usableName(input?.value);
+        if (name || !input) {
+            return name;
+        }
+        input.classList.add('is-invalid');
+        input.setAttribute('aria-invalid', 'true');
+        errorBox?.classList.remove('d-none');
+        input.addEventListener('input', function () {
+            input.classList.remove('is-invalid');
+            input.removeAttribute('aria-invalid');
+            errorBox?.classList.add('d-none');
+        }, { once: true });
+        input.focus();
+        return '';
+    }
+
     /**
      * WebAuthn speaks ArrayBuffer; the server speaks base64url. These two
      * are the whole translation.
@@ -129,12 +170,15 @@
     }
 
     /**
-     * @param {string} deviceLabel the key's name; « Clé sans nom » if empty
+     * @param {string} deviceLabel the key's name, required
      * @returns {Promise<PasskeyRegistrationResult>}
      */
     async function register(deviceLabel) {
         var api = window.ScoutMagicApi;
-        var label = (deviceLabel || '').trim() || 'Clé sans nom';
+        var label = usableName(deviceLabel);
+        if (!label) {
+            return { status: 'error', message: MISSING_NAME };
+        }
 
         var optRes = await api.getJson('/account/passkey/register-options');
         var refusal = reauthentication(optRes.data);
@@ -184,5 +228,6 @@
         isSupported: isSupported,
         hasPlatformAuthenticator: hasPlatformAuthenticator,
         register: register,
+        readName: readName,
     };
 }());

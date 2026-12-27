@@ -163,9 +163,19 @@
 
             <div id="passkey-add-section">
                 <div class="mb-2" id="passkey-label-input" style="display:none;">
-                    <label class="form-label small" for="passkey-device-label">Nom de cette clé</label>
-                    <input type="text" id="passkey-device-label" class="form-control form-control-sm"
-                           placeholder="ex. iPhone de Jean" maxlength="100">
+                    {% include 'partials/form_field.html.twig' with {
+                        field_id: 'passkey-device-label',
+                        label: 'Nom de cette clé',
+                        placeholder: 'ex. iPhone de Jean',
+                        maxlength: 100,
+                        required: true,
+                        size: 'sm',
+                        wrapper_class: '',
+                        describedby_extra: 'passkey-device-label-error',
+                    } only %}
+                    <div class="invalid-feedback d-block d-none" id="passkey-device-label-error" role="alert">
+                        Donnez un nom à cette clé.
+                    </div>
                 </div>
                 <button type="button" class="btn btn-outline-primary w-100-below-sm" id="passkey-add-btn">
                     <i class="bi bi-plus-lg" aria-hidden="true"></i> Ajouter une clé

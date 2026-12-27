@@ -82,16 +82,37 @@ describe('passkey-register.js — the shared registration ceremony', () => {
         });
     });
 
-    it('names an unnamed key « Clé sans nom »', async () => {
-        await window.ScoutMagicPasskeys.register('   ');
+    it.each(['', '   ', '\u200B\u200C\u200D\u2060'])('refuses the name « %s » without asking the server anything', async (name) => {
+        const result = await window.ScoutMagicPasskeys.register(name);
 
-        expect(registerBody().device_label).toBe('Clé sans nom');
+        expect(result).toEqual({ status: 'error', message: 'Donnez un nom à cette clé.' });
+        expect(create).not.toHaveBeenCalled();
+        expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('reads a name from the field, trimmed, and marks a missing one until the reader types', () => {
+        document.body.innerHTML = '<input id="name" value="  "><div id="error" class="d-none"></div>';
+        const input = document.getElementById('name');
+        const error = document.getElementById('error');
+
+        expect(window.ScoutMagicPasskeys.readName(input, error)).toBe('');
+        expect(input.classList.contains('is-invalid')).toBe(true);
+        expect(input.getAttribute('aria-invalid')).toBe('true');
+        expect(error.classList.contains('d-none')).toBe(false);
+        expect(document.activeElement).toBe(input);
+
+        input.value = '  Mon téléphone ';
+        input.dispatchEvent(new Event('input'));
+        expect(input.classList.contains('is-invalid')).toBe(false);
+        expect(input.hasAttribute('aria-invalid')).toBe(false);
+        expect(error.classList.contains('d-none')).toBe(true);
+        expect(window.ScoutMagicPasskeys.readName(input, error)).toBe('Mon téléphone');
     });
 
     it('reports a closed device prompt as the reader cancelling, not as a fault', async () => {
         create.mockImplementation(() => Promise.reject(Object.assign(new Error('x'), { name: 'NotAllowedError' })));
 
-        const result = await window.ScoutMagicPasskeys.register('');
+        const result = await window.ScoutMagicPasskeys.register('Ma clé');
 
         expect(result.status).toBe('cancelled');
         expect(registerBody()).toBeNull();
@@ -100,7 +121,7 @@ describe('passkey-register.js — the shared registration ceremony', () => {
     it('reports a key this device already holds as an error with its own sentence', async () => {
         create.mockImplementation(() => Promise.reject(Object.assign(new Error('x'), { name: 'InvalidStateError' })));
 
-        const result = await window.ScoutMagicPasskeys.register('');
+        const result = await window.ScoutMagicPasskeys.register('Ma clé');
 
         expect(result).toEqual({
             status: 'error',
@@ -114,7 +135,7 @@ describe('passkey-register.js — the shared registration ceremony', () => {
     ])('reports an old sign-in refused at %s as reauth, with the login address', async (_step, url) => {
         answers[url] = () => jsonResponse(REAUTH, 403);
 
-        const result = await window.ScoutMagicPasskeys.register('');
+        const result = await window.ScoutMagicPasskeys.register('Ma clé');
 
         expect(result).toEqual({ status: 'reauth', message: REAUTH.error, reauthUrl: REAUTH.reauth_url });
     });
@@ -123,7 +144,7 @@ describe('passkey-register.js — the shared registration ceremony', () => {
         answers['/account/passkey/register-options'] = () =>
             jsonResponse({ ...REAUTH, reauth_url: 'https://evil.example/login?x' }, 403);
 
-        const result = await window.ScoutMagicPasskeys.register('');
+        const result = await window.ScoutMagicPasskeys.register('Ma clé');
 
         expect(result.status).toBe('error');
         expect(result.reauthUrl).toBeUndefined();
@@ -133,7 +154,7 @@ describe('passkey-register.js — the shared registration ceremony', () => {
     it('resolves rather than throws when the network dies', async () => {
         global.fetch = vi.fn(() => Promise.reject(new Error('offline')));
 
-        const result = await window.ScoutMagicPasskeys.register('');
+        const result = await window.ScoutMagicPasskeys.register('Ma clé');
 
         expect(result.status).toBe('error');
     });
@@ -141,7 +162,7 @@ describe('passkey-register.js — the shared registration ceremony', () => {
     it('passes on the server\'s own refusal sentence', async () => {
         answers['/account/passkey/register'] = () => jsonResponse({ success: false, error: 'Clé déjà connue.' });
 
-        const result = await window.ScoutMagicPasskeys.register('');
+        const result = await window.ScoutMagicPasskeys.register('Ma clé');
 
         expect(result).toEqual({ status: 'error', message: 'Clé déjà connue.' });
     });

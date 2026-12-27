@@ -270,6 +270,9 @@ test('a passkey registered from the account page then signs in on its own, and i
     // starts the ceremony (public/assets/js/account-passkeys.js).
     const addKey = page.getByRole('button', { name: 'Ajouter une clé' });
     await addKey.click();
+    // The name is required (#2110): without one, nothing is registered.
+    await addKey.click();
+    await expect(page.getByText('Donnez un nom à cette clé.')).toBeVisible();
     await page.getByLabel('Nom de cette clé').fill('Téléphone E2E');
     await addKey.click();
 

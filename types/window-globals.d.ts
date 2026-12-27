@@ -565,6 +565,7 @@ interface Window {
         isSupported: () => boolean;
         hasPlatformAuthenticator: () => Promise<boolean>;
         register: (deviceLabel: string) => Promise<PasskeyRegistrationResult>;
+        readName: (input: HTMLInputElement | null, errorBox: Element | null) => string;
     };
     // public/assets/js/welcome-dialog.js — « Bienvenue dans votre
     // application ! » (ARCHITECTURE.md §8.111). `showing` is set

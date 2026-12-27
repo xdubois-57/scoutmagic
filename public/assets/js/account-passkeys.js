@@ -106,7 +106,11 @@
                 toastError('L\'enregistrement a échoué.');
                 return;
             }
-            var result = await passkeys.register(labelInput?.value || '');
+            var name = passkeys.readName(labelInput, document.getElementById('passkey-device-label-error'));
+            if (!name) {
+                return;
+            }
+            var result = await passkeys.register(name);
 
             if (result.status === 'registered') {
                 // A new key changes the list, its labels and its dates —

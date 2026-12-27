@@ -198,8 +198,13 @@
 
         /** @returns {Promise<void>} */
         var addKey = async function () {
+            // A missing name is not an attempt: the proposal stays as it was.
+            var name = registrar.readName(labelInput, section.querySelector('#welcome-passkey-label-error'));
+            if (!name) {
+                return;
+            }
             state.passkey = 'pending';
-            var result = await registrar.register(labelInput?.value || '');
+            var result = await registrar.register(name);
             switch (result.status) {
                 case 'registered':
                     state.passkey = 'done';

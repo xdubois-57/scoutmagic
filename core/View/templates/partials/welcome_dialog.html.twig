@@ -47,10 +47,21 @@
                 <div data-welcome-passkey-form>
                     {# Naming the key is the only chance to tell two
                        authenticators apart later in « Mon compte » — the
-                       same field, optional, as there. #}
-                    <label class="form-label small mb-1" for="welcome-passkey-label">Nom de cette clé (facultatif)</label>
-                    <input type="text" id="welcome-passkey-label" class="form-control form-control-sm mb-2"
-                           placeholder="ex. Téléphone de Camille" maxlength="100" autocomplete="off">
+                       same field, required, as there (#2110). #}
+                    {% include 'partials/form_field.html.twig' with {
+                        field_id: 'welcome-passkey-label',
+                        label: 'Nom de cette clé',
+                        placeholder: 'ex. Téléphone de Camille',
+                        maxlength: 100,
+                        autocomplete: 'off',
+                        required: true,
+                        size: 'sm',
+                        wrapper_class: 'mb-2',
+                        describedby_extra: 'welcome-passkey-label-error',
+                    } only %}
+                    <div class="invalid-feedback d-block d-none mt-0 mb-2" id="welcome-passkey-label-error" role="alert">
+                        Donnez un nom à cette clé.
+                    </div>
                     <button type="button" class="btn btn-primary w-100" data-welcome-passkey-action>
                         Configurer une clé numérique
                     </button>

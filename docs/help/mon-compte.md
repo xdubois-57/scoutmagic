@@ -44,7 +44,7 @@ caractère spécial).
 
 Une clé numérique permet de se connecter avec l'empreinte, le visage ou
 une clé de sécurité, sans rien taper. « Ajouter une clé » : donnez-lui
-un nom (« Téléphone de Marie »), puis suivez la demande de votre
+un nom, obligatoire (« Téléphone de Marie »), puis suivez la demande de votre
 appareil. Chaque appareil enregistre la sienne. Supprimer une clé
 empêche définitivement de se connecter avec.
 
