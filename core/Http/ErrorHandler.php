@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Http;
 
 use Core\Journal\JournalService;
+use Core\Storage\Location\WebServedArea;
 
 /**
  * Last-resort handler for uncaught throwables and fatal errors.
@@ -124,6 +125,9 @@ final class ErrorHandler
      */
     private static ?\Closure $terminate = null;
 
+    /** The file {@see confineErrorLog()} points PHP at, under `storage/logs/`. */
+    public const PHP_ERROR_LOG = 'php-errors.log';
+
     /**
      * Arm the handler. Safe to call twice: the first call (before config
      * exists) installs the production-safe defaults; the second, once
@@ -146,6 +150,62 @@ final class ErrorHandler
 
         set_exception_handler([self::class, 'handleThrowable']);
         register_shutdown_function([self::class, 'handleShutdown']);
+    }
+
+    /**
+     * Where PHP's own error log goes when the host leaves it to chance
+     * (issue #2104).
+     *
+     * `log_errors` is on (see {@see register()}), and the file it writes is
+     * PHP's `error_log` setting — which this application never set. Shared
+     * hosts often leave it relative (cPanel's `error_log`), so the file
+     * landed beside the entry script, under the document root, where the web
+     * server handed it to anybody: installation paths, exception messages,
+     * traces. The `.htaccess` files now refuse that name too; this is the
+     * other half, so the file is not there to refuse in the first place.
+     *
+     * **Moved when it is empty, relative, or served** — under the document
+     * root by {@see WebServedArea}'s reading of the layout, which already
+     * knows that `storage/` of a layout-B site is refused. An absolute path
+     * outside it, and `syslog`, are the host's choice and are kept. On the
+     * command line an empty setting is kept too: PHP then writes to stderr,
+     * which is where `cron.php` wants a real error to go.
+     *
+     * @param string      $basePath  the installation's root (`dirname()` of `public/`)
+     * @param string|null $publicDir the directory of the front controller, when known
+     * @return string|null the path now in use when it was changed, null when kept
+     */
+    public static function confineErrorLog(string $basePath, ?string $publicDir = null): ?string
+    {
+        $current = trim((string) ini_get('error_log'));
+        if ($current === 'syslog' || ($current === '' && PHP_SAPI === 'cli')) {
+            return null;
+        }
+
+        if ($current !== '' && str_starts_with($current, '/')) {
+            $documentRoot = $_SERVER['DOCUMENT_ROOT'] ?? null;
+            $served = WebServedArea::of(
+                $basePath,
+                $publicDir,
+                is_string($documentRoot) ? $documentRoot : null
+            )->serves($current);
+            if (!$served) {
+                return null;
+            }
+        }
+
+        $directory = rtrim($basePath, '/') . '/storage/logs';
+        if (!is_dir($directory) && !@mkdir($directory, 0750, true) && !is_dir($directory)) {
+            // Nowhere safe to write: no log at all beats one the web serves.
+            ini_set('log_errors', '0');
+
+            return null;
+        }
+
+        $target = $directory . '/' . self::PHP_ERROR_LOG;
+        ini_set('error_log', $target);
+
+        return $target;
     }
 
     /**

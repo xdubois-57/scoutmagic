@@ -20,6 +20,10 @@ use Core\Alert\Check\PortableBackupLingerCheck;
 use Core\Alert\Check\RemoteBackupAgeCheck;
 use Core\Alert\Check\RemotePassphraseNotedCheck;
 use Core\Alert\Check\RemoteQuotaCheck;
+use Core\Alert\Check\WebServerRulesCheck;
+use Core\Alert\Check\WebServerSelfCheckCheck;
+use Core\Alert\OperationalCheck;
+use Core\Alert\WebServerRulesProbe;
 use Core\Maintenance\Remote\RemoteBackupDestination;
 use Core\Maintenance\Remote\RemotePassphrase;
 use Core\Storage\Location\Backend\QuotaReportingBackend;
@@ -143,9 +147,25 @@ class RunOperationalChecksHandler implements TaskHandlerInterface
                 relayHostsReadable: $this->secretsAreReadable($context)
             ),
             new DevelopmentModeCheck($context->settings),
+            // The installer's acceptance gate, asked again every day at the
+            // site's own address (issue #2104): the third network read of
+            // this pass, shared by its two checks.
+            ...$this->webServerChecks($context),
         ]);
 
         $this->scheduleNext($context);
+    }
+
+    /**
+     * The two checks of the web server's rules, reading one probe.
+     *
+     * @return list<OperationalCheck>
+     */
+    protected function webServerChecks(TaskContext $context): array
+    {
+        $probe = new WebServerRulesProbe($context->settings, dirname(rtrim($context->storagePath, '/')));
+
+        return [new WebServerRulesCheck($probe), new WebServerSelfCheckCheck($probe)];
     }
 
     /**

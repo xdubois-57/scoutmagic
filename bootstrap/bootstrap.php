@@ -799,7 +799,11 @@ RewriteRule ^ - [L]
 # Everything else runs through the index.php stub in this same directory.
 RewriteRule ^ index.php [L]
 
-<FilesMatch "\.(key|enc|sql|log|sqlite)$">
+# Refuse what must never be downloaded, whatever its case (issue #2104):
+# PHP's own error log under its usual relative name, and the files the site
+# or its host may leave in a served directory — keys, encrypted secrets,
+# database dumps, logs, databases, backups and editor swap files.
+<FilesMatch "(?i)^(error_log|.+\.(key|enc|sql|log|sqlite3?|db|bak|swp))$">
     Require all denied
 </FilesMatch>
 

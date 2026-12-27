@@ -1384,14 +1384,17 @@ class InstallUpdateHandler implements TaskHandlerInterface
         $message = match ($outcome) {
             \Core\Maintenance\RootHtaccessUpgrader::UPGRADED
                 => 'Le fichier .htaccess de la racine du site a été mis à jour : les fichiers du projet '
-                    . '(VERSION, composer.lock, documentation…) ne sont plus servis par le serveur web',
+                    . '(VERSION, composer.lock, documentation…), le journal d\'erreurs PHP et les fichiers '
+                    . 'sensibles (journaux, clés, sauvegardes) ne sont plus servis par le serveur web',
             \Core\Maintenance\RootHtaccessUpgrader::UNRECOGNISED
                 => 'Le fichier .htaccess de la racine du site n\'a pas la forme attendue : il n\'a pas été modifié. '
-                    . 'VERSION, composer.lock et la documentation y restent téléchargeables par le serveur web ; '
+                    . 'VERSION, composer.lock, la documentation et le journal d\'erreurs PHP peuvent y rester '
+                    . 'téléchargeables par le serveur web ; '
                     . 'reportez-vous au guide d\'installation (type « arborescence unique »)',
             \Core\Maintenance\RootHtaccessUpgrader::UNWRITABLE
                 => 'Le fichier .htaccess de la racine du site n\'a pas pu être mis à jour (droits d\'écriture) : '
-                    . 'VERSION, composer.lock et la documentation y restent téléchargeables par le serveur web ; '
+                    . 'VERSION, composer.lock, la documentation et le journal d\'erreurs PHP peuvent y rester '
+                    . 'téléchargeables par le serveur web ; '
                     . 'reportez-vous au guide d\'installation (type « arborescence unique »)',
             default => null,
         };

@@ -71,6 +71,8 @@ final class AlertSurfaces
             Check\AuthenticationLaneCheck::KEY => 'Voie d\'authentification',
             Check\DeferredMailBacklogCheck::KEY => 'Messages différés',
             Check\MailDnsRecordsCheck::KEY => 'Enregistrements DNS de l\'e-mail',
+            Check\WebServerRulesCheck::KEY => 'Règles du serveur web',
+            Check\WebServerSelfCheckCheck::KEY => 'Contrôle du serveur web',
         ];
     }
 
@@ -93,6 +95,9 @@ final class AlertSurfaces
      * - « Enregistrements DNS de l'e-mail » (issue #718 § C point 15): the
      *   records to publish, and their exact values, are on Configuration ›
      *   Courrier sortant › Authentification, and nowhere on maintenance.
+     * - « Règles du serveur web » and « Contrôle du serveur web » (issue
+     *   #2104): what to ask the host is in the help topic; the maintenance
+     *   page says nothing about the web server's rules.
      *
      * This map exists for the same reason {@see labels()} does, and it is
      * not a duplicate of what the check declares: the check's own
@@ -127,6 +132,16 @@ final class AlertSurfaces
                 'path' => Check\MailDnsRecordsCheck::AUTHENTICATION_PATH,
                 'label' => Check\MailDnsRecordsCheck::ACTION_LABEL,
                 'why' => Check\MailDnsRecordsCheck::ATTENTION_WHY,
+            ],
+            Check\WebServerRulesCheck::KEY => [
+                'path' => Check\WebServerRulesCheck::HELP_PATH,
+                'label' => Check\WebServerRulesCheck::HELP_LABEL,
+                'why' => Check\WebServerRulesCheck::ATTENTION_WHY,
+            ],
+            Check\WebServerSelfCheckCheck::KEY => [
+                'path' => Check\WebServerRulesCheck::HELP_PATH,
+                'label' => Check\WebServerRulesCheck::HELP_LABEL,
+                'why' => Check\WebServerSelfCheckCheck::ATTENTION_WHY,
             ],
         ];
     }

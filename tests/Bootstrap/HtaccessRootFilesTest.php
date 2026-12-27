@@ -209,8 +209,11 @@ class HtaccessRootFilesTest extends TestCase
         $current = \bootstrapHtaccessContent();
         $this->assertStringContainsString(RootHtaccessUpgrader::ROOT_FILE_RULES, $current);
         $previous = str_replace(
-            RootHtaccessUpgrader::DIRECTORY_RULE . "\n" . RootHtaccessUpgrader::ROOT_FILE_RULES,
-            RootHtaccessUpgrader::PREVIOUS_DIRECTORY_RULE,
+            [
+                RootHtaccessUpgrader::DIRECTORY_RULE . "\n" . RootHtaccessUpgrader::ROOT_FILE_RULES,
+                RootHtaccessUpgrader::DENY_BLOCK,
+            ],
+            [RootHtaccessUpgrader::PREVIOUS_DIRECTORY_RULE, RootHtaccessUpgrader::PREVIOUS_DENY_LINE],
             $current
         );
         $this->assertNotSame($current, $previous);

@@ -27,6 +27,8 @@ $composerAutoloader = require_once __DIR__ . '/../vendor/autoload.php';
 // on a host with display_errors on. Re-armed with the real debug flag once
 // AppConfig is available (see below).
 \Core\Http\ErrorHandler::register(false);
+// PHP's own error log is never left under the document root (issue #2104).
+\Core\Http\ErrorHandler::confineErrorLog(dirname(__DIR__), __DIR__);
 
 // Self-healing safety net for the "Update from GitHub" auto-update path
 // (Core\Maintenance\Task\InstallUpdateHandler), which copies tracked

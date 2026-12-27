@@ -75,6 +75,8 @@ $composerAutoloader = require_once __DIR__ . '/../vendor/autoload.php';
 // with "Class not found" the moment cron runs it, even though every web
 // request already works fine.
 \Core\Http\ErrorHandler::register(false);
+// PHP's own error log is never left under the document root (issue #2104).
+\Core\Http\ErrorHandler::confineErrorLog(dirname(__DIR__), __DIR__);
 \Core\System\ComposerAutoloadSync::apply($composerAutoloader, __DIR__ . '/../composer.json');
 
 use Core\Config\ScoutYearService;
