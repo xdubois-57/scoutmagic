@@ -808,10 +808,6 @@ class FinanceRbacTest extends TestCase
         $this->assertStringContainsString('CODA', $asked);
     }
 
-    /**
-     * A crafted `?account_id[]=` arrives as an array: the page falls back
-     * to the default account instead of failing on a typed parameter.
-     */
     /** Issue #2159: the receivables page names a section's account by the section's current name. */
     public function testTheReceivablesPageNamesASectionsAccountByItsSectionsName(): void
     {
@@ -830,6 +826,10 @@ class FinanceRbacTest extends TestCase
         $this->assertStringContainsString('Créances du compte <strong>Louveteaux</strong>', $page);
     }
 
+    /**
+     * A crafted `?account_id[]=` arrives as an array: the page falls back
+     * to the default account instead of failing on a typed parameter.
+     */
     public function testAnArrayAccountIdFallsBackToTheDefaultAccount(): void
     {
         [$mineAccount] = $this->twoSectionAccounts();
