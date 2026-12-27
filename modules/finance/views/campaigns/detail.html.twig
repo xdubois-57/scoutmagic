@@ -115,7 +115,7 @@
         title: campaign.label,
         badge: scout_year,
         subtitle: counts.all ~ ' créance' ~ (counts.all > 1 ? 's' : '') ~ ', une par membre'
-            ~ (account ? ' — ' ~ account.name : ''),
+            ~ (account ? ' — ' ~ account.label : ''),
     } only %}
 
     {% include '@finance/_nav.html.twig' with {'hide_account_picker': true} %}

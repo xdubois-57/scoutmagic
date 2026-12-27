@@ -349,6 +349,67 @@ class FinanceServiceTest extends TestCase
         $this->assertCount(1, $this->service->getAllAccountsForConfig());
     }
 
+    /**
+     * Issue #2159 — a section's default account created while the section
+     * had no name keeps its Desk code as stored name; what a page shows is
+     * the section's name now, and follows a later rename. Explicitly named
+     * accounts, a section without a name and a section that no longer
+     * resolves keep the stored name, which itself never changes.
+     */
+    public function testADefaultAccountIsLabelledWithItsSectionsCurrentName(): void
+    {
+        $this->pdo->exec("INSERT INTO age_branches (desk_code, label, sort_order) VALUES ('BAL', 'Baladins', 10)");
+        $branchId = (int) $this->pdo->lastInsertId();
+        $this->pdo->prepare("INSERT INTO sections (desk_code, age_branch_id, name) VALUES ('SV025B1', ?, NULL)")
+            ->execute([$branchId]);
+        $sectionId = (int) $this->pdo->lastInsertId();
+        $this->service->ensureDefaultAccountsForSections();
+        $this->pdo->prepare("UPDATE sections SET name = 'Dauphins' WHERE id = ?")->execute([$sectionId]);
+
+        $custom = $this->accountRepository->create('Staff d\'U', Account::TYPE_BANK, null, null, null, 'intendant');
+        $this->pdo->prepare("INSERT INTO sections (desk_code, age_branch_id, name) VALUES ('SV025B3', ?, '  ')")
+            ->execute([$branchId]);
+        $unnamed = $this->accountRepository->create('SV025B3', Account::TYPE_BANK, (int) $this->pdo->lastInsertId(), null, null, 'intendant', isDefault: true);
+        $orphan = $this->accountRepository->create('SV025B9', Account::TYPE_BANK, 9999, null, null, 'intendant', isDefault: true);
+        // Created by hand with the section: the next configuration page flags
+        // it default too, and it keeps the name somebody chose for it.
+        $cash = $this->accountRepository->create('Caisse des Dauphins', Account::TYPE_CASH, $sectionId, null, null, 'intendant');
+        $this->service->ensureDefaultAccountsForSections();
+        $this->assertTrue($this->accountRepository->findById($cash)?->isDefault, 'the backfill flags it');
+
+        $labels = [];
+        foreach ($this->service->getAllAccountsForConfig() as $account) {
+            $labels[$account->id] = $account->label();
+        }
+        $default = array_search('Dauphins', $labels, true);
+        $this->assertIsInt($default);
+        $this->assertSame('SV025B1', $this->accountRepository->findById($default)->name, 'the stored name is not renamed');
+        $this->assertSame("Staff d'U", $labels[$custom]);
+        $this->assertSame('SV025B3', $labels[$unnamed]);
+        $this->assertSame('SV025B9', $labels[$orphan]);
+        $this->assertSame('Caisse des Dauphins', $labels[$cash]);
+
+        $this->pdo->prepare("UPDATE sections SET name = 'Pingouins' WHERE id = ?")->execute([$sectionId]);
+        $renamed = array_values(array_filter(
+            $this->service->getAllAccountsForConfig(),
+            static fn(Account $account): bool => $account->id === $default
+        ));
+        $this->assertSame('Pingouins', $renamed[0]->label());
+
+        // Named after the section on the day it was created: it keeps that
+        // name, the one the section had or not.
+        $this->pdo->prepare("INSERT INTO sections (desk_code, age_branch_id, name) VALUES ('SV025B4', ?, 'Louveteaux')")
+            ->execute([$branchId]);
+        $named = (int) $this->pdo->lastInsertId();
+        $this->service->ensureDefaultAccountsForSections();
+        $this->pdo->prepare("UPDATE sections SET name = 'Loups' WHERE id = ?")->execute([$named]);
+        foreach ($this->service->getAllAccountsForConfig() as $account) {
+            if ($account->sectionId === $named) {
+                $this->assertSame('Louveteaux', $account->label());
+            }
+        }
+    }
+
     public function testEnsureDefaultCategoriesCreatesTheBaselineSet(): void
     {
         $this->service->ensureDefaultCategories();

@@ -660,6 +660,34 @@ class TransactionRepository
     }
 
     /**
+     * The bank label of a movement, read under its row lock — what an import
+     * of the bank's original compares before repairing it (issue #2159).
+     * Null when the movement is gone. Call it inside a transaction.
+     */
+    public function lockLabel(int $id): ?string
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT label FROM finance_transactions WHERE id = ?'
+            . ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE')
+        );
+        $stmt->execute([$id]);
+        $label = $stmt->fetchColumn();
+
+        return $label !== false ? $this->encryption->decrypt((string) $label, 'finance_transactions.label') : null;
+    }
+
+    /**
+     * A bank label a spreadsheet had rounded, replaced by the bank's own
+     * (issue #2159): that column only — amount, date, category, comment,
+     * receipts and allocations stay as they are.
+     */
+    public function repairLabel(int $id, string $label): void
+    {
+        $this->pdo->prepare('UPDATE finance_transactions SET label = ? WHERE id = ?')
+            ->execute([$this->encryption->encrypt($label, 'finance_transactions.label'), $id]);
+    }
+
+    /**
      * The bank corrected the day of a line already imported (issue #2073):
      * its date and its fiscal year, nothing else of the row. $byHand
      * remembers that the year is somebody's choice.

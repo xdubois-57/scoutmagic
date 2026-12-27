@@ -256,6 +256,8 @@ class ImportServiceTest extends TestCase
             'lines_refused_status' => [],
             'lines_redated' => [],
             'redated_lines' => [],
+            'labels_repaired' => [],
+            'labels_to_check' => [],
             'opening_balance_adjusted' => [],
             'balance_gap_cents' => [],
         ], $line['context']);
@@ -1550,6 +1552,87 @@ class ImportServiceTest extends TestCase
         $this->assertSame($untouched, $row('R2'));
         $contexts = array_column($this->journalLines('statement_imported'), 'context');
         $this->assertSame([[], [$this->account->id => 1], []], array_column($contexts, 'lines_redated'));
+    }
+
+    /**
+     * Issue #2159 — a movement imported, before such files were refused,
+     * with a label a spreadsheet had rounded is repaired by the bank's
+     * original: same account, same reference, same amount, digits that round
+     * to what was kept. Its id, category, comment and everything else stay;
+     * a label that does not round to it, another amount or a label that was
+     * never rounded are left alone, and a second import repairs nothing.
+     */
+    public function testTheBanksOriginalRepairsALabelASpreadsheetRounded(): void
+    {
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->lines = [
+            $this->line('R1', '2026-10-01', 15.0, '1,03195E+11'),
+            $this->line('R2', '2026-10-01', 20.0, '1,03195E+11'),
+            $this->line('R3', '2026-10-02', 25.0, '1,03195E+11'),
+            $this->line('R4', '2026-10-02', 30.0, 'Cotisation Alix'),
+        ];
+        $this->import(1000.0);
+        $id = fn (string $reference): int => (int) $this->pdo
+            ->query("SELECT id FROM finance_transactions WHERE bank_reference = '{$reference}'")->fetchColumn();
+        $categoryId = $this->categoryRepository->create('Cotisations', '');
+        $fiscalYearId = $this->fiscalYearRepository->findForDate('2026-10-01')->id;
+        $this->transactionRepository->updateEditableFields($id('R1'), $categoryId, 'Payé par la famille', $fiscalYearId);
+        $count = (int) $this->pdo->query('SELECT COUNT(*) FROM finance_transactions')->fetchColumn();
+
+        $this->parserFactory->lines = [
+            $this->line('R1', '2026-10-01', 15.0, '103195123456'),
+            $this->line('R2', '2026-10-01', 20.0, '103196000000'),
+            $this->line('R3', '2026-10-02', 99.0, '103195123456'),
+            $this->line('R4', '2026-10-02', 30.0, 'Cotisation Alix Exemple'),
+        ];
+        $repairing = $this->import(null)->accounts[0];
+        $again = $this->import(null)->accounts[0];
+
+        $this->assertSame(1, $repairing->labelsRepaired);
+        $this->assertSame(1, $repairing->labelsToCheck, 'R2: its digits do not round to what was kept');
+        $this->assertSame(0, $again->labelsRepaired);
+        $this->assertSame(1, $again->labelsToCheck);
+        $this->assertSame($count, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_transactions')->fetchColumn());
+        $repaired = $this->transactionRepository->findById($id('R1'));
+        $this->assertSame('103195123456', $repaired->label);
+        $this->assertSame($categoryId, $repaired->categoryId);
+        $this->assertSame('Payé par la famille', $repaired->comment);
+        $this->assertSame(15.0, $repaired->amount);
+        $this->assertSame('1,03195E+11', $this->transactionRepository->findById($id('R2'))->label);
+        $this->assertSame('1,03195E+11', $this->transactionRepository->findById($id('R3'))->label, 'another amount');
+        $this->assertSame('Cotisation Alix', $this->transactionRepository->findById($id('R4'))->label);
+
+        $lines = $this->journalLines('statement_imported');
+        $this->assertSame([[], [$this->account->id => 1], []], array_column(array_column($lines, 'context'), 'labels_repaired'));
+        foreach ($lines as $line) {
+            $this->assertStringNotContainsString('103195', $line['raw']);
+        }
+    }
+
+    /**
+     * Issue #2159 — a payment whose communication a spreadsheet had rounded
+     * matched no receivable; once the bank's original repairs it, the import's
+     * own reconciliation settles it, once: importing the original again pays
+     * nothing twice.
+     */
+    public function testARepairedCommunicationSettlesItsReceivableOnce(): void
+    {
+        $receivables = new ExpectedReceivableRepository(
+            $this->pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
+        $receivable = $receivables->create('finance', 1, $this->account->id, 4500, '+++103/1951/23450+++', null);
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-01', 45.0, '1,03195E+11')];
+        $this->import(1000.0);
+        $allocations = new ReceivableAllocationRepository($this->pdo);
+        $this->assertSame([], $allocations->findByReceivableId($receivable), 'the premise: nothing to match');
+
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-01', 45.0, '103195123450')];
+        $this->import(null);
+        $this->import(null);
+
+        $this->assertCount(1, $allocations->findByReceivableId($receivable));
     }
 
     /** Its first line answers for it, or each import would swing the date. */

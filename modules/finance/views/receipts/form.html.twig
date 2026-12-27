@@ -27,7 +27,7 @@
                     <label class="form-label small" for="receipt-account">Compte</label>
                     <select class="form-select form-select-sm" id="receipt-account" name="account_id" required>
                         {% for account in accounts %}
-                            <option value="{{ account.id }}" {{ selected_account and account.id == selected_account.id ? 'selected' : '' }}>{{ account.name }}</option>
+                            <option value="{{ account.id }}" {{ selected_account and account.id == selected_account.id ? 'selected' : '' }}>{{ account.label }}</option>
                         {% endfor %}
                     </select>
                 </div>

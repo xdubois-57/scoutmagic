@@ -133,7 +133,7 @@ class MovementController extends AbstractController
 
         $movementIds = array_map(fn(Transaction $transaction) => $transaction->id, $movements);
         $attachmentCounts = $this->transactionAttachmentRepository->countByTransactionIds($movementIds);
-        $presented = $this->descriptions->present($movements, [$account->id => $account->name]);
+        $presented = $this->descriptions->present($movements, [$account->id => $account->label()]);
 
         $pendingReceipts = $this->receiptService->listPending($account->id);
 
@@ -221,7 +221,7 @@ class MovementController extends AbstractController
         $spreadsheet = $this->buildMovementsXlsx(
             $movements,
             $categoriesById,
-            $this->descriptions->present($movements, [$account->id => $account->name])
+            $this->descriptions->present($movements, [$account->id => $account->label()])
         );
 
         $this->journalService->log(
@@ -599,7 +599,7 @@ class MovementController extends AbstractController
 
         $accountNamesById = [];
         foreach ($visibleAccounts as $visibleAccount) {
-            $accountNamesById[$visibleAccount->id] = $visibleAccount->name;
+            $accountNamesById[$visibleAccount->id] = $visibleAccount->label();
         }
         $presented = $this->descriptions->present($matches, $accountNamesById);
 

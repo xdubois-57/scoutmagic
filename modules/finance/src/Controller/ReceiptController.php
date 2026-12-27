@@ -321,7 +321,7 @@ class ReceiptController extends AbstractController
 
         $names = [];
         foreach ($accounts as $account) {
-            $names[$account->id] = $account->name;
+            $names[$account->id] = $account->label();
         }
 
         $pending = $this->matchProposals->pendingFor(array_keys($names), $maySortThePile);

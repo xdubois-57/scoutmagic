@@ -98,7 +98,7 @@
                         field_id: 'campaign-account', field_name: 'account_id',
                         label: 'Compte destinataire', type: 'select', required: true, wrapper_class: '',
                         help: "C'est le compte sur lequel les virements des familles sont attendus.",
-                        options: accounts|map(account => { value: account.id, label: account.name }),
+                        options: accounts|map(account => { value: account.id, label: account.label }),
                     } only %}
                 </div>
                 <div class="col-12 col-md-6">

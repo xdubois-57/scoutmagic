@@ -379,6 +379,54 @@ final class FinanceMovementNotesImporterTest extends TestCase
         $this->assertSame(FinanceMovementNotesImporter::REASON_NO_MATCH, $this->inspect($items[2])->reason);
     }
 
+    /**
+     * Issue #2159 — two payments of one day, amount and family, told apart by
+     * their communication alone. While a spreadsheet's rounding is all the
+     * movement says, the line stays ambiguous and says to import the bank's
+     * original again; once that repaired it, the line finds its movement. A
+     * line whose own communication is rounded is never matched by a guess.
+     * A single candidate needs no communication at all.
+     */
+    public function testARoundedCommunicationMatchesNothingUntilTheBanksOriginalRepairsIt(): void
+    {
+        $this->finance->add(60, '2026-11-20', 4500, 'BE40000000000404', '1,03195E+11');
+        $this->finance->add(61, '2026-11-20', 4500, 'BE40000000000404', '1,03195E+11');
+        $this->finance->add(62, '2026-11-21', 3000, 'BE40000000000404', '1,23457E+10');
+        $rows = [
+            ['Numéro de compte', 'Date', 'Montant', 'Contrepartie', 'Communication', 'Commentaires'],
+            [self::ACCOUNT, '2026-11-20', 45, 'BE40000000000404', '103195123450', 'Cotisations Eden'],
+            [self::ACCOUNT, '2026-11-20', 45, 'BE40000000000404', '1,03195E+11', 'Cotisations Robin'],
+            [self::ACCOUNT, '2026-11-21', 30, 'BE40000000000404', '1,23457E+10', 'Chocolats'],
+        ];
+        $items = $this->items($rows);
+
+        $this->assertSame(FinanceMovementNotesImporter::REASON_SEVERAL_ROUNDED_MOVEMENT, $this->inspect($items[0])->reason);
+        $this->assertSame(ItemVerdict::AMBIGUOUS, $this->inspect($items[0])->outcome);
+        $this->assertSame(FinanceMovementNotesImporter::REASON_SEVERAL_ROUNDED_SOURCE, $this->inspect($items[1])->reason);
+        $this->assertSame('62', $this->importer->write($items[2], $this->context())->id, 'one candidate');
+
+        // A structured communication the workbook kept as a number lost its
+        // leading zero: its digits are still inside the bank's text.
+        $this->finance->add(63, '2026-11-22', 2000, 'BE40000000000404', 'VIREMENT +++012/3456/78939+++');
+        $this->finance->add(64, '2026-11-22', 2000, 'BE40000000000404', 'VIREMENT +++100/0000/00101+++');
+        $zero = $this->items([$rows[0], [self::ACCOUNT, '2026-11-22', 20, 'BE40000000000404', '12345678939', 'Camp']]);
+        $this->assertSame('63', $this->importer->write($zero[0], $this->context())->id);
+
+        // The bank's original imported again: the import repaired both labels.
+        $this->finance = new FakeMovementNoteImport(
+            [self::ACCOUNT => [1]],
+            ['Cotisations' => self::COTISATIONS, 'Chocolats' => self::CHOCOLATS]
+        );
+        $this->finance->add(60, '2026-11-20', 4500, 'BE40000000000404', '103195123450');
+        $this->finance->add(61, '2026-11-20', 4500, 'BE40000000000404', '103195987654');
+        $this->importer = self::importer($this->finance);
+        $items = $this->items($rows);
+
+        $this->assertSame(ItemVerdict::IMPORT, $this->inspect($items[0])->outcome);
+        $this->assertSame('60', $this->importer->write($items[0], $this->context())->id);
+        $this->assertSame(FinanceMovementNotesImporter::REASON_SEVERAL_ROUNDED_SOURCE, $this->inspect($items[1])->reason);
+    }
+
     public function testTheCounterpartyTellsTwoMovementsOfTheSameDayApart(): void
     {
         $this->finance->add(50, '2026-11-25', 7700, 'BE50000000000505', 'VIREMENT');

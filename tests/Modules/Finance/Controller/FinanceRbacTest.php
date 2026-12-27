@@ -332,7 +332,7 @@ class FinanceRbacTest extends TestCase
                 $this->twig, $this->categoryRuleRepository, $this->categoryRepository, $this->categoryRuleEngine, $this->journalService,
                 $this->financeService, $this->bulkCategorizationService
             ),
-            'ReceivablesController' => new ReceivablesController($this->twig, $this->receivablesOverviewService),
+            'ReceivablesController' => new ReceivablesController($this->twig, $this->receivablesOverviewService, $this->financeService),
             'CampaignController' => $this->campaignController(),
             'ReconciliationController' => $this->reconciliationController(),
             'ToolsController' => new \Modules\Finance\Controller\ToolsController(
@@ -806,6 +806,24 @@ class FinanceRbacTest extends TestCase
         $this->assertStringContainsString('extrait-louveteaux.cod', $asked);
         $this->assertStringContainsString('02/10/2026', $asked);
         $this->assertStringContainsString('CODA', $asked);
+    }
+
+    /** Issue #2159: the receivables page names a section's account by the section's current name. */
+    public function testTheReceivablesPageNamesASectionsAccountByItsSectionsName(): void
+    {
+        [$mineAccount] = $this->twoSectionAccounts();
+        $this->pdo->prepare("UPDATE finance_accounts SET name = 'LOU01', is_default = 1 WHERE id = ?")->execute([$mineAccount]);
+        $this->scopeToTreasurerOf(self::SECTION_MINE);
+        AuthSession::login(1, 'tresorier@test.be', 'intendant');
+        $controller = $this->instantiateController('ReceivablesController');
+        \assert($controller instanceof ReceivablesController);
+
+        $page = $controller->index(
+            new Request('GET', '/finance/receivables', ['account_id' => (string) $mineAccount], [], [], []),
+            []
+        )->getBody();
+
+        $this->assertStringContainsString('Créances du compte <strong>Louveteaux</strong>', $page);
     }
 
     /**

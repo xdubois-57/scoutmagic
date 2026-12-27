@@ -65,7 +65,12 @@ final class FinanceMovementNotesImportOnMysqlTest extends TestCase
         $category->execute(['Cotisations', 'Cotisations']);
         // « Infrastructure IT » is not here: the import creates it.
 
-        $this->importer = new FinanceMovementNotesImporter(
+        $this->importer = $this->importer($accounts, $encryption);
+    }
+
+    private function importer(AccountRepository $accounts, EncryptionService $encryption): FinanceMovementNotesImporter
+    {
+        return new FinanceMovementNotesImporter(
             new MovementNoteImportService(
                 $accounts,
                 $this->transactions,
@@ -192,11 +197,51 @@ final class FinanceMovementNotesImportOnMysqlTest extends TestCase
     }
 
     /**
+     * Issue #2159 — two payments of one day, amount and family that only
+     * their communication tells apart, both imported with the label a
+     * spreadsheet rounded: the migration leaves them ambiguous, says why, and
+     * writes nothing. Once the bank's original repaired the labels, the same
+     * file finds each its own movement, and keeps their categories apart.
+     */
+    public function testRoundedLabelsAreMatchedOnceTheBanksOriginalRepairedThem(): void
+    {
+        $eden = $this->movement('2026-11-20', 45.0, '1,03195E+11', 'BE40000000000404');
+        $robin = $this->movement('2026-11-20', 45.0, '1,03195E+11', 'BE40000000000404');
+        $rows = [
+            ['Numéro de compte', 'Date', 'Montant', 'Contrepartie', 'Communication', 'Catégorie', 'Commentaires'],
+            [FinanceExportWorkbook::ACCOUNT, '2026-11-20', 45, 'BE40000000000404', '103195123450', 'Cotisations', 'Eden'],
+            [FinanceExportWorkbook::ACCOUNT, '2026-11-20', 45, 'BE40000000000404', '103195987654', 'Cotisations', 'Robin'],
+        ];
+
+        foreach ($this->items($rows) as $item) {
+            $verdict = $this->importer->inspect($item, $this->context());
+            $this->assertSame(ItemVerdict::AMBIGUOUS, $verdict->outcome);
+            $this->assertSame(FinanceMovementNotesImporter::REASON_SEVERAL_ROUNDED_MOVEMENT, $verdict->reason);
+        }
+
+        // What an import of the bank's original does (ImportServiceTest).
+        $this->transactions->repairLabel($eden, '103195123450');
+        $this->transactions->repairLabel($robin, '103195987654');
+
+        // The migration run again: a new request, which matches afresh.
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $this->importer = $this->importer(new AccountRepository($this->pdo, $encryption), $encryption);
+        $items = $this->items($rows);
+        foreach ($items as $item) {
+            $this->importer->write($item, $this->context());
+        }
+        $this->assertSame('Eden', $this->transactions->findById($eden)?->comment);
+        $this->assertSame('Robin', $this->transactions->findById($robin)?->comment);
+        $this->assertSame(45.0, $this->transactions->findById($eden)?->amount);
+    }
+
+    /**
+     * @param list<list<mixed>>|null $rows
      * @return list<SourceItem>
      */
-    private function items(): array
+    private function items(?array $rows = null): array
     {
-        $upload = FinanceExportWorkbook::write(FinanceExportWorkbook::export(), $this->workspace . '/upload');
+        $upload = FinanceExportWorkbook::write($rows ?? FinanceExportWorkbook::export(), $this->workspace . '/upload');
         $accepted = $this->importer->acceptSource([FormSourceImporter::FILE_FIELD => [
             'name' => 'finances.xlsx',
             'tmp_name' => $upload,
