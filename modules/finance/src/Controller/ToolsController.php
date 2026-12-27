@@ -197,7 +197,7 @@ class ToolsController extends AbstractController
             'id' => $receivable->id,
             'label' => $receivable->label,
             'amount_due_cents' => $receivable->amountDueCents,
-            'account_name' => $account->name,
+            'account_name' => $this->financeService->withSectionNames([$account])[0]->label(),
         ];
     }
 

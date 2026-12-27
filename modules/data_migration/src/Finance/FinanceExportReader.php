@@ -319,10 +319,10 @@ final class FinanceExportReader
 
     /**
      * A communication the spreadsheet stored as a number (issue #2159): its
-     * digits, never a float's « 1.03195123456E+11 », and the one or two
-     * leading zeros the number dropped when putting them back makes a valid
-     * structured communication (its mod-97 check passes, which a wrong
-     * guess does in one case in 97 only, and ten or eleven digits are left).
+     * digits, never a float's « 1.03195123456E+11 ». A leading zero the
+     * number dropped is not put back — a free communication of digits is
+     * as likely as a structured one — and it needs no putting back: the
+     * movements are told apart by the bank text containing these digits.
      * Anything else, a text cell included, is kept exactly as written.
      */
     private static function communication(mixed $value, string $text): string
@@ -334,24 +334,7 @@ final class FinanceExportReader
             return $text;
         }
 
-        $digits = (string) $value;
-        $padded = str_pad($digits, 12, '0', STR_PAD_LEFT);
-        if (strlen($digits) >= 10 && strlen($digits) < 12 && self::isStructuredCommunication($padded)) {
-            return $padded;
-        }
-
-        return $digits;
-    }
-
-    /** The Belgian mod-97 rule: the last two digits are the first ten modulo 97, 97 for zero. */
-    private static function isStructuredCommunication(string $digits): bool
-    {
-        if (preg_match('/^\d{12}$/', $digits) !== 1) {
-            return false;
-        }
-        $check = ((int) substr($digits, 0, 10)) % 97;
-
-        return (int) substr($digits, 10, 2) === ($check === 0 ? 97 : $check);
+        return (string) $value;
     }
 
     /**

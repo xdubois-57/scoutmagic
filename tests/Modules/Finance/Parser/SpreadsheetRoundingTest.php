@@ -16,10 +16,12 @@ class SpreadsheetRoundingTest extends TestCase
 {
     public function testScientificNotationIsRecognisedAndNothingElse(): void
     {
-        foreach (['1,03195E+11', '1.03195e+011', ' 2E5 ', '-2E+5'] as $rounded) {
+        foreach (['1,03195E+11', '1.03195e+011', ' 1,23457E+15 ', '1E+11'] as $rounded) {
             $this->assertTrue(SpreadsheetRounding::isRounded($rounded), $rounded);
         }
-        foreach (['103195123456', 'Facture 1E+5 du 3 mars', 'E+11', '1,03195', '+++103/1951/23456+++', ''] as $text) {
+        // What a payer may type: a spreadsheet writes these numbers whole.
+        $typed = ['2E5', '-2E+5', '1,5E+3', '1,03195E+10', '1,03195E-11', '0,5E+11', '12E+11', '-1,03195E+11'];
+        foreach ([...$typed, '103195123456', 'Facture 1E+5 du 3 mars', 'E+11', '1,03195', '+++103/1951/23456+++', ''] as $text) {
             $this->assertFalse(SpreadsheetRounding::isRounded($text), $text);
         }
     }
@@ -33,7 +35,8 @@ class SpreadsheetRoundingTest extends TestCase
             'rounded down' => ['1,03195E+11', '103195123456', true],
             'rounded up' => ['1,03196E+11', '103195623456', true],
             'a carry through the digits' => ['1E+11', '099999999999', false],
-            'a leading zero the number dropped' => ['1,23457E+10', '012345678901', true],
+            'a leading zero the number dropped' => ['1,23457E+11', '0123457000000', true],
+            'eleven digits, which a spreadsheet writes whole' => ['1,23457E+10', '012345678901', false],
             'other digits' => ['1,03195E+11', '103196000000', false],
             'one digit too many' => ['1,03195E+11', '1031951234567', false],
             'one digit too few' => ['1,03195E+11', '10319512345', false],

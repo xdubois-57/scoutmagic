@@ -566,7 +566,7 @@ class BnpParserTest extends TestCase
      */
     public function testACommunicationRoundedByASpreadsheetRefusesTheFile(): void
     {
-        foreach (['1,03195E+11', '1.03195e+011', '-2E+5'] as $rounded) {
+        foreach (['1,03195E+11', '1.03195e+011'] as $rounded) {
             $path = $this->writeCsv([
                 ['2026-', '01/09/2026', '01/09/2026', '10,00', 'EUR', 'BE00000000000001', 'Virement', '', '', 'Bon',
                  'REFERENCE BANQUE : 1', 'Accepté', ''],
@@ -579,6 +579,28 @@ class BnpParserTest extends TestCase
             } catch (FinanceException $e) {
                 $this->assertStringStartsWith('Ligne 3 : la communication est écrite comme un nombre arrondi', $e->getMessage());
                 $this->assertStringContainsString('Téléchargez de nouveau l\'extrait depuis la banque', $e->getMessage());
+            } finally {
+                unlink($path);
+            }
+        }
+    }
+
+    /**
+     * The communication is the payer's text: one that only looks like a
+     * number in scientific notation, which a spreadsheet would have written
+     * whole, is imported as written and never refuses the bank's file.
+     */
+    public function testAPayersTextShapedLikeANumberIsImportedAsWritten(): void
+    {
+        foreach (['1E5', '-2E+5', '1,5E+3', '1,03195E+10'] as $typed) {
+            $path = $this->writeCsv([
+                ['2026-', '02/09/2026', '02/09/2026', '10,00', 'EUR', 'BE00000000000001', 'Virement', '', '', $typed,
+                 'REFERENCE BANQUE : 2', 'Accepté', ''],
+            ]);
+            try {
+                $lines = (new BnpParser())->parse($path);
+                $this->assertCount(1, $lines, $typed);
+                $this->assertStringContainsString($typed, $lines[0]->label, $typed);
             } finally {
                 unlink($path);
             }

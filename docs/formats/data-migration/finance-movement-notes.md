@@ -53,7 +53,7 @@ ce fichier.
 | `Commentaires` | l'une des deux | Le commentaire libre, 5 000 caractères au plus. `Commentaire` est aussi reconnu. |
 | `Séquence` | non | La référence de la ligne sur l'ancien site. `0` désigne un mouvement **non finalisé**, qui peut encore changer : la ligne est ignorée. |
 | `Contrepartie` | non | L'IBAN de l'autre partie : il départage deux mouvements du même jour et du même montant. |
-| `Communication` | non | La communication du virement, structurée (`+++100/0000/00101+++`) ou libre : elle départage ensuite. Une cellule numérique est lue comme ses chiffres ; le ou les deux zéros initiaux qu'un nombre perd sont remis quand ils donnent une communication structurée valide. |
+| `Communication` | non | La communication du virement, structurée (`+++100/0000/00101+++`) ou libre : elle départage ensuite. Une cellule numérique est lue comme ses chiffres, sans remettre le zéro initial qu'un nombre perd : le libellé bancaire qui contient ces chiffres départage. |
 
 Une colonne obligatoire absente, ou une colonne nommée deux fois, fait
 **refuser le fichier entier**, avant toute écriture, avec le nom de la

@@ -405,6 +405,13 @@ final class FinanceMovementNotesImporterTest extends TestCase
         $this->assertSame(FinanceMovementNotesImporter::REASON_SEVERAL_ROUNDED_SOURCE, $this->inspect($items[1])->reason);
         $this->assertSame('62', $this->importer->write($items[2], $this->context())->id, 'one candidate');
 
+        // A structured communication the workbook kept as a number lost its
+        // leading zero: its digits are still inside the bank's text.
+        $this->finance->add(63, '2026-11-22', 2000, 'BE40000000000404', 'VIREMENT +++012/3456/78939+++');
+        $this->finance->add(64, '2026-11-22', 2000, 'BE40000000000404', 'VIREMENT +++100/0000/00101+++');
+        $zero = $this->items([$rows[0], [self::ACCOUNT, '2026-11-22', 20, 'BE40000000000404', '12345678939', 'Camp']]);
+        $this->assertSame('63', $this->importer->write($zero[0], $this->context())->id);
+
         // The bank's original imported again: the import repaired both labels.
         $this->finance = new FakeMovementNoteImport(
             [self::ACCOUNT => [1]],

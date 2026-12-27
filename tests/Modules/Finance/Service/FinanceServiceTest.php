@@ -371,6 +371,11 @@ class FinanceServiceTest extends TestCase
             ->execute([$branchId]);
         $unnamed = $this->accountRepository->create('SV025B3', Account::TYPE_BANK, (int) $this->pdo->lastInsertId(), null, null, 'intendant', isDefault: true);
         $orphan = $this->accountRepository->create('SV025B9', Account::TYPE_BANK, 9999, null, null, 'intendant', isDefault: true);
+        // Created by hand with the section: the next configuration page flags
+        // it default too, and it keeps the name somebody chose for it.
+        $cash = $this->accountRepository->create('Caisse des Dauphins', Account::TYPE_CASH, $sectionId, null, null, 'intendant');
+        $this->service->ensureDefaultAccountsForSections();
+        $this->assertTrue($this->accountRepository->findById($cash)?->isDefault, 'the backfill flags it');
 
         $labels = [];
         foreach ($this->service->getAllAccountsForConfig() as $account) {
@@ -382,6 +387,7 @@ class FinanceServiceTest extends TestCase
         $this->assertSame("Staff d'U", $labels[$custom]);
         $this->assertSame('SV025B3', $labels[$unnamed]);
         $this->assertSame('SV025B9', $labels[$orphan]);
+        $this->assertSame('Caisse des Dauphins', $labels[$cash]);
 
         $this->pdo->prepare("UPDATE sections SET name = 'Pingouins' WHERE id = ?")->execute([$sectionId]);
         $renamed = array_values(array_filter(
@@ -389,6 +395,19 @@ class FinanceServiceTest extends TestCase
             static fn(Account $account): bool => $account->id === $default
         ));
         $this->assertSame('Pingouins', $renamed[0]->label());
+
+        // Named after the section on the day it was created: it keeps that
+        // name, the one the section had or not.
+        $this->pdo->prepare("INSERT INTO sections (desk_code, age_branch_id, name) VALUES ('SV025B4', ?, 'Louveteaux')")
+            ->execute([$branchId]);
+        $named = (int) $this->pdo->lastInsertId();
+        $this->service->ensureDefaultAccountsForSections();
+        $this->pdo->prepare("UPDATE sections SET name = 'Loups' WHERE id = ?")->execute([$named]);
+        foreach ($this->service->getAllAccountsForConfig() as $account) {
+            if ($account->sectionId === $named) {
+                $this->assertSame('Louveteaux', $account->label());
+            }
+        }
     }
 
     public function testEnsureDefaultCategoriesCreatesTheBaselineSet(): void

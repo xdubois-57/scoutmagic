@@ -46,7 +46,8 @@ final class Account
      * name was the section's name or Desk code on the day it was created
      * and is never renamed, since the transfer category and the journal
      * are keyed to it. Any other account, a section with no name, or a
-     * section that no longer resolves, keeps the stored name.
+     * section that no longer resolves, keeps the stored name — and so
+     * does an account named by hand ({@see FinanceService::withSectionNames()}).
      */
     public function label(): string
     {

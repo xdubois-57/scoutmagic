@@ -13,12 +13,26 @@ namespace Modules\Finance\Parser;
  */
 final class SpreadsheetRounding
 {
-    private const PATTERN = '/^\s*[+-]?(\d+)(?:[.,](\d+))?\s*[eE]([+-]?\d+)\s*$/';
+    /**
+     * One digit, then the ones kept, then the power of ten: how a spreadsheet
+     * writes a number too long to show whole.
+     */
+    private const PATTERN = '/^\s*([1-9])(?:[.,](\d+))?\s*[eE]\+?(\d+)\s*$/';
 
-    /** « 1,03195E+11 », « 1.03195e+011 »: a number in a spreadsheet's scientific notation. */
+    /**
+     * Below twelve digits a spreadsheet writes the number whole, so a smaller
+     * power of ten is not its rounding.
+     */
+    private const SMALLEST_EXPONENT = 11;
+
+    /**
+     * « 1,03195E+11 », « 1.03195e+011 »: what a spreadsheet writes for a
+     * number of twelve digits or more. A communication is the payer's text,
+     * so only that shape counts: « 1E5 » or « -2,5E+3 » is text as written.
+     */
     public static function isRounded(string $value): bool
     {
-        return preg_match(self::PATTERN, $value) === 1;
+        return preg_match(self::PATTERN, $value, $m) === 1 && (int) $m[3] >= self::SMALLEST_EXPONENT;
     }
 
     /**
@@ -30,20 +44,14 @@ final class SpreadsheetRounding
      */
     public static function isRoundingOf(string $rounded, string $exact): bool
     {
-        if (preg_match(self::PATTERN, $rounded, $m) !== 1 || preg_match('/^\d+$/', $exact) !== 1) {
-            return false;
-        }
-        if (str_starts_with(trim($rounded), '-')) {
+        if (!self::isRounded($rounded) || preg_match(self::PATTERN, $rounded, $m) !== 1
+            || preg_match('/^\d+$/', $exact) !== 1) {
             return false;
         }
 
-        $mantissa = ltrim($m[1] . $m[2], '0');
-        $integerDigits = strlen(ltrim($m[1], '0'));
+        $mantissa = $m[1] . $m[2];
         $significant = ltrim($exact, '0');
-        if ($mantissa === '' || $integerDigits === 0 || $significant === '') {
-            return false;
-        }
-        if (strlen($significant) !== $integerDigits + (int) $m[3] || strlen($significant) < strlen($mantissa)) {
+        if (strlen($significant) !== 1 + (int) $m[3] || strlen($significant) < strlen($mantissa)) {
             return false;
         }
 

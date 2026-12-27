@@ -536,13 +536,14 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     }
 
     /**
-     * « 1,03195E+11 »: what a spreadsheet leaves of a long communication, its
-     * dropped digits lost — the same reading as the finance module's import,
-     * which refuses a statement carrying one.
+     * « 1,03195E+11 »: what a spreadsheet writes for a communication of twelve
+     * digits or more, its dropped digits lost — the same reading as the
+     * finance module's import, which refuses a statement carrying one. A
+     * smaller power of ten is a number a spreadsheet writes whole, so text.
      */
     private static function isRounded(string $text): bool
     {
-        return preg_match('/^\s*[+-]?\d+(?:[.,]\d+)?\s*[eE][+-]?\d+\s*$/', $text) === 1;
+        return preg_match('/^\s*[1-9](?:[.,]\d+)?\s*[eE]\+?(\d+)\s*$/', $text, $m) === 1 && (int) $m[1] >= 11;
     }
 
     /**

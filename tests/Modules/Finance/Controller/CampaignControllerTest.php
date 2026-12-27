@@ -360,6 +360,25 @@ class CampaignControllerTest extends TestCase
         $this->assertStringContainsString('Exporter (2)', $body);
     }
 
+    /** Issue #2159: a section's account is named by the section's current name. */
+    public function testTheDetailPageNamesASectionsAccountByTheSectionsCurrentName(): void
+    {
+        $campaignId = $this->createCampaign();
+        $this->pdo->exec("INSERT INTO age_branches (desk_code, label, sort_order) VALUES ('BAL', 'Baladins', 10)");
+        $this->pdo->prepare("INSERT INTO sections (desk_code, age_branch_id, name) VALUES ('SV025B1', ?, 'Dauphins')")
+            ->execute([(int) $this->pdo->lastInsertId()]);
+        $this->pdo->prepare("UPDATE finance_accounts SET name = 'SV025B1', section_id = ?, is_default = 1 WHERE id = ?")
+            ->execute([(int) $this->pdo->lastInsertId(), $this->accountId]);
+
+        $body = $this->controller->show(
+            new Request('GET', '/finance/campaigns/' . $campaignId, [], [], [], []),
+            ['id' => (string) $campaignId]
+        )->getBody();
+
+        $this->assertStringContainsString(' — Dauphins', $body);
+        $this->assertStringNotContainsString('SV025B1', $body);
+    }
+
     public function testAnUnknownCampaignIsANotFoundRatherThanAnError(): void
     {
         $response = $this->controller->show(new Request('GET', '/finance/campaigns/999', [], [], [], []), ['id' => '999']);

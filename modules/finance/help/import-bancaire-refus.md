@@ -47,7 +47,8 @@ related: importer-extraits, import-bancaire-lignes
   telle quelle de la banque, exportez le fichier à nouveau sans l'ouvrir dans
   un tableur, qui réécrit souvent montants et dates.
 - **Une communication écrite comme un nombre arrondi**, par exemple
-  `1,03195E+11` : un tableur a ouvert puis réenregistré le fichier, et les
+  `1,03195E+11` (un nombre d'au moins douze chiffres) : un tableur a ouvert
+  puis réenregistré le fichier, et les
   chiffres perdus ne se retrouvent pas. Téléchargez de nouveau l'extrait depuis
   la banque et importez-le sans l'ouvrir.
 

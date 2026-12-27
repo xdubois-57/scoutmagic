@@ -262,6 +262,23 @@ class ImportControllerTest extends TestCase
         $this->assertSame(1, $this->countTransactions());
     }
 
+    /** Issue #2159: the result names a section's account as every finance page does. */
+    public function testTheResultNamesASectionsAccountByTheSectionsCurrentName(): void
+    {
+        $this->pdo->exec("INSERT INTO age_branches (desk_code, label, sort_order) VALUES ('BAL', 'Baladins', 10)");
+        $this->pdo->prepare("INSERT INTO sections (desk_code, age_branch_id, name) VALUES ('SV025B1', ?, 'Dauphins')")
+            ->execute([(int) $this->pdo->lastInsertId()]);
+        $this->pdo->prepare("UPDATE finance_accounts SET name = 'SV025B1', section_id = ?, is_default = 1 WHERE id = ?")
+            ->execute([(int) $this->pdo->lastInsertId(), $this->accountId]);
+
+        $body = $this->controller->upload($this->uploadRequest(1000.0, $this->csv([
+            ['01/10/2026', '10,00', 'REFERENCE BANQUE : 1', 'Accepté'],
+        ])), [])->getBody();
+
+        $this->assertStringContainsString('<h2 class="h6 mb-2">Dauphins</h2>', $body);
+        $this->assertStringNotContainsString('SV025B1', $body);
+    }
+
     public function testTheResultSaysHowManyKnownLinesChangedDate(): void
     {
         $line = static fn (string $date): array => [$date, '95,00', 'REFERENCE BANQUE : 2', 'Accepté'];

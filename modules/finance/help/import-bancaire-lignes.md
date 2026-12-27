@@ -61,7 +61,8 @@ reste, avec sa catégorie et ses reçus.
 Un mouvement importé avant ce refus peut afficher un libellé comme
 `1,03195E+11`. Importez de nouveau l'extrait d'origine de la banque : la ligne
 du même compte, de la même référence et du même montant reprend le libellé
-exact, si ses chiffres donnent bien ce nombre arrondi. Rien d'autre ne change :
-ni la catégorie, ni le commentaire, ni les reçus, ni les créances ; une
-créance qui attendait cette communication est rapprochée. Une ligne dont le
+exact, si ses chiffres donnent bien ce nombre arrondi. Le montant, la date, le
+commentaire et les choix faits à la main ne changent pas. Comme à chaque
+import, le libellé exact peut ensuite rapprocher une créance ou un reçu qui
+l'attendait, et donner la catégorie de cette créance. Une ligne dont le
 libellé ne correspond pas reste à vérifier.

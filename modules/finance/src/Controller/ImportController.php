@@ -17,6 +17,7 @@ use Core\Security\Role;
 use Modules\Finance\Parser\BankStatementParserFactory;
 use Modules\Finance\Repository\Account;
 use Modules\Finance\Api\FinanceException;
+use Modules\Finance\Service\AccountImportOutcome;
 use Modules\Finance\Service\EuroAmount;
 use Modules\Finance\Service\FinanceService;
 use Modules\Finance\Service\ImportService;
@@ -94,7 +95,13 @@ class ImportController extends AbstractController
             return $this->renderResult(['error' => $e->getMessage()]);
         }
 
-        return $this->renderResult(['result' => $result]);
+        return $this->renderResult([
+            'result' => $result,
+            'account_labels' => $this->accountLabels(array_map(
+                static fn (AccountImportOutcome $outcome): Account => $outcome->account,
+                $result->accounts
+            )),
+        ]);
     }
 
     /**
@@ -134,6 +141,24 @@ class ImportController extends AbstractController
             'unrecognized' => $unrecognized,
             'formats' => $unrecognized !== null ? $this->parserFactory->getFormatLabels() : [],
         ]);
+    }
+
+    /**
+     * What each account of the result is shown as: its section's current
+     * name for a section's default account (issue #2159), as on every other
+     * finance page.
+     *
+     * @param  Account[] $accounts
+     * @return array<int, string>
+     */
+    private function accountLabels(array $accounts): array
+    {
+        $labels = [];
+        foreach ($this->financeService->withSectionNames($accounts) as $account) {
+            $labels[$account->id] = $account->label();
+        }
+
+        return $labels;
     }
 
     /**

@@ -134,7 +134,10 @@ class FinanceService
      * Gives each section's default account the name its section has now,
      * read in one query, for {@see Account::label()} (issue #2159). The
      * stored name is left as it is: only what a page shows follows the
-     * section.
+     * section. Only an account still named by its section's Desk code (or
+     * already by its name) follows it: one created by hand with a section
+     * is flagged default too (backfillDefaultAccountFlag()), and nothing
+     * else tells it apart, so the name somebody chose for it stays.
      *
      * @param  Account[] $accounts
      * @return Account[]
@@ -154,9 +157,19 @@ class FinanceService
         $sections = $this->sectionService->findByIds($sectionIds);
 
         return array_map(
-            static fn(Account $account): Account => $account->isDefault && $account->sectionId !== null
-                ? $account->withSectionName($sections[$account->sectionId]['name'] ?? null)
-                : $account,
+            static function (Account $account) use ($sections): Account {
+                $section = $account->isDefault && $account->sectionId !== null
+                    ? $sections[$account->sectionId] ?? null
+                    : null;
+                $stored = trim($account->name);
+                $namedAfterIt = $section !== null
+                    && ($stored === $section['desk_code'] || $stored === trim((string) $section['name']));
+                if (!$namedAfterIt) {
+                    return $account;
+                }
+
+                return $account->withSectionName($section['name']);
+            },
             $accounts
         );
     }
