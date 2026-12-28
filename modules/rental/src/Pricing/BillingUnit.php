@@ -35,7 +35,12 @@ enum BillingUnit: string
     case PER_DAY = 'per_day';
     case PER_PERSON_NIGHT = 'per_person_night';
     case PER_PERSON_DAY = 'per_person_day';
-    case PER_ROOM_DAY = 'per_room_day';
+    /**
+     * A « pièce » is one item of the stock hired out — a tent, a chair — never
+     * a bedroom, so its count is the quantity asked for. The stored value
+     * keeps its first name, to spare a migration.
+     */
+    case PER_ITEM_DAY = 'per_room_day';
 
     /**
      * User-facing French label for the selector.
@@ -48,7 +53,7 @@ enum BillingUnit: string
             self::PER_DAY => 'Par jour',
             self::PER_PERSON_NIGHT => 'Par personne et par nuit',
             self::PER_PERSON_DAY => 'Par personne et par jour',
-            self::PER_ROOM_DAY => 'Par pièce et par jour',
+            self::PER_ITEM_DAY => 'Par pièce et par jour',
         };
     }
 
@@ -83,7 +88,7 @@ enum BillingUnit: string
             self::PER_DAY => 'par jour',
             self::PER_PERSON_NIGHT => 'par personne et par nuit',
             self::PER_PERSON_DAY => 'par personne et par jour',
-            self::PER_ROOM_DAY => 'par pièce et par jour',
+            self::PER_ITEM_DAY => 'par pièce et par jour',
         };
     }
 
@@ -96,7 +101,7 @@ enum BillingUnit: string
     {
         return match ($this) {
             self::FLAT_STAY, self::PER_NIGHT, self::PER_PERSON_NIGHT => true,
-            self::PER_DAY, self::PER_PERSON_DAY, self::PER_ROOM_DAY => false,
+            self::PER_DAY, self::PER_PERSON_DAY, self::PER_ITEM_DAY => false,
         };
     }
 
@@ -114,17 +119,16 @@ enum BillingUnit: string
      * Whether booking several units of a countable stock (three of eight
      * tents) multiplies the price.
      *
-     * True for the time-and-flat units — three tents for five nights is
-     * three times one tent for five nights. **False for the person-based
-     * units**: charging per person *and* per tent would bill the same
-     * people once per tent they sleep in. Also false for per-room, where
-     * the room count already is the multiplier.
+     * True for the time, flat and per-item units — three tents for five
+     * nights is three times one tent for five nights. **False for the
+     * person-based units**: charging per person *and* per tent would bill the
+     * same people once per tent they sleep in.
      */
     public function multipliesByUnits(): bool
     {
         return match ($this) {
-            self::FLAT_STAY, self::PER_NIGHT, self::PER_DAY => true,
-            self::PER_PERSON_NIGHT, self::PER_PERSON_DAY, self::PER_ROOM_DAY => false,
+            self::FLAT_STAY, self::PER_NIGHT, self::PER_DAY, self::PER_ITEM_DAY => true,
+            self::PER_PERSON_NIGHT, self::PER_PERSON_DAY => false,
         };
     }
 
@@ -139,7 +143,7 @@ enum BillingUnit: string
         return match ($this) {
             self::FLAT_STAY => 1,
             self::PER_NIGHT, self::PER_PERSON_NIGHT => $nights,
-            self::PER_DAY, self::PER_PERSON_DAY, self::PER_ROOM_DAY => $nights + 1,
+            self::PER_DAY, self::PER_PERSON_DAY, self::PER_ITEM_DAY => $nights + 1,
         };
     }
 
@@ -152,15 +156,13 @@ enum BillingUnit: string
      * @param int $persons Already raised to the minimum by the caller when one applies, so this method never has to
      *     know about minimums.
      */
-    public function quantityFor(int $nights, int $persons, int $units, int $rooms): int
+    public function quantityFor(int $nights, int $persons, int $units): int
     {
         $timeUnits = $this->timeUnitsFor($nights);
 
         return match ($this) {
-            self::FLAT_STAY => $timeUnits * max(1, $units),
-            self::PER_NIGHT, self::PER_DAY => $timeUnits * max(1, $units),
+            self::FLAT_STAY, self::PER_NIGHT, self::PER_DAY, self::PER_ITEM_DAY => $timeUnits * max(1, $units),
             self::PER_PERSON_NIGHT, self::PER_PERSON_DAY => $timeUnits * max(0, $persons),
-            self::PER_ROOM_DAY => $timeUnits * max(1, $rooms),
         };
     }
 
@@ -190,7 +192,7 @@ enum BillingUnit: string
             self::PER_DAY,
             self::PER_PERSON_NIGHT,
             self::PER_PERSON_DAY,
-            self::PER_ROOM_DAY,
+            self::PER_ITEM_DAY,
         ];
     }
 }

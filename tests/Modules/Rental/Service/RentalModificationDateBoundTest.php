@@ -197,6 +197,30 @@ final class RentalModificationDateBoundTest extends TestCase
         $this->assertSame([], $this->journalLines());
     }
 
+    /** Issue #2151: a modification prices the quantity it asks for, per item and day. */
+    #[\PHPUnit\Framework\Attributes\TestWith([1, 16000, '1 pièce × 4 jours'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([3, 48000, '3 pièces × 4 jours'])]
+    public function testAModificationBillsTheAskedQuantityPerItemAndDay(int $units, int $total, string $label): void
+    {
+        $assets = new RentalAssetRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
+        $id = $assets->create('Matériel', 'Tentes', 'tentes', null, 8, null, null, null, true);
+        (new RentalPricingRepository($this->pdo))->saveAssetPricing($id, BillingUnit::PER_ITEM_DAY, 4000, null, null);
+
+        $terms = $this->service->termsFor(
+            $this->booking('2027-07-01', '2027-07-04'),
+            $assets->findById($id) ?? self::fail('no asset'),
+            '2027-07-01',
+            '2027-07-04',
+            20,
+            $units,
+            null,
+            null
+        );
+
+        $this->assertSame($total, $terms->price->totalCents);
+        $this->assertSame($label, $terms->price->lines[0]->label);
+    }
+
     private function now(): \DateTimeImmutable
     {
         return new \DateTimeImmutable(self::NOW);

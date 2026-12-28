@@ -380,7 +380,6 @@ class RentalManagementController extends AbstractController
                 'sim_departure' => $request->getQuery('sim_departure', ''),
                 'sim_persons' => $request->getQuery('sim_persons', 0),
                 'sim_units' => $request->getQuery('sim_units', 1),
-                'sim_rooms' => $request->getQuery('sim_rooms', 1),
                 'sim_category' => $request->getQuery('sim_category', ''),
             ]),
             'finance_available' => $this->paymentService?->isAvailable() ?? false,

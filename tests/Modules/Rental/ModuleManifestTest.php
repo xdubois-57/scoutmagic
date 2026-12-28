@@ -220,10 +220,13 @@ class ModuleManifestTest extends TestCase
      *
      * 1.63.0 lets a manager show a message to the renter or hide it
      * (`rental_booking_message_visibility`, #1998).
+     *
+     * 1.64.4 bills every item of a stock priced per item and day, and keeps
+     * the year's prices when a season is added (#2151).
      */
     public function testTheVersionIncludesPortableUnicodePdfs(): void
     {
-        $this->assertSame('1.64.3', $this->manifest->version);
+        $this->assertSame('1.64.4', $this->manifest->version);
     }
 
     /**

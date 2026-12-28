@@ -202,13 +202,12 @@ class RentalPricingController extends AbstractController
 
             if (is_array($submitted)) {
                 foreach ($submitted as $key => $value) {
-                    // An empty cell is "no price here", not "free" — it must
-                    // vanish from the grid so the default rate applies,
-                    // rather than being stored as zero.
-                    $cents = RentalPricingService::parseAmountToCents(is_string($value) ? $value : '');
-                    if ($cents !== null) {
-                        $cells[(string) $key] = $cents;
-                    }
+                    // An empty cell is "no price here", not "free": null takes
+                    // it out of the grid so the default rate applies, rather
+                    // than storing zero.
+                    $cells[(string) $key] = RentalPricingService::parseAmountToCents(
+                        is_string($value) ? $value : ''
+                    );
                 }
             }
 
@@ -731,7 +730,6 @@ class RentalPricingController extends AbstractController
             departureDate: $departure,
             persons: max(0, (int) ($query['sim_persons'] ?? 0)),
             units: max(1, (int) ($query['sim_units'] ?? 1)),
-            rooms: max(1, (int) ($query['sim_rooms'] ?? 1)),
             renterCategoryId: isset($query['sim_category']) && $query['sim_category'] !== ''
                 ? (int) $query['sim_category']
                 : null

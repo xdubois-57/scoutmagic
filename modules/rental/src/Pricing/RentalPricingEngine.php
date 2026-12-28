@@ -42,7 +42,7 @@ class RentalPricingEngine
         $unit = $settings->billingUnit;
 
         $category = $this->resolveCategory($settings, $request, $warnings);
-        $period = $this->resolvePeriod($settings, $request, $warnings);
+        $period = $this->resolvePeriod($settings, $request, $category, $warnings);
 
         // The minimum is applied BEFORE the quantity is computed, and stays
         // visible in the line label — never applied afterwards as a silently
@@ -58,7 +58,7 @@ class RentalPricingEngine
             $minimumPersonsApplied = true;
         }
 
-        $quantity = $unit->quantityFor($nights, $effectivePersons, $request->units, $request->rooms);
+        $quantity = $unit->quantityFor($nights, $effectivePersons, $request->units);
 
         $lines = [];
         $baseCents = 0;
@@ -192,11 +192,11 @@ class RentalPricingEngine
             return sprintf('%s × %d %s', $personPart, $timeUnits, $timeNoun);
         }
 
-        if ($unit === BillingUnit::PER_ROOM_DAY) {
+        if ($unit === BillingUnit::PER_ITEM_DAY) {
             return sprintf(
                 '%d pièce%s × %d %s',
-                $request->rooms,
-                $request->rooms > 1 ? 's' : '',
+                max(1, $request->units),
+                $request->units > 1 ? 's' : '',
                 $timeUnits,
                 $timeNoun
             );
@@ -262,8 +262,12 @@ class RentalPricingEngine
      *
      * @param string[] $warnings
      */
-    private function resolvePeriod(PricingSettings $settings, PricingRequest $request, array &$warnings): ?PricePeriod
-    {
+    private function resolvePeriod(
+        PricingSettings $settings,
+        PricingRequest $request,
+        ?RenterCategory $category,
+        array &$warnings
+    ): ?PricePeriod {
         if ($settings->periods === []) {
             return null;
         }
@@ -283,10 +287,11 @@ class RentalPricingEngine
         $period = $overlapping[0] ?? null;
 
         if ($period === null) {
-            $warnings[] = sprintf(
-                'Aucune période tarifaire ne couvre le %s.',
-                $arrival->format('d/m/Y')
-            );
+            // Dates no season covers are priced by the year's own row (« Hors
+            // saison »): worth a warning only when that row has no price.
+            if ($settings->unitPriceCentsFor(null, $category?->id) === null) {
+                $warnings[] = sprintf('Aucune période tarifaire ne couvre le %s.', $arrival->format('d/m/Y'));
+            }
 
             return null;
         }

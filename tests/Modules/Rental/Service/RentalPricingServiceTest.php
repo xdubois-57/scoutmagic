@@ -193,25 +193,78 @@ class RentalPricingServiceTest extends TestCase
         $this->assertCount(2, $this->repository->findPeriods($this->assetId));
     }
 
-    public function testSavingTheGridReplacesItRatherThanMergingIntoIt(): void
+    public function testACellSentEmptyIsRemovedAndACellNotSentKeepsItsPrice(): void
     {
-        // A cell the operator cleared has to disappear, not keep its old
-        // price — the screen posts the whole grid.
         $period = $this->service->addPeriod($this->assetId, 'P', '2027-01-01', '2027-12-31', false);
         $catA = $this->service->addCategory($this->assetId, 'A', false);
         $catB = $this->service->addCategory($this->assetId, 'B', false);
-
         $this->service->saveGrid($this->assetId, [
             PricingSettings::gridKey($period, $catA) => 5000,
             PricingSettings::gridKey($period, $catB) => 9000,
+            PricingSettings::gridKey(null, $catA) => 250,
         ]);
+
         $this->service->saveGrid($this->assetId, [
             PricingSettings::gridKey($period, $catA) => 5500,
+            PricingSettings::gridKey($period, $catB) => null,
+            'not-a-cell' => 100,
         ]);
 
         $settings = $this->service->loadSettings($this->assetId);
         $this->assertSame(5500, $settings->unitPriceCentsFor($period, $catA));
-        $this->assertNull($settings->unitPriceCentsFor($period, $catB));
+        $this->assertNull($settings->unitPriceCentsFor($period, $catB), 'The cleared cell is gone.');
+        $this->assertSame(250, $settings->unitPriceCentsFor(null, $catA), 'The cell not sent is kept.');
+        $this->assertCount(2, $settings->priceGridCents);
+    }
+
+    /**
+     * Issue #2151: a first season, then the grid saved with the cells a season
+     * and the « Hors saison » row show — the year's price is still there, and
+     * so is the estimate off season.
+     */
+    public function testAddingASeasonLeavesTheOffSeasonPriceAndItsEstimate(): void
+    {
+        $this->service->saveAssetPricing($this->assetId, 'per_night', 400, null, null);
+        $scouts = $this->service->addCategory($this->assetId, 'Scouts', false);
+        $this->service->saveGrid($this->assetId, [PricingSettings::gridKey(null, $scouts) => 250]);
+
+        $summer = $this->service->addPeriod($this->assetId, 'Été', '2027-07-01', '2027-08-31', false);
+        $this->service->saveGrid($this->assetId, [PricingSettings::gridKey($summer, $scouts) => 300]);
+
+        $offSeason = new PricingRequest('2027-03-05', '2027-03-06', renterCategoryId: $scouts);
+        $quote = $this->service->quoteForAsset($this->assetId, $offSeason);
+        $this->assertSame(250, $quote->totalCents);
+        $this->assertSame([], $quote->warnings);
+    }
+
+    /** A first category leaves the « no category » prices where they were. */
+    public function testAddingAFirstCategoryKeepsThePricesStoredWithoutOne(): void
+    {
+        $this->service->saveGrid($this->assetId, [PricingSettings::gridKey(null, null) => 800]);
+        $category = $this->service->addCategory($this->assetId, 'A', false);
+
+        $this->service->saveGrid($this->assetId, [PricingSettings::gridKey(null, $category) => 900]);
+
+        $settings = $this->service->loadSettings($this->assetId);
+        $this->assertSame(800, $settings->unitPriceCentsFor(null, null));
+        $this->assertSame(900, $settings->unitPriceCentsFor(null, $category));
+        $this->assertTrue($settings->hasUncategorisedRate());
+    }
+
+    /** A season deleted while the form was open: its cells are ignored, the others are saved and kept. */
+    public function testASeasonDeletedWhileTheFormWasOpenCostsNoOtherPrice(): void
+    {
+        $summer = $this->service->addPeriod($this->assetId, 'Été', '2027-07-01', '2027-08-31', false);
+        $this->service->saveGrid($this->assetId, [
+            PricingSettings::gridKey(null, null) => 800,
+            PricingSettings::gridKey($summer, null) => 1200,
+        ]);
+        $this->service->deletePeriod($this->assetId, $summer);
+
+        $this->service->saveGrid($this->assetId, [PricingSettings::gridKey($summer, null) => 1300]);
+
+        $settings = $this->service->loadSettings($this->assetId);
+        $this->assertSame(['0:0' => 800], $settings->priceGridCents);
     }
 
     public function testSavingTheGridDropsCellsForDeletedPeriodsOrCategories(): void

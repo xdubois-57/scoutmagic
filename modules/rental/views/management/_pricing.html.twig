@@ -175,29 +175,36 @@
             {% else %}
                 Sans tarif par défaut, une case vide n'a pas de prix : la grille doit tout couvrir.
             {% endif %}
+            {% if pricing.periods is not empty %}
+                « Hors saison » est le prix des dates qu'aucune période ne couvre ; une case vide d'une
+                période {{ pricing.defaultUnitPriceCents is not null ? 'prend le tarif par défaut' : 'reste sans prix' }},
+                pas ce prix.
+            {% endif %}
         </p>
-        {% set period_rows = pricing.periods is empty ? [null] : pricing.periods %}
-        {% set category_cols = pricing.categories is empty ? [null] : pricing.categories %}
+        {#- The year's row and, while it holds a price, the « no category »
+            column are always there (issue #2151): a price a season or a
+            category hid could no longer be read or typed again. #}
+        {% set year_label = pricing.periods is empty ? 'Toute l\'année' : 'Hors saison' %}
+        {% set period_rows = pricing.periods|merge([null]) %}
+        {% set category_cols = pricing.categories is empty
+            ? [null]
+            : (pricing.hasUncategorisedRate ? pricing.categories|merge([null]) : pricing.categories) %}
         <div class="table-responsive mb-4">
             <table class="table table-sm align-middle">
                 <caption class="visually-hidden">Tarifs unitaires par période et par catégorie</caption>
                 <thead>
                     <tr>
                         <th scope="col">Période</th>
-                        {% if pricing.categories is empty %}
-                            <th scope="col">Tarif</th>
-                        {% else %}
-                            {% for category in pricing.categories %}
-                                <th scope="col">{{ category.label }}</th>
-                            {% endfor %}
-                        {% endif %}
+                        {% for category in category_cols %}
+                            <th scope="col">{{ category ? category.label : (pricing.categories is empty ? 'Tarif' : 'Sans catégorie') }}</th>
+                        {% endfor %}
                     </tr>
                 </thead>
                 <tbody>
                     {% for period in period_rows %}
                         <tr>
                             <th scope="row" class="fw-normal">
-                                {{ period ? period.label : 'Toute l\'année' }}
+                                {{ period ? period.label : year_label }}
                             </th>
                             {% for category in category_cols %}
                                 {% set key = (period ? period.id : 0) ~ ':' ~ (category ? category.id : 0) %}
@@ -291,6 +298,15 @@
                     value: simulation ? simulation.request.persons : '',
                 } only %}
             </div>
+            {% if asset.isStock %}
+                <div class="col-4 col-md-2">
+                    {% include 'partials/form_field.html.twig' with {
+                        field_id: 'sim-units', field_name: 'sim_units', type: 'number',
+                        label: 'Quantité', min: 1, max: asset.quantity, inputmode: 'numeric', wrapper_class: 'mb-0',
+                        value: simulation ? simulation.request.units : 1,
+                    } only %}
+                </div>
+            {% endif %}
             <div class="col-4 col-md-2">
                 {# The empty option is the "no category" choice, not a
                    placeholder: the simulator legitimately prices without one. #}
@@ -565,37 +581,39 @@
                     Ce bien n'a pas de tarif par défaut : une case laissée vide n'a pas de prix.
                     Une case remplie, même à 0, est un prix.
                 {% endif %}
+                {% if pricing.periods is not empty %}
+                    Une case vide d'une période ne reprend pas le prix « Hors saison ».
+                {% endif %}
             </p>
+            {% set year_label = pricing.periods is empty ? 'Toute l\'année' : 'Hors saison' %}
+            {% set period_rows = pricing.periods|merge([null]) %}
+            {% set category_cols = pricing.categories is empty
+                ? [null]
+                : (pricing.hasUncategorisedRate ? pricing.categories|merge([null]) : pricing.categories) %}
             <div class="table-responsive">
                 <table class="table table-sm align-middle">
                     <caption class="visually-hidden">Tarifs unitaires par période et par catégorie</caption>
                     <thead>
                         <tr>
                             <th scope="col">Période</th>
-                            {% if pricing.categories is empty %}
-                                <th scope="col">Tarif</th>
-                            {% else %}
-                                {% for category in pricing.categories %}
-                                    <th scope="col">{{ category.label }}</th>
-                                {% endfor %}
-                            {% endif %}
+                            {% for category in category_cols %}
+                                <th scope="col">{{ category ? category.label : (pricing.categories is empty ? 'Tarif' : 'Sans catégorie') }}</th>
+                            {% endfor %}
                         </tr>
                     </thead>
                     <tbody>
-                        {% set period_rows = pricing.periods is empty ? [null] : pricing.periods %}
-                        {% set category_cols = pricing.categories is empty ? [null] : pricing.categories %}
                         {% for period in period_rows %}
                             <tr>
                                 <th scope="row" class="fw-normal">
-                                    {{ period ? period.label : 'Toute l\'année' }}
+                                    {{ period ? period.label : year_label }}
                                 </th>
                                 {% for category in category_cols %}
                                     {% set key = (period ? period.id : 0) ~ ':' ~ (category ? category.id : 0) %}
                                     {% set cents = pricing.priceGridCents[key] ?? null %}
                                     <td>
                                         <label class="visually-hidden" for="grid-{{ key|replace({':': '-'}) }}">
-                                            Tarif {{ period ? period.label : 'toute l\'année' }}
-                                            {{ category ? '· ' ~ category.label : '' }}
+                                            Tarif {{ period ? period.label : year_label|lower }}
+                                            {{ category ? '· ' ~ category.label : (pricing.categories is empty ? '' : '· sans catégorie') }}
                                         </label>
                                         <input type="text" inputmode="decimal" class="form-control form-control-sm"
                                                id="grid-{{ key|replace({':': '-'}) }}"

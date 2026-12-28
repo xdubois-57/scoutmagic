@@ -10757,7 +10757,11 @@ class RentalManagementControllerTest extends TestCase
         $html = $this->settingsPage();
         $flat = (string) preg_replace('/\s+/', ' ', html_entity_decode($html, ENT_QUOTES));
 
-        $this->assertSame(1, substr_count($html, 'data-grid-default'), 'Only the spring cell follows the default.');
+        $this->assertSame(
+            2,
+            substr_count($html, 'data-grid-default'),
+            'Only the spring cell and the off-season one follow the default.'
+        );
         $this->assertStringContainsString('6,50 € par défaut', (string) preg_replace('/\s+/', ' ', strip_tags($flat)));
         $this->assertStringContainsString('<strong>7,00 €</strong>', $flat);
         $this->assertStringContainsString('<strong>0,00 €</strong>', $flat);
@@ -10767,6 +10771,42 @@ class RentalManagementControllerTest extends TestCase
             $html
         );
         $this->assertMatchesRegularExpression('#name="grid\[' . $feasts . ':0\]"\s+value="0,00"#', $html);
+    }
+
+    /**
+     * Issue #2151: once a season exists, the year's row stays — named « Hors
+     * saison » — and a price stored without a category keeps its column.
+     */
+    public function testASeasonKeepsTheOffSeasonRowAndTheUncategorisedColumn(): void
+    {
+        $this->loginAsManager();
+        $this->pricingService->saveAssetPricing($this->assetId, 'per_night', 400, null, null);
+        $this->pricingService->saveGrid($this->assetId, ['0:0' => 250]);
+        $this->assertStringContainsString("Toute l'année", html_entity_decode($this->settingsPage(), ENT_QUOTES));
+        $summer = $this->pricingService->addPeriod($this->assetId, 'Été', '2026-07-01', '2026-08-31', true);
+        $scouts = $this->pricingService->addCategory($this->assetId, 'Scouts', false);
+
+        $html = $this->settingsPage();
+        $flat = (string) preg_replace('/\s+/', ' ', html_entity_decode($html, ENT_QUOTES));
+
+        $this->assertStringContainsString('Hors saison', $flat);
+        $this->assertStringContainsString('Sans catégorie', $flat);
+        $this->assertStringContainsString('<strong>2,50 €</strong>', $flat);
+        $this->assertStringContainsString('name="grid[0:' . $scouts . ']"', $html);
+        $this->assertStringContainsString('name="grid[0:0]"', $html);
+        $this->assertStringContainsString('name="grid[' . $summer . ':0]"', $html);
+    }
+
+    /** The simulator asks for the quantity of a countable stock, and only of one. */
+    public function testTheSimulatorOffersTheQuantityOfACountableStock(): void
+    {
+        $this->loginAsManager();
+        $this->pricingService->saveAssetPricing($this->assetId, 'per_room_day', 4000, null, null);
+        $this->assertStringNotContainsString('name="sim_units"', $this->settingsPage());
+
+        $this->pdo->exec('UPDATE rental_assets SET quantity = 8');
+
+        $this->assertStringContainsString('name="sim_units"', $this->settingsPage());
     }
 
     /** Without a default rate, an empty cell has no price and says nothing in its place. */

@@ -244,7 +244,6 @@ class RentalModificationService
                 departureDate: $departure->format('Y-m-d'),
                 persons: $persons ?? 0,
                 units: $units,
-                rooms: 1,
                 renterCategoryId: $booking->renterCategoryId
             )
         );

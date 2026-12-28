@@ -38,7 +38,7 @@ final class PriceLine
     public const RULE_DISCOUNT = 'discount';
 
     /**
-     * @param int $quantity Whole units — nights, person-nights, people, rooms. Never a fraction: the engine has no
+     * @param int $quantity Whole units — nights, person-nights, people, items. Never a fraction: the engine has no
      *     pro-rata, by design.
      * @param int|null $unitPriceCents Null for a line whose amount is not a quantity × price product (a flat fee), so a
      *     template can tell "1 × 50 €" from "50 €".

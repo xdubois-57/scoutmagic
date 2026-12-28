@@ -109,6 +109,22 @@ final class PricingSettings
         ));
     }
 
+    /**
+     * Whether a price is stored for « no category »: the pricing screens then
+     * show that column beside the categories, so a price typed before the first
+     * category was added stays visible and editable.
+     */
+    public function hasUncategorisedRate(): bool
+    {
+        foreach (array_keys($this->priceGridCents) as $key) {
+            if (str_ends_with((string) $key, ':0')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function hasMinimum(): bool
     {
         return $this->minimumAmountCents !== null || $this->minimumPersons !== null;

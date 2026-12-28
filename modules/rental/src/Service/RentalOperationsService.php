@@ -659,7 +659,6 @@ class RentalOperationsService
                 departureDate: $booking->departureDate,
                 persons: $booking->estimatedPersons ?? 0,
                 units: $booking->units,
-                rooms: 1,
                 renterCategoryId: $booking->renterCategoryId
             )
         );
