@@ -201,10 +201,8 @@ class FullResetHandler implements TaskHandlerInterface
     public static function oldestCopyWrittenAt(string $storagePath): ?int
     {
         $pattern = $storagePath . '/' . BackupService::STAGING_SUBDIR . '/' . self::COPY_PREFIX . '*.zip';
-        $times = array_filter(array_map(
-            static fn(string $path): int|false => @filemtime($path),
-            glob($pattern) ?: []
-        ), is_int(...));
+        $written = array_map(static fn(string $path): int|false => @filemtime($path), glob($pattern) ?: []);
+        $times = array_filter($written, is_int(...));
 
         return $times === [] ? null : min($times);
     }
