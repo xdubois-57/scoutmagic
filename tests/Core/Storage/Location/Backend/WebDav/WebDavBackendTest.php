@@ -844,6 +844,29 @@ final class WebDavBackendTest extends TestCase
         $this->assertSame('les-octets', $backend->get('12/b.jpg'));
     }
 
+    /**
+     * The same for a file sent as a stream (#2148): the folder is made
+     * again and the file is sent again from where it started, not from
+     * where the refused request left it.
+     */
+    public function testAStreamSentIntoAVanishedFolderIsSentAgainWhole(): void
+    {
+        $backend = $this->backend();
+        $backend->put('12/a.jpg', 'x', 'image/jpeg');
+        $this->share->collections = [];
+        $this->share->files = [];
+        $this->share->refusePutOnce = true;
+
+        $stream = fopen('php://temp', 'w+b');
+        fwrite($stream, 'avant|le-film');
+        fseek($stream, 6);
+        $backend->putStream('12/b.mp4', $stream, 7, 'video/mp4');
+        fclose($stream);
+
+        $this->assertSame('le-film', $backend->get('12/b.mp4'));
+        $this->assertSame(2, $this->share->streamedPuts);
+    }
+
     // ———— The test that earns « Vidéos : oui » ————
 
     /**

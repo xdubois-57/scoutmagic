@@ -147,6 +147,12 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
         usort($medias, static fn(Media $a, Media $b): int => $a->id <=> $b->id);
 
         $tempDir = null;
+        // A pass killed in the middle of a file (time limit, memory) never
+        // reaches the `finally` below, so its copy stays in storage/temp:
+        // whoever stages files there sweeps its own prefix, as the video
+        // task does.
+        TemporaryDirectory::sweepOlderThan($context->storagePath . '/temp', 'gallery_migration_', 6 * 3600);
+
         try {
             foreach ($medias as $media) {
                 if ($media->id <= $afterMediaId) {

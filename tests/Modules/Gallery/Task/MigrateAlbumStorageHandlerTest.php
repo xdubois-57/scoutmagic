@@ -446,6 +446,30 @@ class MigrateAlbumStorageHandlerTest extends TestCase
         $this->assertSame("large-bytes-{$first}", $target->get("{$this->albumId}/lg_{$first}.jpg"));
     }
 
+    /**
+     * A pass killed in the middle of a file leaves its copy in
+     * storage/temp; the next move sweeps it once it is old, and leaves a
+     * recent one — possibly another pass's — alone.
+     */
+    public function testACopyLeftByAKilledPassIsSweptOnceOld(): void
+    {
+        $old = $this->storagePath . '/temp/gallery_migration_77_abcdef';
+        $recent = $this->storagePath . '/temp/gallery_migration_78_abcdef';
+        foreach ([$old, $recent] as $dir) {
+            mkdir($dir, 0700, true);
+            file_put_contents($dir . '/file', 'une copie interrompue');
+        }
+        touch($old . '/file', time() - 24 * 3600);
+        touch($old, time() - 24 * 3600);
+        $this->createMediaWithFiles();
+        $this->startMigration();
+
+        (new MigrateAlbumStorageHandler())->handle(['album_id' => $this->albumId], $this->buildContext());
+
+        $this->assertDirectoryDoesNotExist($old);
+        $this->assertDirectoryExists($recent);
+    }
+
     public function testIsANoOpWhenMigrationStatusIsNone(): void
     {
         $this->createMediaWithFiles();
