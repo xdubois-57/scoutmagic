@@ -615,12 +615,13 @@ class TransactionRepository
         }
         $movement = $this->hydrate($row);
         $this->pdo->prepare('DELETE FROM finance_movement_communications WHERE transaction_id = ?')->execute([$id]);
-        $this->indexCommunications($id, StructuredCommunicationService::extractFrom(
+        $found = StructuredCommunicationService::extractFrom(
             $movement->structuredCommunication,
             $movement->label,
             $movement->comment,
             $movement->extraDetails
-        ));
+        );
+        $this->indexCommunications($id, $found);
         $this->markCommunicationsIndexed($id);
     }
 

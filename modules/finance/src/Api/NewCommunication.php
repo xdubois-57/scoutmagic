@@ -30,7 +30,7 @@ final class NewCommunication
      */
     public static function issue(StructuredCommunicationInterface $communications, callable $create): array
     {
-        for ($attempt = 1;; $attempt++) {
+        for ($attempt = 1; true; $attempt++) {
             $communication = $communications->generate();
             try {
                 return [$communication, $create($communication)];
