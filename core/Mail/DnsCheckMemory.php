@@ -144,6 +144,10 @@ final class DnsCheckMemory
         if ($reverse !== null) {
             $reverse['at'] = $at;
         } else {
+            // Read from the database, not the request's copy: the daily pass
+            // spends seconds on lookups, and the button may have been pressed
+            // meanwhile.
+            $settings->clearCache();
             $previous = self::read($settings);
             $reverse = $previous !== null && $previous->spfDomain === $spfDomain ? $previous->reverse : null;
         }

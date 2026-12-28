@@ -36,6 +36,10 @@ final class ReverseDnsRows
         ReverseDnsReading::NO_ANSWER => 'Le résolveur n’a pas répondu à temps. Relancez la vérification.',
         ReverseDnsReading::NO_NAME => 'Sans nom obtenu par le DNS inverse, cette vérification ne peut pas être '
             . 'faite.',
+        ReverseDnsReading::UNSUPPORTED_NAME => 'Le nom obtenu n’est pas un nom d’hôte valide (« _ » n’y est pas '
+            . 'admis). Demandez à l’hébergeur du serveur de le corriger.',
+        ReverseDnsReading::TOO_MANY_NAMES => 'Cette adresse porte plus de noms que le site n’en essaie, et aucun '
+            . 'de ceux essayés ne renvoie vers elle.',
     ];
 
     private const NOT_APPLICABLE = 'Aucune file d’envoi n’utilise l’envoi local : le DNS inverse des relais est '

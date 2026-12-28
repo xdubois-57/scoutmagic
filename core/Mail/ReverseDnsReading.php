@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Mail;
 
 use Core\Mail\Feedback\Dmarc\SourceNames;
+use Core\Net\DomainName;
 use Core\Net\ReverseLookup;
 
 /**
@@ -37,6 +38,8 @@ final class ReverseDnsReading
     public const UNKNOWN_LANES = 'unknown_lanes';
     public const NO_ANSWER = 'no_answer';
     public const NO_NAME = 'no_name';
+    public const UNSUPPORTED_NAME = 'unsupported_name';
+    public const TOO_MANY_NAMES = 'too_many_names';
 
     /** A reverse zone may list many names; only this many are followed. */
     private const MAX_NAMES_TRIED = 5;
@@ -75,13 +78,14 @@ final class ReverseDnsReading
     private static function ofAddress(ReverseLookup $lookup, string $address): array
     {
         $published = $lookup->namesFor($address);
-        $names = self::hostNames($published ?? []);
+        $all = self::hostNames($published ?? []);
+        $names = array_slice($all, 0, self::MAX_NAMES_TRIED);
 
         if ($names !== []) {
             return [
                 'address' => $address,
                 'ptr' => ['state' => self::OK, 'reason' => '', 'names' => $names],
-                'forward' => self::forward($lookup, $address, $names),
+                'forward' => self::forward($lookup, $address, $names, count($all) > count($names)),
             ];
         }
 
@@ -114,23 +118,29 @@ final class ReverseDnsReading
         $names = array_values(array_unique($names));
         sort($names);
 
-        return array_slice($names, 0, self::MAX_NAMES_TRIED);
+        return $names;
     }
 
     /**
      * @param non-empty-list<string> $names
+     * @param bool $namesLeftOut whether the zone lists more names than these
      * @return array{state: string, reason: string, name: string, addresses: list<string>}
      */
-    private static function forward(ReverseLookup $lookup, string $address, array $names): array
+    private static function forward(ReverseLookup $lookup, string $address, array $names, bool $namesLeftOut): array
     {
         // Compared as bytes: one IPv6 address has many spellings.
         $wanted = @inet_pton($address);
         $ipv6 = str_contains($address, ':');
-        $others = [];
+        /** @var array<string, list<string>> $elsewhere name => the public addresses it gave */
+        $elsewhere = [];
         $unanswered = false;
+        $unaskable = false;
 
         foreach ($names as $name) {
-            $answers = $lookup->addressesFor($name, $ipv6);
+            // A zone may publish a name no resolver is asked about (« _ »).
+            $askable = DomainName::isQueryable($name);
+            $unaskable = $unaskable || !$askable;
+            $answers = $askable ? $lookup->addressesFor($name, $ipv6) : [];
             if ($answers === null) {
                 $unanswered = true;
                 continue;
@@ -142,21 +152,31 @@ final class ReverseDnsReading
                 }
                 $public = filter_var($answer, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
                 if ($public !== false) {
-                    $others[] = $answer;
+                    $elsewhere[$name][] = $answer;
                 }
             }
         }
 
-        // One name nobody answered for may be the one that matches.
-        if ($unanswered) {
-            return ['state' => self::UNVERIFIED, 'reason' => self::NO_ANSWER, 'name' => '', 'addresses' => []];
+        // A name that was not asked, or not answered, may be the one that matches.
+        $doubt = match (true) {
+            $unanswered => self::NO_ANSWER,
+            $unaskable => self::UNSUPPORTED_NAME,
+            $namesLeftOut => self::TOO_MANY_NAMES,
+            default => '',
+        };
+        if ($doubt !== '') {
+            return ['state' => self::UNVERIFIED, 'reason' => $doubt, 'name' => '', 'addresses' => []];
         }
+
+        // One name and ITS addresses: never another name's under it.
+        $name = (string) (array_key_first($elsewhere) ?? $names[0]);
+        $addresses = array_values(array_unique($elsewhere[$name] ?? []));
 
         return [
             'state' => self::MISMATCH,
             'reason' => '',
-            'name' => $names[0],
-            'addresses' => array_slice(array_values(array_unique($others)), 0, self::MAX_ADDRESSES_SHOWN),
+            'name' => $name,
+            'addresses' => array_slice($addresses, 0, self::MAX_ADDRESSES_SHOWN),
         ];
     }
 

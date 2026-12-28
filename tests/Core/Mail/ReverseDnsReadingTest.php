@@ -89,6 +89,36 @@ final class ReverseDnsReadingTest extends TestCase
         $this->assertSame(['203.0.113.1'], $reading['forward']['addresses']);
     }
 
+    public function testEachNameIsShownWithItsOwnAddressesOnly(): void
+    {
+        $reading = self::take(['a.example.be', 'b.example.be'], ['b.example.be' => ['203.0.113.9']]);
+
+        $this->assertSame('b.example.be', $reading['forward']['name']);
+        $this->assertSame(['203.0.113.9'], $reading['forward']['addresses']);
+    }
+
+    public function testNamesLeftUntriedNeverMakeAMismatch(): void
+    {
+        $names = ['a.example.be', 'b.example.be', 'c.example.be', 'd.example.be', 'e.example.be', 'f.example.be'];
+
+        $reading = self::take($names, ['f.example.be' => [self::ADDRESS]]);
+
+        $this->assertSame(array_slice($names, 0, 5), $reading['ptr']['names']);
+        $this->assertSame(ReverseDnsReading::UNVERIFIED, $reading['forward']['state']);
+        $this->assertSame(ReverseDnsReading::TOO_MANY_NAMES, $reading['forward']['reason']);
+    }
+
+    public function testANameNoResolverIsAskedAboutIsSaidSoRatherThanReadAsSilence(): void
+    {
+        $lookup = new ScriptedReverseLookup([self::ADDRESS => ['mail_server.example.be']], []);
+
+        $reading = ReverseDnsReading::take($lookup, true, self::ADDRESS);
+
+        $this->assertSame(ReverseDnsReading::OK, $reading['ptr']['state']);
+        $this->assertSame(ReverseDnsReading::UNSUPPORTED_NAME, $reading['forward']['reason']);
+        $this->assertSame([], $lookup->families, 'Nothing was asked for it.');
+    }
+
     public function testAResolverThatDoesNotAnswerIsNeverAnAbsence(): void
     {
         $silent = self::take(null);

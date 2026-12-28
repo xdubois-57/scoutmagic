@@ -115,6 +115,19 @@ class DnsCheckMemoryTest extends TestCase
         $this->assertNull(DnsCheckMemory::read($this->settings)?->reverse, 'Another domain, another server.');
     }
 
+    public function testTheReverseDnsKeptIsTheStoredOneNotThisRequestsCopy(): void
+    {
+        $this->remember();
+        $this->assertNull(DnsCheckMemory::read($this->settings)?->reverse);
+        // The button, pressed in another request while this one was busy.
+        $button = new SettingService(new SettingRepository($this->pdo));
+        DnsCheckMemory::remember($button, 'unite.be', 'unite.be', 's2026', '', [], null, ['address' => '198.51.100.7']);
+
+        $this->remember();
+
+        $this->assertSame('198.51.100.7', DnsCheckMemory::read($this->settings)?->reverse['address'] ?? null);
+    }
+
     private function remember(): void
     {
         DnsCheckMemory::remember(
