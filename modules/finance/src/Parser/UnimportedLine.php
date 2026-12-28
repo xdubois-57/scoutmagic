@@ -21,7 +21,7 @@ final class UnimportedLine
     /** The bank wrote no « REFERENCE BANQUE », the only identifier of a line. */
     public const REASON_NO_REFERENCE = 'no_reference';
 
-    /** The bank's own status is neither empty nor « Accepté ». */
+    /** The bank's own status is neither empty nor that of an accepted line (BnpParser). */
     public const REASON_STATUS = 'status';
 
     private function __construct(

@@ -23,6 +23,15 @@ use Modules\Finance\Service\IbanNormalizer;
  * transaction;Contrepartie;Nom de la contrepartie;Communication;
  * Détails;Statut;Motif du refus".
  *
+ * The bank writes the headers and the status in the language of its web
+ * interface, French or Dutch (#2197): "Volgnummer;Uitvoeringsdatum;
+ * Valutadatum;Bedrag;Valuta rekening;Rekeningnummer;Type verrichting;
+ * Tegenpartij;Naam van de tegenpartij;Mededeling;Details;Status;Reden van
+ * weigering". Same columns in the same order, and one format here: the
+ * values are the bank's own text and are never translated. « Details »
+ * of a Dutch export still carries the French "REFERENCE BANQUE", the only
+ * label of the reference ever seen; none is guessed for another.
+ *
  * "Nº de séquence" is not usable as a dedup key — BNP Fortis exports it
  * identically ("2026-") on every row. The bank's true unique per-line
  * reference is embedded inside "Détails" as "REFERENCE BANQUE : <digits>",
@@ -61,8 +70,47 @@ final class BnpParser implements BankStatementParserInterface
     private const COL_STATUS = 11;
 
     /**
-     * The header row this export always starts with (after its BOM) — the
-     * column names are BNP Fortis's, and nothing else writes them.
+     * The header of every column that is read, per language of the export.
+     * A file is read only when one of the two sets is found entirely, each
+     * name in its own place: the fields are taken by position, and a column
+     * moved would give the counterparty's IBAN for the account's.
+     */
+    private const HEADERS = [
+        [
+            self::COL_EXECUTION_DATE => "Date d'exécution",
+            self::COL_VALUE_DATE => 'Date valeur',
+            self::COL_AMOUNT => 'Montant',
+            self::COL_ACCOUNT_NUMBER => 'Numéro de compte',
+            self::COL_TRANSACTION_TYPE => 'Type de transaction',
+            self::COL_COUNTERPARTY_ACCOUNT => 'Contrepartie',
+            self::COL_COUNTERPARTY_NAME => 'Nom de la contrepartie',
+            self::COL_COMMUNICATION => 'Communication',
+            self::COL_DETAILS => 'Détails',
+            self::COL_STATUS => 'Statut',
+        ],
+        [
+            self::COL_EXECUTION_DATE => 'Uitvoeringsdatum',
+            self::COL_VALUE_DATE => 'Valutadatum',
+            self::COL_AMOUNT => 'Bedrag',
+            self::COL_ACCOUNT_NUMBER => 'Rekeningnummer',
+            self::COL_TRANSACTION_TYPE => 'Type verrichting',
+            self::COL_COUNTERPARTY_ACCOUNT => 'Tegenpartij',
+            self::COL_COUNTERPARTY_NAME => 'Naam van de tegenpartij',
+            self::COL_COMMUNICATION => 'Mededeling',
+            self::COL_DETAILS => 'Details',
+            self::COL_STATUS => 'Status',
+        ],
+    ];
+
+    /**
+     * The statuses of a line that happened on the account; an empty one too.
+     * Any other one, known or not, leaves the line out and is reported.
+     */
+    private const ACCEPTED_STATUSES = ['', 'Accepté', 'Geaccepteerd'];
+
+    /**
+     * The header row this export always starts with (after its BOM), in
+     * French or in Dutch — the column names are BNP Fortis's (HEADERS).
      */
     public function recognizes(string $filePath): bool
     {
@@ -77,8 +125,23 @@ final class BnpParser implements BankStatementParserInterface
             $first = substr($first, 3);
         }
 
-        return str_contains($first, ';') && str_contains($first, 'Numéro de compte')
-            && str_contains($first, "Date d'exécution");
+        return self::isBnpHeader(str_getcsv($first, ';', '"', '\\'));
+    }
+
+    /** @param array<int, string|null> $header */
+    private static function isBnpHeader(array $header): bool
+    {
+        foreach (self::HEADERS as $names) {
+            foreach ($names as $column => $name) {
+                if (trim((string) ($header[$column] ?? '')) !== $name) {
+                    continue 2;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -145,7 +208,7 @@ final class BnpParser implements BankStatementParserInterface
 
         foreach ($rows as $line => $row) {
             $status = trim($row[self::COL_STATUS] ?? '');
-            if ($status !== '' && $status !== 'Accepté') {
+            if (!in_array($status, self::ACCEPTED_STATUSES, true)) {
                 // Refused/pending lines never happened on the account.
                 $unimported[] = UnimportedLine::withStatus($accountIban, $line, $status);
                 continue;
@@ -353,6 +416,13 @@ final class BnpParser implements BankStatementParserInterface
         if ($header === false) {
             fclose($handle);
             throw new FinanceException('Le fichier de relevé est vide ou illisible.');
+        }
+        if (!self::isBnpHeader($header)) {
+            fclose($handle);
+            throw new FinanceException(
+                'Les colonnes de ce fichier ne sont pas celles d\'un extrait CSV de BNP Paribas Fortis, '
+                . 'en français ou en néerlandais.'
+            );
         }
 
         $rows = [];

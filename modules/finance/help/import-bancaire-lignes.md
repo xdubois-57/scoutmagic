@@ -37,7 +37,8 @@ Le reste du relevé est importé normalement.
   date, son montant. Exportez à nouveau le fichier depuis votre banque, puis
   importez-le ; les lignes déjà présentes seront ignorées. Une référence tapée
   par le payeur dans sa communication ne compte pas.
-- **Une ligne au statut autre que « Accepté »**, par exemple « Refusé » : la
+- **Une ligne au statut autre que « Accepté »** (« Geaccepteerd » dans un
+  export en néerlandais), par exemple « Refusé » : la
   banque ne l'a pas exécutée. La page en donne seulement le nombre ; il n'y a
   rien à faire.
 

@@ -4355,10 +4355,12 @@ Chantier : `docs/chantiers/CHANTIER-import-coda.md`, issue #511.
 
 Le trésorier dépose un fichier exporté de sa banque ; c'est tout.
 
-- **Le format est reconnu tout seul.** Un CODA se reconnaît à sa structure, un CSV BNP Paribas Fortis à son en-tête. La liste des formats n'apparaît qu'**après un échec de détection** (« Nous n'avons pas reconnu ce fichier ») : un choix toujours affiché serait repris par habitude, y compris à tort.
+- **Le format est reconnu tout seul.** Un CODA se reconnaît à sa structure, un CSV BNP Paribas Fortis à son en-tête, en français ou en néerlandais (#2197). La liste des formats n'apparaît qu'**après un échec de détection** (« Nous n'avons pas reconnu ce fichier ») : un choix toujours affiché serait repris par habitude, y compris à tort.
 - **Chaque ligne rejoint le compte du site qui porte son IBAN**, celui que la banque écrit dans le fichier, retrouvé par l'index aveugle. L'erreur de destination n'est plus rattrapée : elle devient impossible. Un fichier CODA couvre souvent plusieurs comptes ; il est réparti en une fois.
 
 Formats lus : **CODA** (le format normalisé de toutes les banques belges) et le **CSV BNP Paribas Fortis**.
+
+Le CSV BNP se lit dans les deux langues de l'interface de la banque, sans choix à faire : mêmes colonnes dans le même ordre, en-têtes et statut en français ou en néerlandais. Les textes de la banque restent tels qu'elle les écrit. La « REFERENCE BANQUE » identifie une opération dans les deux langues : le même relevé exporté en français puis en néerlandais n'ajoute rien la seconde fois. Un fichier dont les colonnes ne sont ni l'un ni l'autre jeu est refusé en entier.
 
 ### 48.2 Ce qui est mis de côté, jamais créé
 
@@ -4369,7 +4371,7 @@ Les lignes d'un IBAN sont écartées — rien n'est écrit pour elles — quand 
 - plusieurs comptes actifs portent cet IBAN (aucun n'est choisi au hasard) — un compte actif l'emporte en revanche sur un compte archivé de même IBAN ;
 - le compte est hors de portée de celui qui importe (rôle minimum du compte, règle du trésorier de section, §28). Le rapport le dit sans en dire davantage sur ce compte.
 
-**Une ligne BNP n'a qu'un identifiant : la « REFERENCE BANQUE » que la banque écrit dans « Détails »** (issue #2073). Celle qu'un payeur tape dans sa communication n'en est pas une. Une ligne qui n'en a pas n'est **pas importée** : aucune clé n'est fabriquée à partir de son texte, qui confondrait deux paiements au même libellé. Les autres lignes du fichier entrent normalement et le rapport nomme chaque ligne ignorée (§48.5). Une ligne dont le « Statut » n'est ni vide ni « Accepté » n'a pas eu lieu sur le compte : elle n'est pas importée non plus, et le rapport en donne le nombre par statut. Le CODA n'est pas concerné.
+**Une ligne BNP n'a qu'un identifiant : la « REFERENCE BANQUE » que la banque écrit dans « Détails »** (issue #2073). Celle qu'un payeur tape dans sa communication n'en est pas une. Une ligne qui n'en a pas n'est **pas importée** : aucune clé n'est fabriquée à partir de son texte, qui confondrait deux paiements au même libellé. Les autres lignes du fichier entrent normalement et le rapport nomme chaque ligne ignorée (§48.5). Une ligne dont le « Statut » n'est ni vide, ni « Accepté », ni « Geaccepteerd » n'a pas eu lieu sur le compte : elle n'est pas importée non plus, et le rapport en donne le nombre par statut. Le CODA n'est pas concerné.
 
 **Une ligne déjà connue prend la date du fichier** quand elle diffère de la date enregistrée, et l'année scoute correspondante — sauf si quelqu'un a déplacé ce mouvement à la main vers un autre exercice. Rien d'autre ne change : ni le libellé, ni le montant, ni la catégorie, ni les reçus, ni les rapprochements. Si la nouvelle date passe de l'autre côté d'un solde saisi à la main, ce solde est ajusté du montant de la ligne : le solde actuel ne bouge pas, seuls changent ceux entre les deux dates. Un solde donné par la banque (CODA) n'est jamais ajusté : une date qui passe de l'autre côté d'un tel solde change donc le solde actuel, qui était faux de ce montant. Une ligne de même référence mais d'un autre montant est un autre paiement : elle est ignorée, sans changer la date. En pratique la règle vaut pour le CSV BNP : la clé d'une ligne CODA contient sa date comptable, donc une date corrigée y donne une ligne nouvelle, à côté de l'ancienne.
 
