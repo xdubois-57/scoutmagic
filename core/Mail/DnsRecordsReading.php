@@ -51,6 +51,16 @@ final class DnsRecordsReading
     }
 
     /**
+     * Whether any enabled lane hands messages to the web server itself.
+     *
+     * @param array<string, array<int, LaneEntry>> $chains lane value => entries
+     */
+    public static function localSendInUse(array $chains): bool
+    {
+        return self::isOnAnEnabledLane($chains, MailProvider::LOCAL_ID);
+    }
+
+    /**
      * The three records, read now.
      *
      * @param list<string> $sendingHosts

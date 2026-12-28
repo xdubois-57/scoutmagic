@@ -70,6 +70,8 @@ $reply = static function (string $query, bool $overTcp) use ($record, $text, $ch
         'overrun' => [$record(16, "\x40short")],
         'chained' => $overTcp ? $chain(8000, '', $end) : [],
         'labelled' => $overTcp ? $chain(100, "\x01\xFF", $end) : [],
+        // Reverse zones: the first label is the last byte of the address.
+        '10' => [$record(12, "\x04mail\x07example\x02be\x00")],
         default => [],
     };
     switch ($label) {

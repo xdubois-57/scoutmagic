@@ -50,6 +50,8 @@ final class DnsCheckMemory
     /**
      * @param array<string, array{exists: bool, expected: ?string, actual: ?string,
      *     key_missing: bool, not_requested: bool, unverifiable: bool}> $records
+     * @param array<string, mixed>|null $reverse the reverse DNS of the local
+     *     send, as {@see ReverseDnsReading::take()} answers, plus its own « at »
      */
     private function __construct(
         public readonly \DateTimeImmutable $takenAt,
@@ -71,7 +73,8 @@ final class DnsCheckMemory
          * a comparison that never needs to read it back.
          */
         public readonly string $dmarcTarget,
-        public readonly array $records
+        public readonly array $records,
+        public readonly ?array $reverse = null
     ) {
     }
 
@@ -113,7 +116,8 @@ final class DnsCheckMemory
             (string) ($decoded['dkim_domain'] ?? ''),
             (string) ($decoded['selector'] ?? ''),
             (string) ($decoded['dmarc_target'] ?? ''),
-            $records
+            $records,
+            is_array($decoded['reverse'] ?? null) ? $decoded['reverse'] : null
         );
     }
 
@@ -122,6 +126,9 @@ final class DnsCheckMemory
      * page and never by hand — the setting is registered `editable: false`.
      *
      * @param array<string, array<string, mixed>> $records keyed by {@see self::RECORDS}
+     * @param array<string, mixed>|null $reverse the reverse DNS reading just
+     *     taken. Null — the daily pass, which does not take one — keeps the
+     *     previous one with its own date, as long as the domain is the same.
      */
     public static function remember(
         SettingService $settings,
@@ -130,20 +137,30 @@ final class DnsCheckMemory
         string $selector,
         string $dmarcReportAddress,
         array $records,
-        ?\DateTimeImmutable $now = null
+        ?\DateTimeImmutable $now = null,
+        ?array $reverse = null
     ): void {
+        $at = ($now ?? new \DateTimeImmutable())->format('Y-m-d H:i:s');
+        if ($reverse !== null) {
+            $reverse['at'] = $at;
+        } else {
+            $previous = self::read($settings);
+            $reverse = $previous !== null && $previous->spfDomain === $spfDomain ? $previous->reverse : null;
+        }
+
         $normalised = [];
         foreach (self::RECORDS as $key) {
             $normalised[$key] = self::normalise(is_array($records[$key] ?? null) ? $records[$key] : []);
         }
 
         $encoded = json_encode([
-            'at' => ($now ?? new \DateTimeImmutable())->format('Y-m-d H:i:s'),
+            'at' => $at,
             'spf_domain' => $spfDomain,
             'dkim_domain' => $dkimDomain,
             'selector' => $selector,
             'dmarc_target' => self::fingerprintOf($dmarcReportAddress),
             'records' => $normalised,
+            'reverse' => $reverse,
         ]);
 
         self::store($settings, $encoded === false ? '' : $encoded);

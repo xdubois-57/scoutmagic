@@ -402,6 +402,21 @@
                     {% endif %}
                 </div>
             {% endfor %}
+            {% for check in dns.reverse %}
+                <div class="border-bottom pb-2 mb-3 small">
+                    <strong>{{ check.label }}</strong>
+                    <span class="badge text-bg-{{ check.tone }}">{{ check.status }}</span>
+                    <div class="{{ check.tone == 'warning' ? 'text-warning' : 'text-body-secondary' }}">
+                        {{ check.explanation }}
+                    </div>
+                    {% for line in check.lines %}
+                        <div class="mt-1">
+                            <span class="text-body-secondary">{{ line.label }} :</span>
+                            <code class="text-break">{{ line.value }}</code>
+                        </div>
+                    {% endfor %}
+                </div>
+            {% endfor %}
         {% endif %}
     </div>
 </div>

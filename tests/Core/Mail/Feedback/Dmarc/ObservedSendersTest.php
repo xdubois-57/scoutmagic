@@ -76,6 +76,21 @@ final class ObservedSendersTest extends TestCase
         $this->assertSame('', (string) $this->settings->get(ObservedSenders::SETTING_KEY));
     }
 
+    /** Issue #2164: the reverse DNS check reads the address the local send last left from. */
+    public function testTheLatestPublicAddressOfARelayIsGivenAndNoOther(): void
+    {
+        $this->observe(self::headers('198.51.100.7'), 0, '2026-11-01 08:00:00');
+        $this->observe(self::headers('2001:db8::25'), 0, '2026-12-01 08:00:00');
+        $this->observe(self::headers('203.0.113.9'), 3, '2026-12-01 09:00:00');
+        $latest = fn(int $relay, string $at): ?string => ObservedSenders::remembered($this->settings)
+            ->latestPublicAddressFor($relay, new \DateTimeImmutable($at));
+
+        $this->assertSame('2001:db8::25', $latest(0, '2026-12-02 08:00:00'));
+        $this->assertSame('203.0.113.9', $latest(3, '2026-12-02 08:00:00'));
+        $this->assertNull($latest(5, '2026-12-02 08:00:00'), 'A relay never seen has none.');
+        $this->assertNull($latest(0, '2027-06-01 08:00:00'), 'An old sighting says nothing.');
+    }
+
     public function testASightingLapsesAndASecondOneRenewsIt(): void
     {
         $this->observe(self::headers('198.51.100.7'), 0);

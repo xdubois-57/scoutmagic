@@ -216,6 +216,35 @@ final class ObservedSenders
         return $sighting['relay'];
     }
 
+    /**
+     * The public address this relay was LAST seen sending from, or null.
+     *
+     * The latest and no other: an older sighting still within its ninety
+     * days may be a server the site has since left. A private or reserved
+     * address has no public name to check and is never shown.
+     */
+    public function latestPublicAddressFor(int $relayId, ?\DateTimeImmutable $now = null): ?string
+    {
+        $cut = self::cut($now ?? new \DateTimeImmutable());
+        $latest = null;
+        $address = null;
+
+        foreach ($this->sightings as $key => $sighting) {
+            if ($sighting['relay'] !== $relayId || $sighting['at'] < $cut) {
+                continue;
+            }
+
+            $candidate = (string) inet_ntop((string) hex2bin(substr($key, 1)));
+            $public = filter_var($candidate, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
+            if ($public !== false && ($latest === null || $sighting['at'] > $latest)) {
+                $latest = $sighting['at'];
+                $address = $candidate;
+            }
+        }
+
+        return $address;
+    }
+
     private function encode(\DateTimeImmutable $now): string
     {
         $cut = self::cut($now);

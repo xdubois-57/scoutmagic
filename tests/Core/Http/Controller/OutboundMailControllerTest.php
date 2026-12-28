@@ -58,6 +58,8 @@ class OutboundMailControllerTest extends TestCase
     private \Core\Mail\Transport\DomainPreferences $mailPreferences;
     private \Core\Mail\Transport\RoutingExceptions $routingExceptions;
     private \Core\Mail\Transport\MailRoutingRuleRepository $routingRules;
+
+    private \Tests\Core\Net\ScriptedReverseLookup $reverseLookup;
     private string $secretsDirectory = '';
     private ProviderConnections $connections;
     private SettingService $settings;
@@ -271,6 +273,12 @@ class OutboundMailControllerTest extends TestCase
                 $this->chains,
                 $directory,
                 new JournalService(new JournalRepository($this->pdo))
+            ),
+            // The reverse DNS of the local send (issue #2164): scripted, so
+            // no test ever asks a real resolver.
+            $this->reverseLookup = new \Tests\Core\Net\ScriptedReverseLookup(
+                ['192.0.2.10' => ['serveur.unite.be']],
+                ['serveur.unite.be' => ['192.0.2.10']]
             ),
         ];
         $this->controller = new OutboundMailController(...$this->controllerArguments);
@@ -3109,6 +3117,43 @@ class OutboundMailControllerTest extends TestCase
         $this->controller->checkDns($this->formRequest([]), []);
 
         $this->assertNull(\Core\Mail\DnsCheckMemory::read($this->settings));
+    }
+
+    /**
+     * Issue #2164: the button checks the reverse DNS of the address the local
+     * send was seen leaving from, and only the button does.
+     */
+    public function testTheCheckAddsTheReverseDnsOfTheLocalSendAndOpeningThePageAsksNothing(): void
+    {
+        $this->settings->set('mail_from_address', 'info@unite.be');
+        $this->settings->set('dkim_selector', 's2026');
+        $this->chains->append(MailLane::Authentication, MailProvider::LOCAL_ID, true);
+        $this->observe('192.0.2.10', MailProvider::LOCAL_ID);
+
+        $this->controller->authentication($this->getRequest(), []);
+        $this->assertSame([], $this->reverseLookup->asked, 'Rendering never asks a resolver.');
+
+        $this->controller->checkDns($this->formRequest([]), []);
+        $body = (string) $this->controller->authentication($this->getRequest(), [])->getBody();
+
+        $this->assertSame(['192.0.2.10'], $this->reverseLookup->asked);
+        $this->assertStringContainsString('DNS inverse (PTR)', $body);
+        $this->assertStringContainsString('DNS direct (A/AAAA)', $body);
+        $this->assertStringContainsString('serveur.unite.be', $body);
+        $this->assertStringContainsString('Le nom obtenu renvoie bien vers', $body);
+    }
+
+    public function testWithoutALocalSendTheReverseDnsDoesNotApply(): void
+    {
+        $this->settings->set('mail_from_address', 'info@unite.be');
+        $this->settings->set('dkim_selector', 's2026');
+        $this->observe('192.0.2.10', MailProvider::LOCAL_ID);
+
+        $this->controller->checkDns($this->formRequest([]), []);
+        $body = (string) $this->controller->authentication($this->getRequest(), [])->getBody();
+
+        $this->assertSame([], $this->reverseLookup->asked);
+        $this->assertStringContainsString('Non applicable', $body);
     }
 
     public function testTheChainsPageRendersTheThreeLanes(): void
