@@ -73,11 +73,14 @@
     });
 
     /**
+     * Greys the controls out for the time of the request only: disabling the
+     * clicked button any earlier drops the keyboard focus before the dialog
+     * can remember where to give it back.
+     *
      * @param {boolean} value
      * @returns {void}
      */
-    function setBusy(value) {
-        busy = value;
+    function setDisabled(value) {
         [movementsBtn, receiptsBtn, accountSelect].forEach(function (control) {
             if (control) {
                 /** @type {HTMLButtonElement} */ (control).disabled = value;
@@ -145,6 +148,7 @@
             return;
         }
 
+        setDisabled(true);
         report('Suppression en cours…', 'info', true);
         var res = await api.postJson('/config/finance/danger', {
             action: action,
@@ -162,19 +166,20 @@
     /**
      * One action at a time, from the first question to the server's answer.
      *
+     * @param {HTMLElement} trigger the button clicked
      * @param {string} question
      * @param {string} action
      * @param {() => Object} extra
      * @returns {Promise<void>}
      */
-    async function confirmAndRun(question, action, extra) {
+    async function confirmAndRun(trigger, question, action, extra) {
         if (busy) {
             return;
         }
-        // Read before the buttons are disabled and the dialogs open: the
-        // account named by the question is the one deleted.
+        // Read before the dialogs open: the account named by the question is
+        // the one deleted.
         var target = extra();
-        setBusy(true);
+        busy = true;
         try {
             var confirmed = await window.ScoutMagicConfirm.ask({
                 message: question,
@@ -184,12 +189,18 @@
                 await executeDangerAction(action, target);
             }
         } finally {
-            setBusy(false);
+            busy = false;
+            setDisabled(false);
+            // Disabling the button took the focus from it.
+            if (document.activeElement === document.body) {
+                trigger.focus({ preventScroll: true });
+            }
         }
     }
 
     movementsBtn?.addEventListener('click', function () {
         void confirmAndRun(
+            movementsBtn,
             'Supprimer tous les mouvements de ce compte ? Cette action est irréversible.',
             'delete_movements',
             function () { return { account_id: Number.parseInt(accountSelect?.value || '', 10) }; }
@@ -198,6 +209,7 @@
 
     receiptsBtn?.addEventListener('click', function () {
         void confirmAndRun(
+            receiptsBtn,
             'Supprimer (archiver) tous les reçus ? Cette action est irréversible.',
             'delete_receipts',
             function () { return {}; }

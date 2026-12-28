@@ -211,6 +211,30 @@ describe('finance-config.js', () => {
             expect(receipts.disabled).toBe(false);
         });
 
+        it('keeps the button focusable for the dialogs, then gives it the focus back', async () => {
+            await boot();
+            const button = /** @type {HTMLButtonElement} */ (document.getElementById('danger-movements-btn'));
+            /** @type {boolean[]} */
+            const disabledWhenAsked = [];
+            window.ScoutMagicConfirm.ask = vi.fn(() => {
+                disabledWhenAsked.push(button.disabled);
+                return Promise.resolve(true);
+            });
+            // jsdom keeps the focus on a button that turns disabled; a
+            // browser does not.
+            global.fetch = vi.fn(() => {
+                button.blur();
+                return jsonResponse({ success: true });
+            });
+
+            button.focus();
+            button.click();
+            await settle();
+
+            expect(disabledWhenAsked).toEqual([false]);
+            expect(document.activeElement).toBe(button);
+        });
+
         it('clears the result once another account is picked', async () => {
             await boot();
             document.getElementById('danger-movements-btn').click();
@@ -230,7 +254,6 @@ describe('finance-config.js', () => {
             const select = /** @type {HTMLSelectElement} */ (document.getElementById('danger-movements-account'));
 
             document.getElementById('danger-movements-btn').click();
-            expect(select.disabled).toBe(true);
             select.value = '8';
             confirm(true);
             await settle();

@@ -62,6 +62,8 @@ test('both confirmations of the danger zone lead to one request and a visible re
     // Nothing left in the way: a trial click fails on a button that a leftover
     // dialog or backdrop still covers.
     await page.getByRole('button', { name: 'Supprimer les mouvements' }).click({ trial: true });
+    // The keyboard is back where it was, not dropped on the page.
+    await expect(page.getByRole('button', { name: 'Supprimer les mouvements' })).toBeFocused();
     expect(pageErrors).toEqual([]);
     expect(serverErrors).toEqual([]);
 });
