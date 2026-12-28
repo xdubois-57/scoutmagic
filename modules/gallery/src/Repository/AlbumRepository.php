@@ -378,11 +378,6 @@ class AlbumRepository
     }
 
     /**
-     * Aborts a migration on any failure — location_id is
-     * deliberately left untouched by this statement, still pointing at the
-     * (fully intact) source.
-     */
-    /**
      * Every album a move is in progress for (#2148, `Service\StuckMediaRepair`).
      *
      * @return Album[]
@@ -410,6 +405,11 @@ class AlbumRepository
         return $stmt->rowCount() === 1;
     }
 
+    /**
+     * Aborts a migration on any failure — location_id is
+     * deliberately left untouched by this statement, still pointing at the
+     * (fully intact) source.
+     */
     public function failMigration(int $id, string $error): void
     {
         $stmt = $this->pdo->prepare("UPDATE gallery_albums SET migration_status = 'failed', migration_error = ? WHERE "

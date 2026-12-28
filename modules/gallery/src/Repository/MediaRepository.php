@@ -130,12 +130,6 @@ class MediaRepository
     }
 
     /**
-     * @param string|null $error why, in French, for the animateur who sees the
-     *                           failed media. Shown as written: the CALLER
-     *                           gates it (Core\Exception\UserFacingMessage),
-     *                           this method only bounds it to the column.
-     */
-    /**
      * Every media still waiting or being processed (#2148,
      * `Service\StuckMediaRepair`).
      *
@@ -189,6 +183,12 @@ class MediaRepository
         return $stmt->rowCount() === 1;
     }
 
+    /**
+     * @param string|null $error why, in French, for the animateur who sees the
+     *                           failed media. Shown as written: the CALLER
+     *                           gates it (Core\Exception\UserFacingMessage),
+     *                           this method only bounds it to the column.
+     */
     public function markFailed(int $id, ?string $error = null): void
     {
         $stmt = $this->pdo->prepare(
