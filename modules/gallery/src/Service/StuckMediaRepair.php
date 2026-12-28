@@ -129,8 +129,12 @@ final class StuckMediaRepair
         $done = ['requeued' => 0, 'failed' => 0, 'albums' => 0];
         $scheduler = new SchedulerRepository($this->pdo);
 
+        // The data first, the live tasks after, here as for the albums
+        // below: an upload queues its processing right after creating its
+        // media, so the later snapshot is the one that sees that task.
+        $unfinished = $this->mediaRepository->findUnfinished();
         $liveMedia = $scheduler->liveIdsInPayload('gallery', ['process_photo', 'process_video'], 'media_id');
-        foreach ($this->mediaRepository->findUnfinished() as $media) {
+        foreach ($unfinished as $media) {
             if (isset($liveMedia[$media->id])) {
                 continue;
             }

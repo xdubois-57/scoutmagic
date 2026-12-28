@@ -224,6 +224,52 @@ final class StuckMediaRepairTest extends TestCase
         $this->assertSame(Album::MIGRATION_IN_PROGRESS, $this->albums->findById($this->albumId)->migrationStatus);
     }
 
+    /**
+     * An upload creates its media, then queues its processing. A repair that
+     * read the live tasks before the media would see the media without its
+     * task and queue a second processing for it.
+     */
+    public function testAMediaWhoseUploadQueuesItsTaskMeanwhileIsNotQueuedTwice(): void
+    {
+        $uploaded = $this->mediaWith(true);
+        $scheduler = $this->scheduler;
+        $media = new class ($this->pdo, $scheduler, $uploaded) extends MediaRepository {
+            public function __construct(\PDO $pdo, private SchedulerRepository $tasks, private int $uploaded)
+            {
+                parent::__construct($pdo);
+            }
+
+            public function findUnfinished(): array
+            {
+                $found = parent::findUnfinished();
+                // The upload's own scheduleAfter() lands right after this read.
+                $this->tasks->create(
+                    'gallery',
+                    'process_video',
+                    '2099-01-01 00:00:00',
+                    json_encode(['media_id' => $this->uploaded]),
+                    null
+                );
+
+                return $found;
+            }
+        };
+        $repair = new StuckMediaRepair(
+            $this->pdo,
+            $media,
+            $this->albums,
+            new UploadHandler(new FileRepository($this->pdo), $this->storagePath),
+            new SchedulerService($this->scheduler),
+            $this->settings,
+            new JournalService(new JournalRepository($this->pdo))
+        );
+
+        $done = $repair->runOnce();
+
+        $this->assertSame(0, $done['requeued']);
+        $this->assertSame(1, $this->queued('process_video', 'media_id', $uploaded), 'one processing only');
+    }
+
     /** The journal gives the counts; a second run changes and journals nothing. */
     public function testItRunsOnceAndTheJournalGivesTheCounts(): void
     {
