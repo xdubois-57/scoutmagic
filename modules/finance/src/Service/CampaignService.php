@@ -13,7 +13,6 @@ use Core\Journal\JournalService;
 use Core\Security\Role;
 use Modules\Finance\Api\ExpectedReceivableInterface;
 use Modules\Finance\Api\FinanceException;
-use Modules\Finance\Api\NewCommunication;
 use Modules\Finance\File\FinanceAccountOwnershipChecker;
 use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\Campaign;
@@ -182,8 +181,7 @@ class CampaignService
                     $row['merge_data']
                 );
 
-                NewCommunication::issue(
-                    $this->communications,
+                $this->communications->issue(
                     fn (string $communication): int => $this->receivables->createReceivable(
                         self::SOURCE_MODULE,
                         $rowId,

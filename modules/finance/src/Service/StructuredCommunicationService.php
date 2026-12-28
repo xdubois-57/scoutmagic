@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Service;
 
+use Modules\Finance\Api\CommunicationAlreadyIssued;
 use Modules\Finance\Api\StructuredCommunicationInterface;
 use Modules\Finance\Repository\ExpectedReceivableRepository;
 
@@ -17,12 +18,13 @@ use Modules\Finance\Repository\ExpectedReceivableRepository;
  * a mod-97 check of the first 10. The 10-digit base is random, retried
  * when the communication was ever given to a receivable or is carried by a
  * bank movement on file (issue #2201). Proposing is not reserving: the
- * registry's unique key decides at the receivable's creation, and
- * Api\NewCommunication retries the one that lost.
+ * registry's unique key decides at the receivable's creation, and issue()
+ * retries the one that lost.
  */
 class StructuredCommunicationService implements StructuredCommunicationInterface
 {
     private const MAX_ATTEMPTS = 20;
+    private const MAX_ISSUES = 5;
 
     public function __construct(private ExpectedReceivableRepository $repository)
     {
@@ -42,6 +44,20 @@ class StructuredCommunicationService implements StructuredCommunicationInterface
         throw new \RuntimeException(
             'Unable to generate a unique structured communication after ' . self::MAX_ATTEMPTS . ' attempts.'
         );
+    }
+
+    public function issue(callable $create): array
+    {
+        for ($attempt = 1; true; $attempt++) {
+            $communication = $this->generate();
+            try {
+                return [$communication, $create($communication)];
+            } catch (CommunicationAlreadyIssued $e) {
+                if ($attempt >= self::MAX_ISSUES) {
+                    throw $e;
+                }
+            }
+        }
     }
 
     /**
