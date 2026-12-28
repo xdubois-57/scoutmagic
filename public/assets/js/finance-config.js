@@ -54,7 +54,7 @@
         if (!status) {
             return;
         }
-        status.className = 'alert alert-' + tone + ' mt-3 mb-0';
+        status.className = 'd-block alert alert-' + tone + ' mt-3 mb-0';
         status.textContent = message;
         if (spinning) {
             var spinner = document.createElement('span');
@@ -63,6 +63,14 @@
             status.prepend(spinner);
         }
     }
+
+    // A result left on screen would read as the newly picked account's.
+    accountSelect?.addEventListener('change', function () {
+        if (status) {
+            status.className = '';
+            status.textContent = '';
+        }
+    });
 
     /**
      * @param {boolean} value
@@ -102,11 +110,16 @@
      * @returns {string}
      */
     function successMessage(action, data) {
+        // A count the server did not send is not a count of zero.
         if (action === 'delete_receipts') {
-            return 'Suppression terminée : ' + (data.archived || 0) + ' reçu(s) archivé(s).';
+            return data.archived === undefined
+                ? 'Suppression terminée.'
+                : 'Suppression terminée : ' + data.archived + ' reçu(s) archivé(s).';
         }
-        return 'Suppression terminée : ' + (data.deleted_movements || 0) + ' mouvement(s) et '
-            + (data.deleted_checkpoints || 0) + ' solde(s) de référence supprimé(s).';
+        return data.deleted_movements === undefined || data.deleted_checkpoints === undefined
+            ? 'Suppression terminée.'
+            : 'Suppression terminée : ' + data.deleted_movements + ' mouvement(s) et '
+                + data.deleted_checkpoints + ' solde(s) de référence supprimé(s).';
     }
 
     /**

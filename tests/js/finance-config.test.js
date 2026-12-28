@@ -38,7 +38,7 @@ const PAGE = `
     </select>
     <button type="button" id="danger-movements-btn">Supprimer les mouvements</button>
     <button type="button" id="danger-receipts-btn">Supprimer tous les reçus</button>
-    <div id="danger-status" role="status" aria-live="polite"></div>
+    <output id="danger-status" aria-live="polite"></output>
 `;
 
 const UNKNOWN_OUTCOME = 'La réponse du serveur n’est pas arrivée : la suppression a peut-être eu lieu. '
@@ -211,6 +211,17 @@ describe('finance-config.js', () => {
             expect(receipts.disabled).toBe(false);
         });
 
+        it('clears the result once another account is picked', async () => {
+            await boot();
+            document.getElementById('danger-movements-btn').click();
+            await settle();
+            expect(status().textContent).toBe('Suppression terminée.');
+
+            document.getElementById('danger-movements-account').dispatchEvent(new window.Event('change'));
+
+            expect(status().textContent).toBe('');
+        });
+
         it('deletes the account that was selected when the question was asked', async () => {
             /** @type {(value: boolean) => void} */
             let confirm = () => {};
@@ -314,6 +325,17 @@ describe('finance-config.js', () => {
                 _csrf_token: 'tok-123',
             });
             expect(status().textContent).toBe('Suppression terminée : 5 reçu(s) archivé(s).');
+        });
+    });
+
+    describe('a success that carries no count', () => {
+        it('claims no number of receipts', async () => {
+            await boot();
+
+            document.getElementById('danger-receipts-btn').click();
+            await settle();
+
+            expect(status().textContent).toBe('Suppression terminée.');
         });
     });
 

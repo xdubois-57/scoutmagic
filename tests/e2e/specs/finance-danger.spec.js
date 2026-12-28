@@ -19,6 +19,13 @@ test('both confirmations of the danger zone lead to one request and a visible re
     /** @type {string[]} */
     const pageErrors = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
+    /** @type {string[]} */
+    const serverErrors = [];
+    page.on('response', (response) => {
+        if (response.status() >= 500) {
+            serverErrors.push(`HTTP ${response.status()} on ${response.url()}`);
+        }
+    });
     /** @type {Array<{action: string, account_id: number}>} */
     const sent = [];
     page.on('request', (request) => {
@@ -56,4 +63,5 @@ test('both confirmations of the danger zone lead to one request and a visible re
     // dialog or backdrop still covers.
     await page.getByRole('button', { name: 'Supprimer les mouvements' }).click({ trial: true });
     expect(pageErrors).toEqual([]);
+    expect(serverErrors).toEqual([]);
 });
