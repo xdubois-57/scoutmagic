@@ -1,7 +1,7 @@
 // Isolated JavaScript unit test — jsdom DOM only. No PHP server, no MySQL,
-// no network: fetch is mocked and the site-wide dialog toolboxes
-// (window.ScoutMagicConfirm, window.ScoutMagicToast, loaded by
-// base.html.twig on every page) are stubbed, so each answer — the yes/no and
+// no network: fetch is mocked and the site-wide dialog toolbox
+// (window.ScoutMagicConfirm, loaded by base.html.twig on every page) is
+// stubbed, so each answer — the yes/no and
 // the typed « SUPPRIMER » — is something the test chooses rather than
 // something a real modal has to be clicked for.
 //
@@ -14,7 +14,8 @@
 // This page is nothing but a danger zone: both of its actions delete
 // permanently. What this suite owns is that neither one reaches the server
 // without both guards being satisfied, that no native dialog is involved,
-// and that a 500 error page is never mistaken for a completed deletion.
+// that the page says what is happening, and that a 500 error page is never
+// mistaken for a completed deletion.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 function jsonResponse(body, status = 200) {
@@ -37,7 +38,11 @@ const PAGE = `
     </select>
     <button type="button" id="danger-movements-btn">Supprimer les mouvements</button>
     <button type="button" id="danger-receipts-btn">Supprimer tous les reçus</button>
+    <div id="danger-status" role="status" aria-live="polite"></div>
 `;
+
+const UNKNOWN_OUTCOME = 'La réponse du serveur n’est pas arrivée : la suppression a peut-être eu lieu. '
+    + 'Rechargez la page et vérifiez les données avant de recommencer.';
 
 describe('finance-config.js', () => {
     beforeEach(() => {
@@ -46,15 +51,10 @@ describe('finance-config.js', () => {
         document.head.innerHTML = '<meta name="csrf-token" content="tok-123">';
         document.body.innerHTML = PAGE;
         global.fetch = vi.fn(() => jsonResponse({ success: true }));
-        window.ScoutMagicToast = { show: vi.fn() };
         window.ScoutMagicConfirm = {
             ask: vi.fn(() => Promise.resolve(true)),
             prompt: vi.fn(() => Promise.resolve('SUPPRIMER')),
         };
-        Object.defineProperty(window, 'location', {
-            configurable: true,
-            value: { href: '/config/finance', reload: vi.fn() },
-        });
     });
 
     async function boot() {
@@ -63,6 +63,11 @@ describe('finance-config.js', () => {
         // production).
         await import('../../public/assets/js/api.js');
         await import('../../public/assets/js/finance-config.js');
+    }
+
+    /** @returns {HTMLElement} */
+    function status() {
+        return /** @type {HTMLElement} */ (document.getElementById('danger-status'));
     }
 
     function lastRequest() {
@@ -120,7 +125,7 @@ describe('finance-config.js', () => {
 
             expect(window.ScoutMagicConfirm.prompt).not.toHaveBeenCalled();
             expect(fetch).not.toHaveBeenCalled();
-            expect(window.location.reload).not.toHaveBeenCalled();
+            expect(status().textContent).toBe('');
         });
 
         it('asks for the typed word in French once the yes/no is answered', async () => {
@@ -136,7 +141,7 @@ describe('finance-config.js', () => {
             });
         });
 
-        it('sends NOTHING when the typed word is not exactly SUPPRIMER', async () => {
+        it('sends NOTHING when the typed word is not exactly SUPPRIMER, and says so', async () => {
             window.ScoutMagicConfirm.prompt = vi.fn(() => Promise.resolve('supprimer'));
             await boot();
 
@@ -144,7 +149,7 @@ describe('finance-config.js', () => {
             await settle();
 
             expect(fetch).not.toHaveBeenCalled();
-            expect(window.location.reload).not.toHaveBeenCalled();
+            expect(status().textContent).toBe('Rien n’a été supprimé : tapez exactement SUPPRIMER, en majuscules.');
         });
 
         it('sends NOTHING when the typed-word dialog is dismissed', async () => {
@@ -155,6 +160,7 @@ describe('finance-config.js', () => {
             await settle();
 
             expect(fetch).not.toHaveBeenCalled();
+            expect(status().textContent).toBe('');
         });
 
         it('POSTs the selected account with the confirmation text and the CSRF token', async () => {
@@ -174,18 +180,61 @@ describe('finance-config.js', () => {
                 _csrf_token: 'tok-123',
             });
             expect(opts.headers['X-CSRF-Token']).toBe('tok-123');
-            expect(window.location.reload).toHaveBeenCalled();
         });
 
-        it('toasts a business refusal instead of reloading', async () => {
+        it('says it is deleting, blocks a second send, then gives the server\'s counts', async () => {
+            /** @type {(value: any) => void} */
+            let answer = () => {};
+            global.fetch = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+            await boot();
+            const button = /** @type {HTMLButtonElement} */ (document.getElementById('danger-movements-btn'));
+            const receipts = /** @type {HTMLButtonElement} */ (document.getElementById('danger-receipts-btn'));
+
+            button.click();
+            await settle();
+
+            expect(status().textContent).toBe('Suppression en cours…');
+            expect(status().querySelector('.spinner-border')).not.toBeNull();
+            expect(button.disabled).toBe(true);
+            expect(receipts.disabled).toBe(true);
+            button.click();
+            receipts.click();
+            await settle();
+            expect(fetch).toHaveBeenCalledTimes(1);
+
+            answer(await jsonResponse({ success: true, deleted_movements: 42, deleted_checkpoints: 2 }));
+            await settle();
+
+            expect(status().textContent)
+                .toBe('Suppression terminée : 42 mouvement(s) et 2 solde(s) de référence supprimé(s).');
+            expect(button.disabled).toBe(false);
+            expect(receipts.disabled).toBe(false);
+        });
+
+        it('deletes the account that was selected when the question was asked', async () => {
+            /** @type {(value: boolean) => void} */
+            let confirm = () => {};
+            window.ScoutMagicConfirm.ask = vi.fn(() => new Promise((resolve) => { confirm = resolve; }));
+            await boot();
+            const select = /** @type {HTMLSelectElement} */ (document.getElementById('danger-movements-account'));
+
+            document.getElementById('danger-movements-btn').click();
+            expect(select.disabled).toBe(true);
+            select.value = '8';
+            confirm(true);
+            await settle();
+
+            expect(lastRequest().body.account_id).toBe(3);
+        });
+
+        it('shows a business refusal as the server words it', async () => {
             global.fetch = vi.fn(() => jsonResponse({ success: false, error: 'Exercice clôturé.' }));
             await boot();
 
             document.getElementById('danger-movements-btn').click();
             await settle();
 
-            expect(window.ScoutMagicToast.show).toHaveBeenCalledWith('Exercice clôturé.', { variant: 'error' });
-            expect(window.location.reload).not.toHaveBeenCalled();
+            expect(status().textContent).toBe('Exercice clôturé.');
         });
 
         it('reads an HTTP 500 error page as a failure, never as a deletion (ok is not success)', async () => {
@@ -199,25 +248,17 @@ describe('finance-config.js', () => {
             document.getElementById('danger-movements-btn').click();
             await settle();
 
-            expect(window.ScoutMagicToast.show).toHaveBeenCalledWith(
-                'Erreur : réponse serveur invalide.',
-                { variant: 'error' },
-            );
-            expect(window.location.reload).not.toHaveBeenCalled();
+            expect(status().textContent).toBe(UNKNOWN_OUTCOME);
         });
 
-        it('toasts a network failure instead of reloading', async () => {
+        it('says the outcome is unknown after a network failure', async () => {
             global.fetch = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
             await boot();
 
             document.getElementById('danger-movements-btn').click();
             await settle();
 
-            expect(window.ScoutMagicToast.show).toHaveBeenCalledWith(
-                'Erreur : réponse serveur invalide.',
-                { variant: 'error' },
-            );
-            expect(window.location.reload).not.toHaveBeenCalled();
+            expect(status().textContent).toBe(UNKNOWN_OUTCOME);
         });
     });
 
@@ -258,7 +299,8 @@ describe('finance-config.js', () => {
             expect(fetch).not.toHaveBeenCalled();
         });
 
-        it('POSTs the action with no account id and reloads on success', async () => {
+        it('POSTs the action with no account id and says how many were archived', async () => {
+            global.fetch = vi.fn(() => jsonResponse({ success: true, archived: 5 }));
             await boot();
 
             document.getElementById('danger-receipts-btn').click();
@@ -271,36 +313,21 @@ describe('finance-config.js', () => {
                 confirmation_text: 'SUPPRIMER',
                 _csrf_token: 'tok-123',
             });
-            expect(window.location.reload).toHaveBeenCalled();
-        });
-
-        it('toasts a business refusal instead of reloading', async () => {
-            global.fetch = vi.fn(() => jsonResponse({ success: false, error: 'Aucun reçu à archiver.' }));
-            await boot();
-
-            document.getElementById('danger-receipts-btn').click();
-            await settle();
-
-            expect(window.ScoutMagicToast.show).toHaveBeenCalledWith('Aucun reçu à archiver.', { variant: 'error' });
-            expect(window.location.reload).not.toHaveBeenCalled();
+            expect(status().textContent).toBe('Suppression terminée : 5 reçu(s) archivé(s).');
         });
     });
 
     describe('server text never becomes markup', () => {
-        it('renders a script-carrying error message as text in the real toast', async () => {
-            // The one place server-controlled text reaches the DOM. Run it
-            // through the REAL toast.js rather than the stub, so the
-            // escaping guarantee is the production one.
-            delete window.ScoutMagicToast;
-            await import('../../public/assets/js/toast.js');
+        it('renders a script-carrying error message as text', async () => {
+            // The one place server-controlled text reaches the DOM.
             global.fetch = vi.fn(() => jsonResponse({ success: false, error: '<img src=x onerror=alert(1)>' }));
             await boot();
 
             document.getElementById('danger-receipts-btn').click();
             await settle();
 
-            expect(document.querySelector('.toast-body img')).toBeNull();
-            expect(document.querySelector('.toast-body').textContent).toBe('<img src=x onerror=alert(1)>');
+            expect(status().querySelector('img')).toBeNull();
+            expect(status().textContent).toBe('<img src=x onerror=alert(1)>');
         });
     });
 });

@@ -57,7 +57,10 @@ engendrer des coûts. Désactivez-la pour éviter ces appels.
 
 Sur la vue d'ensemble, deux actions irréversibles : supprimer tous les
 mouvements d'un compte, et archiver tous les reçus. Elles ne servent
-qu'à repartir de zéro après des essais.
+qu'à repartir de zéro après des essais. Après les deux confirmations,
+la page annonce la suppression en cours puis le nombre d'éléments
+supprimés ; si la réponse n'arrive pas, rechargez et vérifiez avant de
+recommencer.
 
 > Vérifiez l'exercice comptable courant en début d'année : sans
 > exercice couvrant leurs dates, les imports bancaires sont refusés.

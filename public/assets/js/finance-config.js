@@ -18,6 +18,9 @@
 // requires, where confirm()/prompt() showed the origin above the sentence
 // and labelled their buttons in the browser's language.
 //
+// What happens next is written on the page (#danger-status) rather than in a
+// toast: a deletion can outlast one.
+//
 // The fetch rides the site-wide ScoutMagicApi envelope, which also carries
 // the CSRF token the file-local csrf() reader used to fetch. HTTP success
 // (`res.ok`) and business success (`data.success`) stay strictly apart: a
@@ -34,12 +37,51 @@
     }
 
     var api = window.ScoutMagicApi;
+    var status = document.getElementById('danger-status');
+    var accountSelect = /** @type {HTMLSelectElement|null} */ (document.getElementById('danger-movements-account'));
+    var busy = false;
+
+    /**
+     * What the danger zone is doing, kept on the page: a toast would be gone
+     * before a slow deletion answers.
+     *
+     * @param {string} message plain text
+     * @param {'info'|'success'|'warning'|'danger'} tone
+     * @param {boolean} [spinning]
+     * @returns {void}
+     */
+    function report(message, tone, spinning) {
+        if (!status) {
+            return;
+        }
+        status.className = 'alert alert-' + tone + ' mt-3 mb-0';
+        status.textContent = message;
+        if (spinning) {
+            var spinner = document.createElement('span');
+            spinner.className = 'spinner-border spinner-border-sm me-2';
+            spinner.setAttribute('aria-hidden', 'true');
+            status.prepend(spinner);
+        }
+    }
+
+    /**
+     * @param {boolean} value
+     * @returns {void}
+     */
+    function setBusy(value) {
+        busy = value;
+        [movementsBtn, receiptsBtn, accountSelect].forEach(function (control) {
+            if (control) {
+                /** @type {HTMLButtonElement} */ (control).disabled = value;
+            }
+        });
+    }
 
     /**
      * The failure line for one envelope: the server's own message when it
-     * answered JSON, a distinct one when it did not answer JSON at all
-     * (postJson folds a network error or an HTML error page into
-     * data:null).
+     * answered JSON. Without one (network lost, time limit, HTML error
+     * page) nobody knows whether the deletion happened, and saying « erreur »
+     * alone would invite a blind second try.
      *
      * @param {{ok: boolean, status: number, data: any}} res
      * @returns {string}
@@ -48,13 +90,29 @@
         if (res.data) {
             return res.data.error || 'Erreur.';
         }
-        return 'Erreur : réponse serveur invalide.';
+        return 'La réponse du serveur n’est pas arrivée : la suppression a peut-être eu lieu. '
+            + 'Rechargez la page et vérifiez les données avant de recommencer.';
+    }
+
+    /**
+     * What the server says it removed.
+     *
+     * @param {string} action
+     * @param {any} data
+     * @returns {string}
+     */
+    function successMessage(action, data) {
+        if (action === 'delete_receipts') {
+            return 'Suppression terminée : ' + (data.archived || 0) + ' reçu(s) archivé(s).';
+        }
+        return 'Suppression terminée : ' + (data.deleted_movements || 0) + ' mouvement(s) et '
+            + (data.deleted_checkpoints || 0) + ' solde(s) de référence supprimé(s).';
     }
 
     /**
      * Runs one danger-zone action, behind the typed confirmation the server
-     * re-checks. An answer that is not exactly « SUPPRIMER » — including a
-     * dismissed dialog, which resolves to null — sends nothing at all.
+     * re-checks. An answer that is not exactly « SUPPRIMER » sends nothing:
+     * a dismissed dialog (null) says nothing, a wrong word says so.
      *
      * @param {string} action
      * @param {Object} extra
@@ -66,10 +124,15 @@
             confirmLabel: 'Supprimer',
             variant: 'danger'
         });
+        if (confirmationText === null) {
+            return;
+        }
         if (confirmationText !== 'SUPPRIMER') {
+            report('Rien n’a été supprimé : tapez exactement SUPPRIMER, en majuscules.', 'warning');
             return;
         }
 
+        report('Suppression en cours…', 'info', true);
         var res = await api.postJson('/config/finance/danger', {
             action: action,
             confirmation_text: confirmationText,
@@ -77,32 +140,54 @@
         });
 
         if (res.data?.success) {
-            window.location.reload();
+            report(successMessage(action, res.data), 'success');
         } else {
-            window.ScoutMagicToast.show(errorMessage(res), { variant: 'error' });
+            report(errorMessage(res), 'danger');
         }
     }
 
-    movementsBtn?.addEventListener('click', async function () {
-        var accountId = Number.parseInt(/** @type {HTMLSelectElement} */ (document.getElementById('danger-movements-account')).value, 10);
-        var confirmed = await window.ScoutMagicConfirm.ask({
-            message: 'Supprimer tous les mouvements de ce compte ? Cette action est irréversible.',
-            confirmLabel: 'Supprimer'
-        });
-        if (!confirmed) {
+    /**
+     * One action at a time, from the first question to the server's answer.
+     *
+     * @param {string} question
+     * @param {string} action
+     * @param {() => Object} extra
+     * @returns {Promise<void>}
+     */
+    async function confirmAndRun(question, action, extra) {
+        if (busy) {
             return;
         }
-        await executeDangerAction('delete_movements', { account_id: accountId });
+        // Read before the buttons are disabled and the dialogs open: the
+        // account named by the question is the one deleted.
+        var target = extra();
+        setBusy(true);
+        try {
+            var confirmed = await window.ScoutMagicConfirm.ask({
+                message: question,
+                confirmLabel: 'Supprimer'
+            });
+            if (confirmed) {
+                await executeDangerAction(action, target);
+            }
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    movementsBtn?.addEventListener('click', function () {
+        void confirmAndRun(
+            'Supprimer tous les mouvements de ce compte ? Cette action est irréversible.',
+            'delete_movements',
+            function () { return { account_id: Number.parseInt(accountSelect?.value || '', 10) }; }
+        );
     });
 
-    receiptsBtn?.addEventListener('click', async function () {
-        var confirmed = await window.ScoutMagicConfirm.ask({
-            message: 'Supprimer (archiver) tous les reçus ? Cette action est irréversible.',
-            confirmLabel: 'Supprimer'
-        });
-        if (!confirmed) {
-            return;
-        }
-        await executeDangerAction('delete_receipts', {});
+    receiptsBtn?.addEventListener('click', function () {
+        void confirmAndRun(
+            'Supprimer (archiver) tous les reçus ? Cette action est irréversible.',
+            'delete_receipts',
+            function () { return {}; }
+        );
     });
 })();
