@@ -142,7 +142,7 @@ class RetroChiefController extends AbstractController
     private function createBoard(Request $request, CreationClaim $claim, callable $created): Response
     {
         try {
-            $board = $this->boardService->create(
+            $this->boardService->create(
                 (string) $request->getBody('title', ''),
                 $this->nullableInt($request->getBody('calendar_event_id', '')),
                 $this->nullableString($request->getBody('board_date', '')),
@@ -156,13 +156,13 @@ class RetroChiefController extends AbstractController
                 AuthSession::getUserAccountId(),
                 $request->getBody('close_notify_enabled', '1') === '1',
                 $this->nullableString($request->getBody('close_notify_email', '')),
-                AuthSession::getEmail()
+                AuthSession::getEmail(),
+                $claim->created(...)
             );
         } catch (RetroException $e) {
             FlashMessage::set('error', $e->getMessage());
             return $this->redirect('/retro/create');
         }
-        $claim->created($board->id);
 
         return $created();
     }

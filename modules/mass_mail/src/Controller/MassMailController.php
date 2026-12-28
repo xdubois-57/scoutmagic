@@ -392,7 +392,8 @@ class MassMailController extends AbstractController
                 $listType === Email::LIST_TYPE_MAIL_MERGE ? [] : $this->toIntArray($form['scout_year_ids']),
                 AuthSession::getUserAccountId(),
                 $this->buildAuthorization(),
-                $form['audience_id'] !== null ? (int) $form['audience_id'] : null
+                $form['audience_id'] !== null ? (int) $form['audience_id'] : null,
+                $claim->created(...)
             );
         } catch (MassMailException $e) {
             return $this->render(
@@ -400,8 +401,6 @@ class MassMailController extends AbstractController
                 $this->buildComposeContext(null, $form, $e->getMessage())
             )->setStatusCode(422);
         }
-
-        $claim->created($email->id);
 
         return $created($email->id);
     }

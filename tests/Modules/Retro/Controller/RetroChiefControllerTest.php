@@ -704,4 +704,28 @@ class RetroChiefControllerTest extends TestCase
             'closed once'
         );
     }
+
+    /** The board is there, then its journal entry breaks the page: trying again leads to that board. */
+    public function testAFailureAfterTheBoardExistsNeverMakesASecondOne(): void
+    {
+        $this->pdo->exec(
+            "CREATE TRIGGER broken_journal BEFORE INSERT ON event_log
+             WHEN NEW.event_type = 'board_created' BEGIN SELECT RAISE(ABORT, 'broken'); END"
+        );
+        $controller = $this->controllerWithRealBoardService();
+        $request = new Request('POST', '/retro', [], [
+            '_csrf_token' => $this->csrfToken(), 'creation_token' => \Core\Creation\CreationToken::draw(),
+            'title' => 'Camp', 'board_date' => '2026-07-01', 'vote_mode' => 'unlimited', 'access_mode' => 'public',
+            'max_comment_length' => '140', 'auto_close_delay' => '7d', 'close_notify_enabled' => '0',
+        ], [], []);
+
+        try {
+            $controller->store($request, []);
+            $this->fail('the failure must reach the caller');
+        } catch (\PDOException) {
+        }
+        $this->assertSame('/retro', $controller->store($request, [])->getHeaders()['Location'] ?? null);
+
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM retro_boards')->fetchColumn());
+    }
 }

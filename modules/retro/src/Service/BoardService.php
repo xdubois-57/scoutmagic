@@ -172,7 +172,12 @@ class BoardService implements RetroEventLinkLookupInterface
         ?int $createdBy,
         bool $closeNotifyEnabled = true,
         ?string $closeNotifyEmail = null,
-        ?string $ownEmail = null
+        ?string $ownEmail = null,
+        /**
+         * Told the board's id as soon as it exists, before anything that can
+         * still fail (Core\Creation, #2144).
+         */
+        ?\Closure $onCreated = null
     ): Board {
         $title = $this->resolveTitle($calendarEventId, $title, $viewerRole);
         [$title, $voteBudget, $maxCommentLength] = $this->validateCommon(
@@ -211,6 +216,9 @@ class BoardService implements RetroEventLinkLookupInterface
             $closeNotifyEnabled,
             $this->normalizeEmail($closeNotifyEmail)
         );
+        if ($onCreated !== null) {
+            $onCreated($id);
+        }
 
         if ($autoCloseAt !== null) {
             $this->scheduleAutoClose($id, $autoCloseAt);
