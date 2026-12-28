@@ -1776,8 +1776,9 @@ class NotificationService
         // keys cannot be used makes flush() throw and takes every device
         // of the batch and of the batches after it with it (issue #1313).
         // The device that broke it is found by its keys, is counted a failure
-        // (so it reaches FAILURE_THRESHOLD and is purged like any device that
-        // never works) and left out; the others are queued again and sent.
+        // (so it is purged like any device that never works, under
+        // PushSubscriptionRepository's thresholds) and left out; the others are
+        // queued again and sent.
         // When no key explains it, they are sent one at a time, which names
         // the one the library refuses (issue #1918).
         $reported = [];
@@ -2028,9 +2029,9 @@ class NotificationService
             // Covers both a transient failure and a 429 — the module
             // spec's "reschedule" for 429 is satisfied naturally here:
             // the next dispatch to this account retries the same
-            // device, and repeated 429s eventually cross
-            // FAILURE_THRESHOLD like any other repeated failure,
-            // without needing a distinct requeue path.
+            // device, and it takes FAILURE_THRESHOLD refusals spread
+            // over FAILURE_SPAN_DAYS to remove it (issue #2187), so a
+            // burst of them during an outage removes nothing.
             $this->passTally?->refused($subscriptionId, $report->getResponse()?->getStatusCode());
             if ($this->pushSubscriptionRepository->recordFailure($subscriptionId)) {
                 $this->passTally?->removed($subscriptionId);

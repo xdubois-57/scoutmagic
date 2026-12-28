@@ -1318,11 +1318,12 @@ CREATE TABLE scheduled_actions (
 -- device. device_label (e.g. "Chrome sur Android", best-effort parsed
 -- from the subscribing request's User-Agent) lets a member tell their
 -- devices apart in "Mes appareils" without needing to decrypt anything for
--- display. last_success_at/failure_count back the Web Push sender's
--- dead-subscription cleanup (Core\Notification\NotificationService::
--- dispatchPush() deletes a subscription on 404/410 immediately, or once
--- failure_count crosses its threshold on repeated other failures — a
--- success anywhere resets it to 0). Tied to user_accounts, never to
+-- display. last_success_at/failure_count/first_failure_at back the Web Push
+-- sender's dead-subscription cleanup: a subscription goes on 404/410
+-- immediately, and on other failures only once the streak counts at least
+-- 10 of them AND its first one (first_failure_at) is at least 7 days old
+-- (issue #2187, PushSubscriptionRepository::recordFailure()) — a success
+-- resets the count to 0 and clears the date. Tied to user_accounts, never to
 -- members — a push subscription belongs to a browser session, not a
 -- scout profile. At most Core\Notification\NotificationService::
 -- MAX_DEVICES_PER_ACCOUNT rows per account: a new registration past it
@@ -1338,6 +1339,7 @@ CREATE TABLE push_subscriptions (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_success_at DATETIME,
     failure_count INT UNSIGNED NOT NULL DEFAULT 0,
+    first_failure_at DATETIME,
     INDEX idx_ps_user (user_account_id),
     INDEX idx_ps_endpoint (endpoint_blind_index),
     CONSTRAINT fk_ps_user FOREIGN KEY (user_account_id) REFERENCES user_accounts(id) ON DELETE CASCADE

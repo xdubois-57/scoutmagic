@@ -903,7 +903,7 @@ class NotificationServiceTest extends TestCase
         }
     }
 
-    /** The device that never works is purged like any other, at the existing threshold. */
+    /** The device that never works is purged like any other, under the same removal rule. */
     public function testADeviceWhoseKeysCannotBeDecodedIsPurgedAtTheThreshold(): void
     {
         $userId = $this->createUserAccount();
@@ -919,12 +919,58 @@ class NotificationServiceTest extends TestCase
         $this->libraryThatCannotDecode(['https://93.184.216.34/bad'], $sent, $queued);
 
         for ($i = 0; $i < PushSubscriptionRepository::FAILURE_THRESHOLD; $i++) {
+            if ($i === PushSubscriptionRepository::FAILURE_THRESHOLD - 1) {
+                $this->assertNotNull($this->subscriptionRepository->findById($bad), 'Kept while the streak is new.');
+                $this->ageFailureStreaks();
+            }
             $notificationId = $this->notificationRepository->create($userId, null, 'core.system', 'A', 'B', null);
             $this->service->sendPushForNotifications([$notificationId], fn() => true);
         }
 
-        $this->assertNull($this->subscriptionRepository->findById($bad), 'Gone once it has failed often enough.');
+        $this->assertNull($this->subscriptionRepository->findById($bad), 'Gone once it has failed long enough.');
         $this->assertCount(PushSubscriptionRepository::FAILURE_THRESHOLD, $sent, 'The other device got every push.');
+    }
+
+    /** Makes every running failure streak old enough to cost its device (issue #2187). */
+    private function ageFailureStreaks(): void
+    {
+        $this->pdo->exec(
+            "UPDATE push_subscriptions SET first_failure_at = '2020-01-01 00:00:00' WHERE first_failure_at IS NOT NULL"
+        );
+    }
+
+    /**
+     * A burst of refusals, as during an outage of the push service, removes
+     * no device (issue #2187): the pass that reports them keeps all three.
+     */
+    public function testABurstOfRefusalsDuringAnOutageRemovesNoDevice(): void
+    {
+        $userId = $this->createUserAccount();
+        $ids = [];
+        foreach (['one', 'two', 'three'] as $name) {
+            $ids[] = $this->subscriptionRepository->create(
+                $userId,
+                'https://93.184.216.34/' . $name,
+                self::validAuthKey(),
+                self::validP256dhKey()
+            );
+        }
+        $sent = [];
+        $queued = [];
+        $this->libraryThatCannotDecode([], $sent, $queued, array_map(
+            static fn (string $name): string => 'https://93.184.216.34/' . $name,
+            ['one', 'two', 'three']
+        ));
+
+        for ($i = 0; $i < 15; $i++) {
+            $notificationId = $this->notificationRepository->create($userId, null, 'core.system', 'A', 'B', null);
+            $this->service->sendPushForNotifications([$notificationId], fn() => true);
+        }
+
+        $this->assertCount(45, $sent);
+        foreach ($ids as $id) {
+            $this->assertSame(15, $this->subscriptionRepository->findById($id)?->failureCount);
+        }
     }
 
     /** A batch with nothing but a bad device: counted, nothing sent, and not reported as a library failure. */
@@ -1056,6 +1102,9 @@ class NotificationServiceTest extends TestCase
         $this->libraryThatCannotDecode(['https://93.184.216.34/bad'], $sent, $queued);
 
         for ($i = 0; $i < PushSubscriptionRepository::FAILURE_THRESHOLD; $i++) {
+            if ($i === PushSubscriptionRepository::FAILURE_THRESHOLD - 1) {
+                $this->ageFailureStreaks();
+            }
             $notificationId = $this->notificationRepository->create($userId, null, 'core.system', 'A', 'B', null);
             $this->service->sendPushForNotifications([$notificationId], fn() => true);
         }
