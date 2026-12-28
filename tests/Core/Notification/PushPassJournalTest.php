@@ -276,13 +276,13 @@ class PushPassJournalTest extends TestCase
         $this->assertSame([], $this->journalContexts('push_refused_widely'));
     }
 
-    /** The fifth refusal drops the subscription: the line counts the refusal and the removal. */
+    /** The refusal that completes the removal rule: the line counts the refusal and the removal. */
     public function testARefusalThatCrossesTheFailureThresholdCountsTheRemoval(): void
     {
         $userId = $this->createUserAccount();
         $deviceId = $this->device($userId, 'tired');
-        $this->pdo->prepare('UPDATE push_subscriptions SET failure_count = ? WHERE id = ?')
-            ->execute([PushSubscriptionRepository::FAILURE_THRESHOLD - 1, $deviceId]);
+        $this->pdo->prepare('UPDATE push_subscriptions SET failure_count = ?, first_failure_at = ? WHERE id = ?')
+            ->execute([PushSubscriptionRepository::FAILURE_THRESHOLD - 1, '2020-01-01 00:00:00', $deviceId]);
         $notificationId = $this->notifications->create($userId, null, 'core.system', 'A', 'B', null);
         $this->libraryAnswers(['tired' => [false, false, 500]]);
 

@@ -8,16 +8,23 @@ declare(strict_types=1);
 
 namespace Core\Notification;
 
+use Core\Config\AppClock;
 use Core\Security\EncryptionService;
 
 class PushSubscriptionRepository
 {
     /**
-     * A device is dropped after this many consecutive non-expiry failures
-     * (network errors, 5xx, etc.) — a 404/410 deletes it immediately
-     * regardless of this counter (see NotificationService::dispatchPush()).
+     * A device is dropped for non-expiry failures (network errors, 5xx,
+     * 429, etc.) only when the current streak holds at least this many of
+     * them AND its first one is FAILURE_SPAN_DAYS old (issue #2187): a
+     * count alone drops every working device during a short outage, since a
+     * busy group sends that many messages in minutes. A 404/410 deletes it
+     * immediately, whatever the streak.
      */
-    public const FAILURE_THRESHOLD = 5;
+    public const FAILURE_THRESHOLD = 10;
+
+    /** How old the first failure of a streak must be before it can cost the device. */
+    public const FAILURE_SPAN_DAYS = 7;
 
     /**
      * The blind-index purpose of the recipient tag every push payload
@@ -246,36 +253,54 @@ class PushSubscriptionRepository
      */
     public function recordSuccess(int $id): void
     {
-        $stmt = $this->pdo->prepare('UPDATE push_subscriptions SET last_success_at = ?, failure_count = 0 WHERE id = '
-            . '?');
+        $stmt = $this->pdo->prepare(
+            'UPDATE push_subscriptions SET last_success_at = ?, failure_count = 0, first_failure_at = NULL WHERE id = ?'
+        );
         $stmt->execute([(new \DateTimeImmutable())->format('Y-m-d H:i:s'), $id]);
     }
 
     /**
      * A non-expiry failure (network error, 5xx, ...) — bumps the streak,
-     * and drops the subscription once it crosses FAILURE_THRESHOLD. A
-     * 404/410 (subscription gone) is NOT routed through this — that's an
-     * immediate delete() from the caller, no threshold involved.
+     * and drops the subscription once the streak is both long enough
+     * (FAILURE_THRESHOLD) and old enough (FAILURE_SPAN_DAYS). A 404/410
+     * (subscription gone) is NOT routed through this — that's an immediate
+     * delete() from the caller, no threshold involved.
+     *
+     * A row with no first_failure_at starts a streak of one, whatever its
+     * counter says: that is how a counter left by a previous version, which
+     * kept no date, begins again. failure_count is assigned first because
+     * MySQL and MariaDB apply the assignments left to right, and it must
+     * read the date as it was.
      *
      * @return bool whether this call removed the subscription — false when
      *         it stays, and also when another request took it away first
      *         (so a caller counting removals does not have to read the
      *         table again)
      */
-    public function recordFailure(int $id): bool
+    public function recordFailure(int $id, ?\DateTimeImmutable $now = null): bool
     {
-        $stmt = $this->pdo->prepare('UPDATE push_subscriptions SET failure_count = failure_count + 1 WHERE id = ?');
-        $stmt->execute([$id]);
+        $now ??= AppClock::now();
 
-        $stmt = $this->pdo->prepare('SELECT failure_count FROM push_subscriptions WHERE id = ?');
-        $stmt->execute([$id]);
-        $count = $stmt->fetchColumn();
+        $stmt = $this->pdo->prepare(
+            'UPDATE push_subscriptions SET
+                 failure_count = CASE WHEN first_failure_at IS NULL THEN 1 ELSE failure_count + 1 END,
+                 first_failure_at = COALESCE(first_failure_at, ?)
+             WHERE id = ?'
+        );
+        $stmt->execute([$now->format('Y-m-d H:i:s'), $id]);
 
-        if ($count !== false && (int) $count >= self::FAILURE_THRESHOLD) {
-            return $this->delete($id);
-        }
+        // One statement, so a success recorded in between (which resets
+        // both columns) keeps the device.
+        $stmt = $this->pdo->prepare(
+            'DELETE FROM push_subscriptions WHERE id = ? AND failure_count >= ? AND first_failure_at <= ?'
+        );
+        $stmt->execute([
+            $id,
+            self::FAILURE_THRESHOLD,
+            $now->modify('-' . self::FAILURE_SPAN_DAYS . ' days')->format('Y-m-d H:i:s'),
+        ]);
 
-        return false;
+        return $stmt->rowCount() > 0;
     }
 
     /**
