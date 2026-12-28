@@ -121,6 +121,23 @@ final class TypedAmountTest extends TestCase
         $this->assertTrue(mb_check_encoding(TypedAmount::refusal("45\xFF"), 'UTF-8'));
     }
 
+    /**
+     * Without PCRE's JIT, trimming costs the square of the spaces inside,
+     * and a form field has no length limit: a text no amount can be is
+     * refused before any pattern reads it, even one that would trim to 45.
+     */
+    public function testATextTooLongToBeAnAmountIsRefusedUnread(): void
+    {
+        $long = str_repeat(' ', 100) . '45';
+
+        $this->assertNull(TypedAmount::cents($long));
+        $this->assertSame(
+            'Le montant « 45 » n\'est pas lisible : écrivez-le comme 1234,56.',
+            TypedAmount::refusal($long)
+        );
+        $this->assertSame(4500, TypedAmount::cents(str_repeat(' ', 98) . '45'));
+    }
+
     public function testAMachinesAmountTakesNeitherSpaceNorEuroSign(): void
     {
         $this->assertSame(123456, TypedAmount::bareCents('1.234,56'));

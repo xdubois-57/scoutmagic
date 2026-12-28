@@ -27,6 +27,12 @@ final class TypedAmount
     /** More digits than any column holds, and still an integer once in cents. */
     private const MAX_DIGITS = 15;
 
+    /**
+     * Bytes. No amount is this long, and trimming the spaces inside a longer
+     * text costs the square of their number: a field has no other limit.
+     */
+    private const MAX_LENGTH = 100;
+
     private const MAX_QUOTED_LENGTH = 40;
 
     /** Null when there is no amount to read, or more than one. */
@@ -97,9 +103,16 @@ final class TypedAmount
         return sprintf('Le montant « %s » n\'est pas lisible : écrivez-le comme 1234,56.', $quoted);
     }
 
-    /** Without the spaces around it nor its « € », before or after but not both. */
+    /**
+     * Without the spaces around it nor its « € », before or after but not
+     * both. Empty, which is no amount, for a text too long to be one.
+     */
     private static function withoutPresentation(string $raw): string
     {
+        if (strlen($raw) > self::MAX_LENGTH) {
+            return '';
+        }
+
         $around = self::SPACE . '*';
         $amount = (string) preg_replace("/^{$around}|{$around}$/Du", '', $raw);
 

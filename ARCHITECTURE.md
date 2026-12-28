@@ -8040,7 +8040,7 @@ And the creation calls `$claim->created($id)` **as soon as the object exists**: 
 
 - **The sign, zero and the maximum belong to the caller**: a refund, a price and a payment QR do not share them.
 - **An empty field is the caller's too.** `cents('')` is null like an unreadable amount, so a screen where empty means « not set » or zero tests for it first; treating null as zero is how « Paiements à traiter » announced a payment it had not allocated.
-- **A bank's file goes through `bareCents()`**, by way of Finance's `EuroAmount`: the same rule without the spaces and the « € » a machine never writes.
+- **A BNP file goes through `bareCents()`**, by way of Finance's `EuroAmount`: the same rule without the spaces and the « € » a machine never writes. A CODA file has its own fixed format, read by `CodaParser`.
 - **A spreadsheet cell that holds a number is that number**, and never comes here (`CampaignImportService::cellAmountCents()`, #1472).
 
 ## 9. Installation / bootstrap
