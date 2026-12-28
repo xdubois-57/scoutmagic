@@ -119,7 +119,16 @@ final class RestoreInProgress
     /** The replacement is done: the resume task carries the copy from here. */
     public function handOver(): void
     {
-        $this->enter(self::PHASE_HANDED_OVER);
+        $record = $this->read();
+        try {
+            if ($record !== null) {
+                $this->write(['phase' => self::PHASE_HANDED_OVER] + $record);
+            }
+        } catch (BackupException) {
+            // Never left as `replacing`: the next pass would roll back a
+            // restore that succeeded. The resume task carries the copy.
+            @unlink($this->path(self::RECORD));
+        }
         $this->release();
     }
 

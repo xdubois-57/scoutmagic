@@ -372,6 +372,7 @@ class RestoreBackupHandler implements TaskHandlerInterface
                     // database that holds them is replaced (#832) — put back
                     // on the pass that finishes the migration.
                     $bindingsHold = $this->holdStorageBindingsAside($context);
+                    $inProgress->remember(['bindings_hold' => $bindingsHold]);
                     // And today's list of backups, journal and off-site
                     // settings, the same way (#847, part 3) — after the
                     // safety copy, so its row is part of them.
@@ -434,12 +435,19 @@ class RestoreBackupHandler implements TaskHandlerInterface
 
                 return;
             } catch (\Throwable $restoreError) {
+                if ($inProgress === null) {
+                    // The record could not be written: nothing else was
+                    // either, and nothing is to be rolled back.
+                    $this->refuseBeforeAnyWrite($context, $requestedBy, $restoreError);
+
+                    return;
+                }
                 // The rollback puts back the database the bindings were
                 // read from: there is nothing left to reconcile.
                 if ($bindingsHold !== null) {
                     @unlink($bindingsHold);
                 }
-                $inProgress?->enter(RestoreInProgress::PHASE_ROLLING_BACK);
+                $inProgress->enter(RestoreInProgress::PHASE_ROLLING_BACK);
                 $rolledBack = $this->rollbackToSafetyBackup(
                     $context,
                     $backupService,
@@ -450,9 +458,7 @@ class RestoreBackupHandler implements TaskHandlerInterface
                     $restoreError,
                     $stateHold
                 );
-                if ($inProgress !== null) {
-                    $this->endRollback($inProgress, $rolledBack);
-                }
+                $this->endRollback($inProgress, $rolledBack);
                 if ($stateHold !== null) {
                     @unlink($stateHold);
                 }
@@ -766,14 +772,23 @@ class RestoreBackupHandler implements TaskHandlerInterface
         $secretsHold = $restore->holdSecretsAside($secretsBefore);
         $bindingsHold = null;
         $stateHold = null;
-        $inProgress = null;
-
         try {
             $inProgress = $this->beginWrites($context, $safety, $requestedBy, $payload, $secretsHold);
+        } catch (\Throwable $recordError) {
+            // Nothing written yet: nothing to roll back.
+            $archive->close();
+            @unlink($secretsHold);
+            $this->refuseBeforeAnyWrite($context, $requestedBy, $recordError);
+
+            return;
+        }
+
+        try {
             // As on the ordinary path (#832) — and matched by id only when
             // the archive is this installation's own: another
             // installation's location 2 is not this one's.
             $bindingsHold = $this->holdStorageBindingsAside($context);
+            $inProgress->remember(['bindings_hold' => $bindingsHold]);
             $stateHold = RestoreStateSnapshot::holdAside($pdo, $context->storagePath);
             $inProgress->remember(['state_hold' => $stateHold]);
             $todaysTasks = $this->oneShotTasks($pdo);
@@ -827,7 +842,7 @@ class RestoreBackupHandler implements TaskHandlerInterface
             // extracts the safety archive over the file tree, and the
             // installation it hands back must be the one that was here —
             // keys included, or it cannot read what it just recovered.
-            $inProgress?->enter(RestoreInProgress::PHASE_ROLLING_BACK);
+            $inProgress->enter(RestoreInProgress::PHASE_ROLLING_BACK);
             $restore->restoreSecretsSnapshot($secretsBefore);
 
             $rolledBack = $this->rollbackToSafetyBackup(
@@ -840,9 +855,7 @@ class RestoreBackupHandler implements TaskHandlerInterface
                 $restoreError,
                 $stateHold
             );
-            if ($inProgress !== null) {
-                $this->endRollback($inProgress, $rolledBack);
-            }
+            $this->endRollback($inProgress, $rolledBack);
             // Only now: a rollback interrupted before this point is started
             // again by the next pass, which needs the keys held here.
             if ($rolledBack) {
@@ -1759,15 +1772,24 @@ class RestoreBackupHandler implements TaskHandlerInterface
             $rolledBack = false;
         }
 
-        if ($rolledBack) {
-            // The task that ran the restore is in the copy, still marked
-            // as running: without this, it would be run again hours later.
-            $taskId = (int) ($record['scheduled_action_id'] ?? 0);
-            if ($taskId > 0) {
-                (new SchedulerRepository($context->connection->getPdo()))
-                    ->markFailed($taskId, 'Restauration interrompue puis annulée.');
+        // The task that ran the restore is in the copy, still marked as
+        // running: without this, it would be reclaimed and run again hours
+        // later — and, after a failed rollback, overwrite the record that
+        // says where the copy is. Best effort on a database that may be
+        // broken.
+        $taskId = (int) ($record['scheduled_action_id'] ?? 0);
+        if ($taskId > 0) {
+            try {
+                (new SchedulerRepository($context->connection->getPdo()))->markFailed(
+                    $taskId,
+                    $rolledBack ? 'Restauration interrompue puis annulée.' : 'Restauration interrompue, retour échoué.'
+                );
+            } catch (\Throwable) {
             }
-            foreach ([$stateHold, $secretsHold] as $hold) {
+        }
+        $bindingsHold = is_string($record['bindings_hold'] ?? null) ? $record['bindings_hold'] : null;
+        if ($rolledBack) {
+            foreach ([$stateHold, $secretsHold, $bindingsHold] as $hold) {
                 if ($hold !== null) {
                     @unlink($hold);
                 }
@@ -1898,6 +1920,26 @@ class RestoreBackupHandler implements TaskHandlerInterface
         } catch (\Throwable) {
             return null;
         }
+    }
+
+    /** A restore stopped before its first write: said as such, nothing to undo. */
+    private function refuseBeforeAnyWrite(TaskContext $context, ?int $requestedBy, \Throwable $error): void
+    {
+        $context->journal->log(
+            'core',
+            'backup_restore_failed',
+            'warning',
+            'Restauration abandonnée avant toute écriture',
+            ['error' => $error->getMessage()],
+            $requestedBy
+        );
+        RequesterNotice::sendAboutRestore(
+            $context,
+            $requestedBy,
+            self::TYPE_FAILED,
+            'Échec de la restauration',
+            'La restauration n\'a pas pu commencer — aucune modification n\'a été effectuée.'
+        );
     }
 
     /** A rollback that succeeded leaves nothing; one that failed leaves its record. */

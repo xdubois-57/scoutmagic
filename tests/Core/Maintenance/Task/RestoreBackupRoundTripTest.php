@@ -1977,8 +1977,11 @@ class RestoreBackupRoundTripTest extends TestCase
 
     public function testARollbackThatFailsKeepsTheRecordAndSaysWhereTheCopyIs(): void
     {
+        $taskId = (new SchedulerRepository($this->pdo()))
+            ->create('core', 'restore_backup', date('Y-m-d H:i:s'), null, null);
+        $this->pdo()->prepare("UPDATE scheduled_actions SET status = 'processing' WHERE id = ?")->execute([$taskId]);
         $dying = $this->inProgress();
-        $dying->begin($this->record(
+        $dying->begin(['scheduled_action_id' => $taskId] + $this->record(
             $this->storagePath . '/backups/auto_restore_absent.sql',
             $this->storagePath . '/backups/auto_restore_absent.zip'
         ));
@@ -2000,6 +2003,10 @@ class RestoreBackupRoundTripTest extends TestCase
         $this->assertSame('superadmin', $points[0]->roleMin);
         $this->assertStringContainsString('storage/backups/auto_restore_absent.zip', $points[0]->why);
         $this->assertStringNotContainsString('intact', $points[0]->why);
+        // Never reclaimed and run again hours later over that record.
+        $status = $this->pdo()->prepare('SELECT status FROM scheduled_actions WHERE id = ?');
+        $status->execute([$taskId]);
+        $this->assertSame('failed', $status->fetchColumn());
         // Never retried every minute: the record is the operator's now.
         $this->assertFalse((new RestoreBackupHandler())->recoverInterrupted($this->context()));
     }
