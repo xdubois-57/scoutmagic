@@ -71,6 +71,11 @@ class InvoiceBalanceTest extends TestCase
         $this->assertNull($balance->dueCents);
     }
 
+    public function testAnUntrackedSettlementNeverSaysZeroWasReceived(): void
+    {
+        $this->assertNull(InvoiceBalance::of(['rental_cents' => 36000], $this->settlement(36000))->receivedCents);
+    }
+
     public function testWithoutFinanceTheValidatedSettlementDecides(): void
     {
         $balance = InvoiceBalance::of(['available' => false], $this->settlement(-4000));

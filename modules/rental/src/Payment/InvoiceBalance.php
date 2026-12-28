@@ -54,7 +54,10 @@ final class InvoiceBalance
         if ($settlement !== null) {
             $overpaid = max(0, -$settlement->balanceCents);
 
-            return new self(max(0, $settlement->balanceCents), $settlement->alreadyPaidCents, $overpaid, $overpaid);
+            // Nothing records what was received here: a 0 is « unknown ».
+            $received = $settlement->alreadyPaidCents > 0 ? $settlement->alreadyPaidCents : null;
+
+            return new self(max(0, $settlement->balanceCents), $received, $overpaid, $overpaid);
         }
 
         return new self(self::agreedTotal($status), null, 0, 0);
