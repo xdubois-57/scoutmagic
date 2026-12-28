@@ -57,6 +57,14 @@ class SendMarkerTest extends TestCase
         $this->assertSame([], SendMarker::citedIn('Bonjour, la réunion est-elle maintenue ?'));
     }
 
+    public function testAMarkerBrokenAcrossTwoLinesIsReadWhole(): void
+    {
+        $marker = $this->mint();
+        $folded = substr($marker, 0, 30) . "\r\n " . substr($marker, 30);
+
+        $this->assertSame([$marker], SendMarker::citedIn('X-ScoutMagic-Send: ' . $folded));
+    }
+
     public function testAReportCannotMakeTheSiteCheckThousandsOfThem(): void
     {
         $body = implode("\n", array_map(fn(): string => $this->mint(), range(1, SendMarker::MAX_CITED * 3)));

@@ -257,6 +257,61 @@
     }
 
     /**
+     * The server's spelling of a readable name: modified UTF-7
+     * (RFC 3501 §5.1.3), where only what is not printable ASCII is encoded.
+     *
+     * @param {string} name
+     * @returns {string}
+     */
+    function encodeFolderName(name) {
+        return name.replace(/&|[^\x20-\x7e]+/g, function (run) {
+            if (run === '&') {
+                return '&-';
+            }
+            var bytes = '';
+            for (var i = 0; i < run.length; i += 1) {
+                var unit = run.codePointAt(i) ?? 0;
+                // A pair is read whole at its first half: its two units.
+                if (unit > 0xffff) {
+                    var offset = unit - 0x10000;
+                    unit = 0xd800 + (offset >> 10);
+                }
+                bytes += String.fromCodePoint(unit >> 8, unit & 0xff);
+            }
+            return '&' + btoa(bytes).replaceAll('=', '').replaceAll('/', ',') + '-';
+        });
+    }
+
+    /**
+     * A folder as a person reads it; the value posted stays the server's. A
+     * name that is not the server's encoding of what it decodes to is shown
+     * as written, as `Core\Mail\ImapFolderName` does.
+     *
+     * @param {string} path
+     * @returns {string}
+     */
+    function folderLabel(path) {
+        var label = path.replace(/&([A-Za-z0-9+,]*)-/g, function (run, encoded) {
+            if (encoded === '') {
+                return '&';
+            }
+            try {
+                var bytes = atob(encoded.replaceAll(',', '/'));
+                var text = '';
+                for (var i = 0; i + 1 < bytes.length; i += 2) {
+                    var high = bytes.codePointAt(i) ?? 0;
+                    text += String.fromCodePoint((high << 8) | (bytes.codePointAt(i + 1) ?? 0));
+                }
+                return text;
+            } catch {
+                // Not base64: the name is shown as the server wrote it.
+                return run;
+            }
+        });
+        return encodeFolderName(label) === path ? label : path;
+    }
+
+    /**
      * @param {string} folderName the path, exactly as the server spells it
      * @param {string} label
      * @param {number} index
@@ -307,12 +362,12 @@
         sentSelect.textContent = '';
         var automatic = document.createElement('option');
         automatic.value = '';
-        automatic.textContent = marked !== null ? 'Trouvé automatiquement : ' + marked : 'Aucun';
+        automatic.textContent = marked !== null ? 'Trouvé automatiquement : ' + folderLabel(marked) : 'Aucun';
         sentSelect.appendChild(automatic);
         candidates.forEach(function (folder) {
             var option = document.createElement('option');
             option.value = folder;
-            option.textContent = folder;
+            option.textContent = folderLabel(folder);
             sentSelect.appendChild(option);
         });
         sentSelect.value = candidates.includes(chosenSent) ? chosenSent : '';
@@ -346,7 +401,7 @@
             locked: true
         }));
         offered.forEach(function (folder, index) {
-            foldersList.appendChild(buildFolderCheckbox(folder, folder, index + 1, {
+            foldersList.appendChild(buildFolderCheckbox(folder, folderLabel(folder), index + 1, {
                 checked: chosenFolders.includes(folder)
             }));
         });
@@ -355,12 +410,12 @@
         /** @type {string[]} */
         var warnings = [];
         if (missing.length > 0) {
-            warnings.push('Introuvable sur ce serveur, donc plus lu après l’enregistrement : ' + missing.join(', ') + '.');
+            warnings.push('Introuvable sur ce serveur, donc plus lu après l’enregistrement : ' + missing.map(folderLabel).join(', ') + '.');
         }
         // A sent folder the server no longer has is replaced by the choice
         // below on saving: said, rather than swapped unseen.
         if (sentSelect && chosenSent !== '' && !candidates.includes(chosenSent)) {
-            warnings.push('Dossier des messages envoyés introuvable sur ce serveur : ' + chosenSent
+            warnings.push('Dossier des messages envoyés introuvable sur ce serveur : ' + folderLabel(chosenSent)
                 + '. L’enregistrement le remplace par le choix ci-dessous.');
         }
         if (foldersMissing) {

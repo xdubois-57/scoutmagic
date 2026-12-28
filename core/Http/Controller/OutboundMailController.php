@@ -14,6 +14,7 @@ use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Journal\JournalService;
 use Core\Http\Response;
+use Core\Mail\ImapFolderName;
 use Core\Mail\DkimManager;
 use Core\Mail\DnsCheckMemory;
 use Core\Mail\DnsRecordsReading;
@@ -891,7 +892,7 @@ class OutboundMailController extends AbstractController
                     'verdict' => $copy->verdict->value,
                     'label' => $copy->verdict->label(),
                     'badge' => $copy->verdict->badge(),
-                    'folder' => $copy->landedFolder,
+                    'folder' => $copy->landedFolder === null ? null : ImapFolderName::display($copy->landedFolder),
                 ];
             }
 
