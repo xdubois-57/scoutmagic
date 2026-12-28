@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Core\Security;
 
 use Core\Security\DecryptionException;
+use Core\Security\MasterKeyException;
 use Core\Security\SecretManager;
 use PHPUnit\Framework\TestCase;
 
@@ -69,6 +70,40 @@ class SecretManagerTest extends TestCase
         $this->expectExceptionMessage('Master key already exists');
 
         $manager->generateMasterKey();
+    }
+
+    public function testEnsureMasterKeyCreatesAMissingKeyAndReusesAValidOne(): void
+    {
+        $manager = new SecretManager($this->masterKeyPath, $this->secretsPath);
+
+        $this->assertTrue($manager->ensureMasterKey(), 'created here');
+        $key = file_get_contents($this->masterKeyPath);
+        $this->assertSame(32, strlen((string) $key));
+        $this->assertFalse($manager->ensureMasterKey(), 'already there');
+        $this->assertSame($key, file_get_contents($this->masterKeyPath));
+    }
+
+    public function testEnsureMasterKeyNamesAFileThatIsNotAKeyAndLeavesIt(): void
+    {
+        mkdir(dirname($this->masterKeyPath), 0700, true);
+        file_put_contents($this->masterKeyPath, 'court');
+
+        try {
+            (new SecretManager($this->masterKeyPath, $this->secretsPath))->ensureMasterKey();
+            $this->fail('a five-byte key was accepted');
+        } catch (MasterKeyException $e) {
+            $this->assertStringContainsString('master.key', $e->getMessage());
+            $this->assertStringContainsString('5 octets au lieu de 32', $e->getMessage());
+        }
+        $this->assertSame('court', file_get_contents($this->masterKeyPath));
+    }
+
+    public function testAMasterKeyThatCannotBeWrittenLeavesNoFileBehind(): void
+    {
+        file_put_contents(dirname($this->masterKeyPath), 'a file where the directory goes');
+
+        $this->expectException(MasterKeyException::class);
+        (new SecretManager($this->masterKeyPath, $this->secretsPath))->ensureMasterKey();
     }
 
     public function testWriteSecretsThenReadSecretsRoundTrips(): void

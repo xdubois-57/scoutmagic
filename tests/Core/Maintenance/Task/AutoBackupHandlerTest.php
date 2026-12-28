@@ -109,6 +109,14 @@ class AutoBackupHandlerTest extends TestCase
                 return ['zipPath' => $this->createFileBackup(), 'dbDumpPath' => $this->createDatabaseDump()];
             }
 
+            public function createPortableBackup(
+                string $passphrase,
+                \Core\Maintenance\Portable\PortableArchiveHints $hints,
+                ?string $installationId
+            ): array {
+                return $this->createFullBackup('full_no_gallery', $passphrase);
+            }
+
             public function supportsZipEncryption(): bool
             {
                 return true;
@@ -274,6 +282,14 @@ class AutoBackupHandlerTest extends TestCase
             {
                 return ['zipPath' => '', 'dbDumpPath' => ''];
             }
+            public function createPortableBackup(
+                string $passphrase,
+                \Core\Maintenance\Portable\PortableArchiveHints $hints,
+                ?string $installationId
+            ): array {
+                return $this->createFullBackup('full_no_gallery', $passphrase);
+            }
+
             public function supportsZipEncryption(): bool { return true; }
             public function restoreDatabase(string $dumpPath): void {}
             public function restoreFiles(string $archivePath, ?string $password = null): void {}

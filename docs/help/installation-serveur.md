@@ -14,7 +14,7 @@ related: reglages, sauvegardes, config-notifications
 
 La page « Installation & serveur » regroupe les fondations du site.
 C'est elle qui sert d'assistant à la toute première installation, puis
-reste la page de l'identité du site, de la base de données et de la
+reste celle de l'identité du site, de la base de données et de la
 tâche cron.
 
 Une fois le site installé, elle ne garde que ce qui relève du serveur :
@@ -32,13 +32,16 @@ réinstaller l'application pour voir la nouvelle icône.
 ## La base de données
 
 Les accès à la base se testent avec « Tester la connexion » avant tout
-enregistrement — le bouton « Enregistrer » reste d'ailleurs bloqué
+enregistrement — le bouton « Enregistrer » reste bloqué
 tant qu'un test n'a pas réussi.
 
-> Ne changez les accès à la base que si vous savez exactement
-> pourquoi : une valeur erronée rend le site inaccessible, sans retour
-> en arrière depuis l'interface. De même, changer l'adresse du site
-> casse les liens contenus dans les e-mails déjà envoyés.
+Sur un site installé, si la base ne répond pas ou n'est pas celle de ce
+site, rien n'est modifié. Pour en changer, copiez d'abord l'actuelle
+dans la nouvelle, chez votre hébergeur, cron arrêté et sans rien
+modifier entre-temps ; gardez l'ancienne jusqu'à vérification. Retapez le mot de passe si
+l'hôte, le port ou l'utilisateur change.
+
+> Changer l'adresse du site casse les liens des e-mails déjà envoyés.
 
 ## L'envoi d'e-mails, pendant l'installation seulement
 
@@ -60,15 +63,14 @@ Le bloc « Tâche cron » donne la ligne exacte à installer chez votre
 hébergeur pour que les tâches de fond (sauvegardes, mises à jour,
 notifications, rappels) tournent chaque minute. Elle n'est pas
 recommandée, elle est **obligatoire** : c'est le seul mécanisme qui
-fait travailler le site. Sans elle, rien ne part — jamais, pas même à
-la visite suivante.
+fait travailler le site. Sans elle, rien ne part.
 
 Le mot `php` au début de la ligne n'est pas facultatif. Certains
 panneaux d'hébergement proposent un champ « Adresse du script » et
 acceptent un simple chemin de fichier : dans ce cas, rien ne
 s'exécute, et aucun message ne le signale.
 
-Un indicateur affiche l'état détecté et se met à jour tout seul.
+Un indicateur affiche l'état détecté.
 Lors de la toute première installation, le bouton « Installer » reste
 bloqué tant qu'il n'est pas passé au vert. Sur un site déjà
 configuré, l'indicateur avertit mais n'empêche jamais d'enregistrer.

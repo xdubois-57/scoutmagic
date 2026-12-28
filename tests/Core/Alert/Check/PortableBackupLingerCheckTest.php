@@ -78,6 +78,33 @@ final class PortableBackupLingerCheckTest extends TestCase
         }
     }
 
+    /** The copy of a full reset has no row to be found by: the disk is asked (#2138). */
+    public function testTheCopyOfAResetLeftOnTheServerIsReportedWithoutAnyRow(): void
+    {
+        $storage = sys_get_temp_dir() . '/linger_' . bin2hex(random_bytes(6));
+        @mkdir($storage . '/maintenance', 0700, true);
+        $copy = $storage . '/maintenance/full_reset_copy_backup_x.zip';
+        file_put_contents($copy, 'archive');
+        $now = new \DateTimeImmutable('2026-09-10 12:00:00', new \DateTimeZone('UTC'));
+        $read = fn(): \Core\Alert\AlertReading =>
+            (new PortableBackupLingerCheck($this->backups, $now, $storage))->read();
+
+        try {
+            touch($copy, $now->getTimestamp() - 6 * 86400);
+            $this->assertFalse($read()->overTrigger, 'time to fetch it');
+
+            clearstatcache();
+            touch($copy, $now->getTimestamp() - AlertThresholds::PORTABLE_LINGER_TRIGGER_DAYS * 86400);
+            $this->assertTrue($read()->overTrigger);
+            $this->assertStringContainsString('réinitialisation', $read()->title);
+
+            unlink($copy);
+            $this->assertTrue($read()->underRearm);
+        } finally {
+            exec('rm -rf ' . escapeshellarg($storage));
+        }
+    }
+
     public function testNothingOnTheServerIsTheStateThisCheckWants(): void
     {
         $reading = $this->read();

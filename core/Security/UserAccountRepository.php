@@ -376,6 +376,28 @@ class UserAccountRepository
     }
 
     /**
+     * Whether at least one account's address opens with this repository's
+     * keys — how `/setup` tells this site's database from another's (issue
+     * #2138). The address itself goes nowhere.
+     */
+    public function holdsAnAddressTheseKeysOpen(): bool
+    {
+        $stmt = $this->pdo->query('SELECT email_encrypted FROM user_accounts');
+        while ($stmt !== false && ($email = $stmt->fetchColumn()) !== false) {
+            try {
+                $this->encryption->decrypt((string) $email, 'user_accounts.email');
+                $stmt->closeCursor();
+
+                return true;
+            } catch (DecryptionException) {
+                // Another site's row, or a damaged one: the next may open.
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Find a user account by email blind index.
      */
     public function findByBlindIndex(string $blindIndex): ?UserAccount

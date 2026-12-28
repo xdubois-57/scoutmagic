@@ -9,7 +9,10 @@ use Core\Config\SettingService;
 use Core\Database\Connection;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
+use Core\Maintenance\BackupService;
 use Core\Maintenance\BackupServiceInterface;
+use Core\Maintenance\Portable\PortableArchive;
+use Core\Maintenance\Portable\PortableArchiveHints;
 use Core\Maintenance\Task\FullResetHandler;
 use Core\Mail\MailService;
 use Core\Scheduler\SchedulerRepository;
@@ -20,13 +23,14 @@ use Core\Storage\Location\Config\LocalLocationConfig;
 use Core\Storage\Location\StorageLocationRepository;
 use Core\Storage\Location\StorageLocationType;
 use Core\Security\EncryptionService;
+use Core\Security\SecretManager;
 use Core\Security\UserAccountRepository;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 
 /**
- * The safety backup (mysqldump/ZipArchive shell-out) is faked via
- * BackupServiceInterface so these tests exercise FullResetHandler's own
+ * The archive is the real one; only the database export is faked, so these
+ * tests exercise FullResetHandler's own
  * truncate/wipe/preserve logic for real, against a real (SQLite) database
  * and a real synthetic storage/ tree — without needing a live MySQL server.
  */
@@ -97,69 +101,90 @@ class FullResetHandlerTest extends TestCase
         @rmdir($path);
     }
 
+    /**
+     * The real portable archive, over a database export of three bytes: the
+     * test database is SQLite, which the dumper does not read.
+     */
     private function fakeBackupService(bool $canEncrypt = true): BackupServiceInterface
     {
-        // Inside this test's own tree, beside storage/ rather than in it:
-        // the reset wipes storage/, and tearDown() removes the whole tree.
-        $dbDumpDir = $this->basePath . '/fake_backups_' . uniqid();
-        mkdir($dbDumpDir, 0755, true);
-
-        return new class ($dbDumpDir, $canEncrypt) implements BackupServiceInterface {
-            // Nothing to reserve: this fake writes a couple of bytes.
-            public function ensureRoomForDumpAndArchive(int $extraBytes = 0): void
-            {
-            }
-
-            public function __construct(private string $dir, private bool $canEncrypt)
-            {
+        return new class (
+            $this->context->connection,
+            $this->storagePath,
+            $this->basePath,
+            $canEncrypt
+        ) extends BackupService {
+            public function __construct(
+                Connection $connection,
+                private readonly string $storage,
+                string $basePath,
+                private readonly bool $canEncrypt
+            ) {
+                parent::__construct($connection, $storage, $basePath);
             }
 
             public function createDatabaseDump(): string
             {
-                $path = $this->dir . '/database_' . bin2hex(random_bytes(4)) . '.sql';
-                file_put_contents($path, '-- fake dump');
-                return $path;
-            }
-
-            public function createConfigOnlyDump(): string
-            {
-                return $this->createDatabaseDump();
-            }
-
-            public function createFileBackup(?string $password = null): string
-            {
-                $path = $this->dir . '/files_' . bin2hex(random_bytes(4)) . '.zip';
-                $zip = new \ZipArchive();
-                $zip->open($path, \ZipArchive::CREATE);
-                $zip->addFromString('marker.txt', 'fake backup');
-                if ($password !== null) {
-                    $zip->setEncryptionName('marker.txt', \ZipArchive::EM_AES_256, $password);
+                $dir = $this->storage . '/maintenance';
+                if (!is_dir($dir) && !@mkdir($dir, 0755, true)) {
+                    throw new \RuntimeException('maintenance/ cannot be written');
                 }
-                $zip->close();
+                $path = $dir . '/database_' . bin2hex(random_bytes(4)) . '.sql';
+                file_put_contents($path, '-- fake dump');
+
                 return $path;
             }
 
-            public function createFullBackup(string $scope, ?string $password): array
+            public function estimateDatabaseDumpBytes(): int
             {
-                return ['zipPath' => $this->createFileBackup(), 'dbDumpPath' => $this->createDatabaseDump()];
+                return 12;
             }
 
             public function supportsZipEncryption(): bool
             {
                 return $this->canEncrypt;
             }
-
-            public function restoreDatabase(string $dumpPath): void
-            {
-            }
-
-            public function restoreFiles(string $archivePath, ?string $password = null): void
-            {
-            }
         };
     }
 
-    public function testHandleWipesAllTableDataButPreservesMasterKeyAndSafetyBackup(): void
+    /** The one archive the reset left, wherever it put it. */
+    private function safetyCopy(): string
+    {
+        $files = glob($this->storagePath . '/maintenance/*') ?: [];
+        $this->assertCount(1, $files, 'one archive in storage/maintenance, and nothing beside it');
+        $this->assertStringEndsWith('.zip', $files[0]);
+
+        return $files[0];
+    }
+
+    /** @return array<string, mixed> the context of the one line of this type */
+    private function journalContext(string $type, string $level): array
+    {
+        $statement = $this->pdo->prepare('SELECT level, context FROM event_log WHERE event_type = ?');
+        $statement->execute([$type]);
+        $rows = $statement->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $rows, $type);
+        $this->assertSame($level, $rows[0]['level']);
+        $context = json_decode((string) $rows[0]['context'], true);
+        $this->assertIsArray($context);
+
+        return $context;
+    }
+
+    private function seedAnAccount(): void
+    {
+        $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)')
+            ->execute(['enc', 'idx']);
+    }
+
+    private function assertNothingWasErased(): void
+    {
+        $this->assertSame('1', (string) $this->pdo->query('SELECT COUNT(*) FROM user_accounts')->fetchColumn());
+        $this->assertFileExists($this->storagePath . '/config/secrets.enc');
+        $this->assertSame($this->masterKey, file_get_contents($this->storagePath . '/keys/master.key'));
+        $this->assertFileExists($this->storagePath . '/uploads/doc.pdf');
+    }
+
+    public function testHandleWipesAllTableData(): void
     {
         $stmt = $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)');
         $stmt->execute(['enc', 'idx']);
@@ -222,96 +247,48 @@ class FullResetHandlerTest extends TestCase
     }
 
     /**
-     * **Where the safety copy waits while the tables are emptied** (issue
-     * #1581): under `storage/temp`, in a directory only this account can
-     * enter — not in the system's temporary directory, in a 0755 directory
-     * any other account of a shared host can list and read, with the
-     * database in clear in it on a host that cannot encrypt.
-     *
-     * Observed from inside the reset: a SQLite function a trigger calls on
-     * the first row it empties, the moment the directory is the only copy.
+     * The copy does not move while the tables are emptied (issue #1464): it
+     * already is where it will be found, and no export in clear is beside
+     * it. Observed from inside the reset, by a SQLite function a trigger
+     * calls on the first row it empties.
      */
-    public function testTheSafetyCopyWaitsInAPrivateDirectoryUnderStorageTemp(): void
+    public function testTheSafetyCopyIsAlreadyInPlaceWhenTheTablesAreEmptied(): void
     {
-        if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
-            $this->markTestSkipped('The probe is a SQLite function.');
-        }
-        $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)')
-            ->execute(['enc', 'idx']);
+        $this->seedAnAccount();
         $seen = null;
-        $storage = $this->storagePath;
-        $this->pdo->sqliteCreateFunction('probe_preserve_dir', static function () use (&$seen, $storage): int {
-            $directories = glob($storage . '/temp/reset_preserve_*') ?: [];
-            $seen ??= [
-                'directories' => $directories,
-                'mode' => $directories !== [] ? fileperms($directories[0]) & 0777 : null,
-                'files' => $directories !== []
-                    ? array_map('basename', glob($directories[0] . '/*') ?: [])
-                    : [],
-            ];
+        $maintenance = $this->storagePath . '/maintenance';
+        $this->pdo->sqliteCreateFunction('probe_copy', static function () use (&$seen, $maintenance): int {
+            $seen ??= array_map(
+                static fn(string $path): array => [$path, filesize($path)],
+                glob($maintenance . '/*') ?: []
+            );
 
             return 1;
         });
         $this->pdo->exec(
-            'CREATE TRIGGER probe_before_erase BEFORE DELETE ON user_accounts BEGIN SELECT probe_preserve_dir(); END'
+            'CREATE TRIGGER probe_before_erase BEFORE DELETE ON user_accounts BEGIN SELECT probe_copy(); END'
         );
-        $systemTemp = glob(sys_get_temp_dir() . '/scoutmagic_reset_preserve_*') ?: [];
 
         (new FullResetHandler($this->fakeBackupService()))->handle([], $this->context);
 
-        $this->assertNotNull($seen, 'the tables were emptied');
-        $this->assertCount(1, $seen['directories'], 'the safety copy waits under storage/temp');
-        $this->assertSame(0700, $seen['mode']);
-        $this->assertCount(1, $seen['files'], 'the archive, with the dump sealed inside it: no dump in clear');
-        $this->assertMatchesRegularExpression('/^files_[0-9a-f]+\.zip$/', $seen['files'][0]);
-        $this->assertSame($systemTemp, glob(sys_get_temp_dir() . '/scoutmagic_reset_preserve_*') ?: []);
-        // And it is not what the wipe of storage/ swept away: the copy
-        // reaches storage/maintenance, the working directory is gone.
-        $this->assertNotEmpty(glob($this->storagePath . '/maintenance/files_*.zip') ?: []);
-        $this->assertSame([], glob($this->storagePath . '/temp/reset_preserve_*') ?: []);
+        $copy = $this->safetyCopy();
+        $this->assertSame([[$copy, filesize($copy)]], $seen);
+        $this->assertSame(filemtime($copy), FullResetHandler::oldestCopyWrittenAt($this->storagePath));
+        $this->assertSame(['safety_copy_kept' => true], $this->journalContext('full_reset_performed', 'security'));
     }
 
-    /** On a host without AES the dump stays in clear: in that private directory, then in maintenance/. */
-    public function testAClearDumpWaitsInThePrivateDirectoryToo(): void
-    {
-        if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
-            $this->markTestSkipped('The probe is a SQLite function.');
-        }
-        $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)')
-            ->execute(['enc', 'idx']);
-        $seen = null;
-        $storage = $this->storagePath;
-        $this->pdo->sqliteCreateFunction('probe_preserve_dir', static function () use (&$seen, $storage): int {
-            $directories = glob($storage . '/temp/reset_preserve_*') ?: [];
-            $seen ??= $directories !== []
-                ? [
-                    'mode' => fileperms($directories[0]) & 0777,
-                    'files' => array_map('basename', glob($directories[0] . '/*') ?: []),
-                ]
-                : null;
-
-            return 1;
-        });
-        $this->pdo->exec(
-            'CREATE TRIGGER probe_before_erase BEFORE DELETE ON user_accounts BEGIN SELECT probe_preserve_dir(); END'
-        );
-
-        (new FullResetHandler($this->fakeBackupService(false)))->handle([], $this->context);
-
-        $this->assertNotNull($seen);
-        $this->assertSame(0700, $seen['mode']);
-        $this->assertCount(2, $seen['files'], 'the archive and the dump');
-        $this->assertNotEmpty(glob($this->storagePath . '/maintenance/database_*.sql') ?: []);
-    }
-
-    public function testHandleDeletesSecretsEncButKeepsMasterKey(): void
+    /**
+     * Issue #2138: master.key goes with the rest. Kept, it opened nothing —
+     * the keys of the personal columns are in secrets.enc — and the
+     * installation wizard refused to install over it.
+     */
+    public function testHandleDeletesBothKeyFiles(): void
     {
         $handler = new FullResetHandler($this->fakeBackupService());
         $handler->handle([], $this->context);
 
         $this->assertFileDoesNotExist($this->storagePath . '/config/secrets.enc');
-        $this->assertFileExists($this->storagePath . '/keys/master.key');
-        $this->assertSame($this->masterKey, file_get_contents($this->storagePath . '/keys/master.key'));
+        $this->assertFileDoesNotExist($this->storagePath . '/keys/master.key');
     }
 
     public function testHandleDeletesOtherStorageFiles(): void
@@ -394,37 +371,158 @@ class FullResetHandlerTest extends TestCase
     }
 
     /**
-     * One encrypted archive, the database inside it, and no clear dump
-     * beside it: master.key survives the reset, so a readable dump left
-     * next to it would be the whole database in clear (issue #619, IT-03b).
-     * It opens with the password the reset page revealed.
+     * The archive's own key must open its own secrets: a restore refuses the
+     * pair otherwise, and by then nothing else would be left.
      */
-    public function testHandlePreservesTheSafetyCopyEncryptedWithTheRevealedPassword(): void
+    public function testACopyWhoseKeyDoesNotOpenItsSecretsStopsEverything(): void
     {
-        $handler = new FullResetHandler($this->fakeBackupService());
-        $handler->handle([], $this->context);
+        $this->seedAnAccount();
+        $service = new class (
+            $this->context->connection,
+            $this->storagePath,
+            $this->basePath,
+            $this->fakeBackupService()
+        ) extends BackupService {
+            public function __construct(
+                Connection $connection,
+                private readonly string $storage,
+                string $basePath,
+                private readonly BackupServiceInterface $whole
+            ) {
+                parent::__construct($connection, $storage, $basePath);
+            }
 
-        $this->assertDirectoryExists($this->storagePath . '/maintenance');
-        $files = array_values(array_diff(scandir($this->storagePath . '/maintenance') ?: [], ['.', '..']));
-        $this->assertCount(1, $files);
-        $this->assertStringEndsWith('.zip', $files[0]);
+            public function createPortableBackup(
+                string $passphrase,
+                PortableArchiveHints $hints,
+                ?string $installationId
+            ): array {
+                $keyFile = $this->storage . '/keys/master.key';
+                $key = (string) file_get_contents($keyFile);
+                file_put_contents($keyFile, random_bytes(32));
+                try {
+                    return $this->whole->createPortableBackup($passphrase, $hints, $installationId);
+                } finally {
+                    file_put_contents($keyFile, $key);
+                }
+            }
+        };
 
-        $zip = new \ZipArchive();
-        $this->assertTrue($zip->open($this->storagePath . '/maintenance/' . $files[0]));
-        $this->assertFalse(@$zip->getFromName('database.sql'), 'The dump must not be readable without the password.');
-        $zip->setPassword($this->resetPassword);
-        $this->assertSame('-- fake dump', $zip->getFromName('database.sql'));
-        $zip->close();
+        $this->handleExpectingTheFailureToReachTheScheduler(new FullResetHandler($service));
+
+        $this->assertNothingWasErased();
+        $this->assertSame('copy_not_usable', $this->journalContext('full_reset_aborted', 'error')['reason']);
     }
 
-    /** A host whose libzip cannot encrypt still gets its safety copy — in clear, as before. */
-    public function testAHostThatCannotEncryptKeepsTheCopyInClear(): void
+    /** The copy cannot take its name: the export beside it must not outlive the attempt. */
+    public function testACopyThatCannotBeRenamedLeavesNoExportInClear(): void
     {
-        $handler = new FullResetHandler($this->fakeBackupService(canEncrypt: false));
-        $handler->handle([], $this->context);
+        $this->seedAnAccount();
+        $service = new class (
+            $this->context->connection,
+            $this->storagePath,
+            $this->basePath
+        ) extends BackupService {
+            public function __construct(
+                Connection $connection,
+                private readonly string $storage,
+                string $basePath
+            ) {
+                parent::__construct($connection, $storage, $basePath);
+            }
 
-        $files = array_diff(scandir($this->storagePath . '/maintenance') ?: [], ['.', '..']);
-        $this->assertCount(2, $files);
+            public function supportsZipEncryption(): bool
+            {
+                return true;
+            }
+
+            public function createPortableBackup(
+                string $passphrase,
+                PortableArchiveHints $hints,
+                ?string $installationId
+            ): array {
+                $dir = $this->storage . '/maintenance';
+                @mkdir($dir, 0755, true);
+                file_put_contents($dir . '/database_left.sql', '-- dump in clear');
+
+                return ['zipPath' => $dir . '/gone.zip', 'dbDumpPath' => $dir . '/database_left.sql'];
+            }
+        };
+
+        $this->handleExpectingTheFailureToReachTheScheduler(new FullResetHandler($service));
+
+        $this->assertNothingWasErased();
+        $this->assertFileDoesNotExist($this->storagePath . '/maintenance/database_left.sql');
+    }
+
+    /** A link inside storage/ is another name for the same copy, not another file. */
+    public function testALinkToTheCopysFolderDoesNotCostTheCopy(): void
+    {
+        @mkdir($this->storagePath . '/maintenance', 0755, true);
+        symlink($this->storagePath . '/maintenance', $this->storagePath . '/alias');
+
+        (new FullResetHandler($this->fakeBackupService()))->handle([], $this->context);
+
+        $this->safetyCopy();
+        $this->assertSame(['safety_copy_kept' => true], $this->journalContext('full_reset_performed', 'security'));
+        @unlink($this->storagePath . '/alias');
+    }
+
+    /**
+     * The copy is a portable backup (issue #2138): opened with the password
+     * the reset page revealed, it gives back the database AND the keys the
+     * reset has just erased — without which every name in it is ciphertext.
+     */
+    public function testTheSafetyCopyIsAPortableBackupCarryingTheKeysThatWereErased(): void
+    {
+        $secretsFile = (string) file_get_contents($this->storagePath . '/config/secrets.enc');
+
+        (new FullResetHandler($this->fakeBackupService()))->handle([], $this->context);
+
+        $archive = PortableArchive::open($this->safetyCopy(), $this->resetPassword);
+        $archive->verifyDeclaredMembers();
+        $this->assertSame('-- fake dump', stream_get_contents($archive->databaseDumpStream()));
+        $this->assertSame(
+            ['storage/keys/master.key' => $this->masterKey, 'storage/config/secrets.enc' => $secretsFile],
+            $archive->unsealSecrets()
+        );
+        $this->assertContains('storage/uploads/doc.pdf', $archive->restorableEntries());
+        $archive->close();
+    }
+
+    /**
+     * A host whose libzip cannot encrypt can make no portable backup: the
+     * reset leaves no copy at all — and above all no export in clear.
+     */
+    public function testAHostThatCannotEncryptLeavesNoCopyAndNoExportInClear(): void
+    {
+        $this->seedAnAccount();
+
+        (new FullResetHandler($this->fakeBackupService(canEncrypt: false)))
+            ->handle([FullResetHandler::WITHOUT_COPY_ACCEPTED => true], $this->context);
+
+        $this->assertSame('0', (string) $this->pdo->query('SELECT COUNT(*) FROM user_accounts')->fetchColumn());
+        $this->assertSame([], glob($this->storagePath . '/maintenance/*'));
+        $this->assertSame(['safety_copy_kept' => false], $this->journalContext('full_reset_performed', 'security'));
+        $this->assertStringContainsString(
+            'Aucune copie de sécurité',
+            (string) $this->pdo->query('SELECT description FROM event_log')->fetchColumn()
+        );
+    }
+
+    /** Asked by the page, and again here: nobody agreed, nothing is erased. */
+    public function testWithoutEncryptionNothingIsErasedUnlessTheMissingCopyWasAccepted(): void
+    {
+        $this->seedAnAccount();
+
+        $message = $this->handleExpectingTheFailureToReachTheScheduler(
+            new FullResetHandler($this->fakeBackupService(canEncrypt: false))
+        );
+
+        $this->assertStringEndsWith('Rien n\'a été effacé.', $message);
+        $this->assertNothingWasErased();
+        $context = $this->journalContext('full_reset_aborted', 'error');
+        $this->assertSame(['confirm', 'not_confirmed'], [$context['step'], $context['reason']]);
     }
 
     /**
@@ -433,87 +531,103 @@ class FullResetHandlerTest extends TestCase
      */
     public function testWithoutARevealedPasswordNothingIsErased(): void
     {
-        $secrets = new \Core\Security\SecretManager(
+        (new SecretManager(
             $this->storagePath . '/keys/master.key',
             $this->storagePath . '/config/secrets.enc'
-        );
-        $secrets->writeSecrets(['db_password' => 'x']);
-        $stmt = $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)');
-        $stmt->execute(['enc', 'idx']);
+        ))->writeSecrets(['db_password' => 'x']);
+        $this->seedAnAccount();
 
         $this->handleExpectingTheFailureToReachTheScheduler(new FullResetHandler($this->fakeBackupService()));
 
-        $this->assertSame('1', (string) $this->pdo->query('SELECT COUNT(*) FROM user_accounts')->fetchColumn());
-        $this->assertFileExists($this->storagePath . '/config/secrets.enc');
-        $failures = $this->pdo->query("SELECT * FROM event_log WHERE event_type = 'full_reset_failed'")->fetchAll();
-        $this->assertCount(1, $failures);
+        $this->assertNothingWasErased();
+        $this->assertSame('confirm', $this->journalContext('full_reset_aborted', 'error')['step']);
     }
 
     /**
-     * A copy that cannot be sealed stops the reset — and takes the clear
-     * dump with it rather than leaving the whole database readable beside
-     * a key that survives.
+     * Issue #1464: storage/maintenance cannot receive the copy — here a file
+     * stands in its place. Everything stops before the first erasing, and
+     * the journal names the account that asked.
      */
-    public function testADumpThatCannotBeSealedIsNotLeftInClear(): void
+    public function testACopyThatCannotBeWrittenStopsEverythingBeforeTheFirstErasing(): void
     {
-        $dump = $this->storagePath . '/dump.sql';
-        file_put_contents($dump, 'CREATE TABLE t (id INT);');
-        $seal = new \ReflectionMethod(FullResetHandler::class, 'sealDumpIntoArchive');
+        $this->seedAnAccount();
+        file_put_contents($this->storagePath . '/maintenance', 'not a directory');
 
-        try {
-            $seal->invoke(
-                new FullResetHandler($this->fakeBackupService()),
-                $dump,
-                $this->storagePath . '/no-such-archive.zip',
-                'password'
-            );
-            $this->fail('Sealing into a missing archive must fail.');
-        } catch (\Core\Maintenance\BackupException) {
-        }
+        $message = $this->handleExpectingTheFailureToReachTheScheduler(
+            new FullResetHandler($this->fakeBackupService()),
+            ['requested_by_user_account_id' => 1]
+        );
 
-        $this->assertFileDoesNotExist($dump);
+        $this->assertSame('La copie de sécurité n\'a pas pu être créée. Rien n\'a été effacé.', $message);
+        $this->assertNothingWasErased();
+        $context = $this->journalContext('full_reset_aborted', 'error');
+        $this->assertSame(['copy', 'copy_not_created'], [$context['step'], $context['reason']]);
+        $this->assertSame('1', (string) $this->pdo->query(
+            "SELECT user_account_id FROM event_log WHERE event_type = 'full_reset_aborted'"
+        )->fetchColumn());
     }
 
     /**
-     * An entry that could not be added encrypted is never written in clear:
-     * the pending change is discarded and the half-made archive deleted.
+     * An archive cut short — a disk full at the last write says nothing —
+     * is found before anything is erased, and is not left behind either.
      */
-    public function testAFailedSealLeavesNeitherAClearEntryNorTheArchive(): void
+    public function testACopyCutShortStopsEverythingBeforeTheFirstErasing(): void
     {
-        $archive = $this->storagePath . '/safety.zip';
-        $zip = new \ZipArchive();
-        $zip->open($archive, \ZipArchive::CREATE);
-        $zip->addFromString('files/marker.txt', 'x');
-        $zip->close();
-        $seal = new \ReflectionMethod(FullResetHandler::class, 'sealDumpIntoArchive');
+        $this->seedAnAccount();
+        $service = new class (
+            $this->context->connection,
+            $this->storagePath,
+            $this->basePath,
+            $this->fakeBackupService()
+        ) extends BackupService {
+            public function __construct(
+                Connection $connection,
+                string $storage,
+                string $basePath,
+                private readonly BackupServiceInterface $whole
+            ) {
+                parent::__construct($connection, $storage, $basePath);
+            }
 
-        try {
-            $seal->invoke(
-                new FullResetHandler($this->fakeBackupService()),
-                $this->storagePath . '/no-such-dump.sql',
-                $archive,
-                'password'
-            );
-            $this->fail('Sealing a dump that cannot be added must fail.');
-        } catch (\Core\Maintenance\BackupException) {
-        }
+            public function createPortableBackup(
+                string $passphrase,
+                PortableArchiveHints $hints,
+                ?string $installationId
+            ): array {
+                $result = $this->whole->createPortableBackup($passphrase, $hints, $installationId);
+                $bytes = (string) file_get_contents($result['zipPath']);
+                file_put_contents($result['zipPath'], substr($bytes, 0, intdiv(strlen($bytes), 2)));
 
-        $this->assertFileDoesNotExist($archive);
+                return $result;
+            }
+        };
+
+        $this->handleExpectingTheFailureToReachTheScheduler(new FullResetHandler($service));
+
+        $this->assertNothingWasErased();
+        $this->assertSame([], glob($this->storagePath . '/maintenance/*'));
+        $context = $this->journalContext('full_reset_aborted', 'error');
+        $this->assertSame(['check', 'copy_not_usable'], [$context['step'], $context['reason']]);
     }
 
     /**
      * A failure before anything was erased is thrown on to the scheduler,
      * which marks the task failed: the screen polling it must not report a
      * reset that did not happen as done.
+     *
+     * @param array<string, mixed> $payload
      */
-    private function handleExpectingTheFailureToReachTheScheduler(FullResetHandler $handler): void
-    {
+    private function handleExpectingTheFailureToReachTheScheduler(
+        FullResetHandler $handler,
+        array $payload = []
+    ): string {
         try {
-            $handler->handle([], $this->context);
-            $this->fail('A reset refused before erasing anything must fail its task.');
-        } catch (\Throwable $e) {
-            $this->assertNotInstanceOf(\PHPUnit\Framework\AssertionFailedError::class, $e);
+            $handler->handle($payload, $this->context);
+        } catch (\Core\Maintenance\BackupException $e) {
+            return $e->getMessage();
         }
+
+        $this->fail('A reset refused before erasing anything must fail its task.');
     }
 
     public function testHandleRecreatesEmptyDirectoryStructure(): void
@@ -536,6 +650,10 @@ class FullResetHandlerTest extends TestCase
         $this->assertSame('full_reset_performed', $rows[0]['event_type']);
         $this->assertNull($rows[0]['user_account_id']);
         $this->assertStringNotContainsString('emplacement', (string) $rows[0]['description']);
+        $this->assertStringContainsString(
+            'storage/maintenance/' . basename($this->safetyCopy()),
+            (string) $rows[0]['description']
+        );
     }
 
     /**
@@ -559,43 +677,6 @@ class FullResetHandlerTest extends TestCase
         $this->assertStringContainsString('aucune archive', (string) $rows[0]['description']);
     }
 
-    public function testHandleJournalsFailureWhenTheSafetyBackupFails(): void
-    {
-        $failingBackupService = new class implements BackupServiceInterface {
-            // Nothing to reserve: this fake writes a couple of bytes.
-            public function ensureRoomForDumpAndArchive(int $extraBytes = 0): void
-            {
-            }
-
-            public function createDatabaseDump(): string
-            {
-                throw new \RuntimeException('mysqldump unavailable');
-            }
-            public function createConfigOnlyDump(): string { return $this->createDatabaseDump(); }
-            public function createFileBackup(?string $password = null): string { return ''; }
-            public function createFullBackup(string $scope, ?string $password): array
-            {
-                return ['zipPath' => '', 'dbDumpPath' => ''];
-            }
-            public function supportsZipEncryption(): bool { return true; }
-            public function restoreDatabase(string $dumpPath): void {}
-            public function restoreFiles(string $archivePath, ?string $password = null): void {}
-        };
-
-        $stmt = $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)');
-        $stmt->execute(['enc', 'idx']);
-
-        $handler = new FullResetHandler($failingBackupService);
-        $this->handleExpectingTheFailureToReachTheScheduler($handler);
-
-        // Nothing was touched — the DB wipe never started.
-        $this->assertSame('1', (string) $this->pdo->query('SELECT COUNT(*) FROM user_accounts')->fetchColumn());
-        $this->assertFileExists($this->storagePath . '/config/secrets.enc');
-
-        $rows = $this->pdo->query("SELECT * FROM event_log WHERE event_type = 'full_reset_failed'")->fetchAll(\PDO::FETCH_ASSOC);
-        $this->assertCount(1, $rows);
-    }
-
     /**
      * A refusal before anything was erased must reach the scheduler as the
      * refusal itself, even when the journal that should record it is gone:
@@ -615,7 +696,7 @@ class FullResetHandlerTest extends TestCase
             $this->fail('A reset refused before erasing anything must fail its task.');
         } catch (\Core\Maintenance\BackupException $e) {
             $this->assertSame(
-                'Le mot de passe de la copie de sécurité n\'a pas été affiché : rien n\'a été effacé.',
+                'Le mot de passe de la copie de sécurité n\'a pas été affiché. Rien n\'a été effacé.',
                 $e->getMessage()
             );
         }
@@ -642,7 +723,7 @@ class FullResetHandlerTest extends TestCase
 
         $this->assertSame('0', (string) $this->pdo->query('SELECT COUNT(*) FROM user_accounts')->fetchColumn());
         $this->assertFileDoesNotExist($this->storagePath . '/config/secrets.enc');
-        $this->assertCount(1, glob($this->storagePath . '/maintenance/files_*.zip') ?: []);
+        $this->assertCount(1, glob($this->storagePath . '/maintenance/full_reset_copy_*.zip') ?: []);
         $this->assertSame('0', (string) $this->pdo->query('SELECT COUNT(*) FROM event_log')->fetchColumn());
     }
 }

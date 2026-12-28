@@ -11,7 +11,9 @@ use Core\Http\Request;
 use Core\Mail\DkimManager;
 use Core\Photo\UnitLogoProcessor;
 use Core\Photo\UnitLogoService;
+use Core\Security\EncryptionService;
 use Core\Security\SecretManager;
+use Core\Security\UserAccountRepository;
 use Core\View\TwigFactory;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
@@ -29,6 +31,7 @@ class SetupControllerTest extends TestCase
     private string $schemaPath;
     private \PDO $pdoForMailTests;
     private SetupController $controllerForMailTests;
+    private \PDO $configuredPdo;
 
     protected function setUp(): void
     {
@@ -750,38 +753,295 @@ class SetupControllerTest extends TestCase
         $this->assertSame($unreadable, file_get_contents($this->tempDir . '/config/secrets.enc'));
     }
 
-    private function initialisedSiteSecrets(): void
+    /**
+     * An installed site: its keys, its credentials, and a database one of
+     * whose accounts those keys open — what a save checks before it writes
+     * anything (issue #2138).
+     *
+     * @param array<string, mixed> $secrets over the defaults
+     */
+    private function initialisedSiteSecrets(array $secrets = []): \PDO
     {
+        $pdo = $this->productionEngine();
+        $encryptionKey = random_bytes(32);
+        $blindIndexKey = random_bytes(32);
+        $credentials = $this->engineFields($pdo);
         $this->secretManager->generateMasterKey();
-        $this->secretManager->writeSecrets([
-            'db_host' => '127.0.0.1',
-            'db_port' => 3306,
-            'db_name' => 'test',
-            'db_user' => 'root',
-            'db_password' => 'pass',
+        $this->secretManager->writeSecrets($secrets + ['db_port' => (int) $credentials['db_port']] + $credentials + [
+            'encryption_key' => base64_encode($encryptionKey),
+            'blind_index_key' => base64_encode($blindIndexKey),
         ]);
+        $this->insertAccount($pdo, new EncryptionService($encryptionKey, $blindIndexKey));
+
+        return $pdo;
     }
 
-    private function postConfigUpdate(SetupController $controller, string $siteName): \Core\Http\Response
+    private function insertAccount(\PDO $pdo, EncryptionService $encryption): void
     {
+        (new UserAccountRepository($pdo, $encryption))->create('chef@example.be', true);
+    }
+
+    /**
+     * The form's fields for `productionEngine()`'s database.
+     *
+     * @return array<string, string>
+     */
+    private function engineFields(\PDO $pdo): array
+    {
+        $credentials = self::productionEngineCredentials();
+
+        return [
+            'db_host' => $credentials['host'],
+            'db_port' => (string) $credentials['port'],
+            'db_name' => (string) $pdo->query('SELECT DATABASE()')->fetchColumn(),
+            'db_user' => $credentials['user'],
+            'db_password' => $credentials['password'],
+        ];
+    }
+
+    /** @param array<string, string> $fields over the credentials on file, password left blank */
+    private function postConfigUpdate(
+        SetupController $controller,
+        string $siteName,
+        array $fields = []
+    ): \Core\Http\Response {
         $this->issueCsrfToken();
         $log = (string) tempnam(sys_get_temp_dir(), 'setup_log_');
         $previousLog = ini_set('error_log', $log);
         try {
-            return $controller->save(new Request('POST', '/setup/save', [], [
-                'db_host' => '127.0.0.1',
-                'db_port' => '3306',
-                'db_name' => 'test',
-                'db_user' => 'root',
+            return $controller->save(new Request('POST', '/setup/save', [], $fields + [
                 'db_password' => '',
                 'site_name' => $siteName,
                 'short_name' => '25SV',
                 'base_url' => 'https://example.com',
-            ], [], []), []);
+            ] + $this->engineFields($this->productionEngineSchemaConnection()->getPdo()), [], []), []);
         } finally {
             ini_set('error_log', (string) $previousLog);
             @unlink($log);
         }
+    }
+
+    /** @return array{0: SetupController, 1: SettingService} over a settings table of its own */
+    private function configuredController(): array
+    {
+        $pdo = DatabaseTestHelper::createTestDatabase();
+        $settings = new SettingService(new SettingRepository($pdo));
+        $settings->register('site_name', 'Mon Unité', 'text', 'Nom', 'Nom');
+        $settings->register('short_name', '24SV', 'text', 'Nom court', 'Nom court');
+        $settings->register('base_url', 'https://old.example.com', 'url', 'URL', 'URL');
+        $controller = new SetupController($this->twig, $this->secretManager, $this->dkimManager, $this->schemaPath);
+        $controller->setSettingService($settings);
+        $controller->setJournalService(
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($pdo))
+        );
+        $this->configuredPdo = $pdo;
+
+        return [$controller, $settings];
+    }
+
+    /** @return iterable<string, array{0: array<string, string>, 1: string, 2: string}> */
+    public static function refusedCredentialsProvider(): iterable
+    {
+        yield 'a wrong password' => [
+            ['db_password' => 'mauvais'], 'unreachable', 'refusé par le serveur',
+        ];
+        yield 'a database that does not exist' => [
+            ['db_name' => 'une_base_qui_n_existe_pas'], 'unreachable', 'n\'existe pas sur ce serveur',
+        ];
+        yield 'a database name that redirects the connection' => [
+            ['db_name' => 'x;host=ailleurs.invalid'], 'unreachable', 'a échoué',
+        ];
+        yield 'another account without its password' => [
+            ['db_user' => 'personne_ici'], 'password_required', 'mot de passe',
+        ];
+        yield 'another server without the password' => [
+            ['db_host' => 'ailleurs.invalid'], 'password_required', 'mot de passe',
+        ];
+    }
+
+    /**
+     * Issue #2138. Wrong credentials used to be written first and tested
+     * afterwards: every page then answered 500, this one included.
+     *
+     * @param array<string, string> $fields
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('refusedCredentialsProvider')]
+    public function testCredentialsThatDoNotAnswerChangeNothing(array $fields, string $reason, string $said): void
+    {
+        $this->initialisedSiteSecrets();
+        $this->assertSaveRefused($fields, $reason, $said);
+    }
+
+    /** The same database emptied, or holding another site's accounts. */
+    public function testADatabaseThatIsNotThisSitesChangesNothing(): void
+    {
+        $pdo = $this->initialisedSiteSecrets();
+        $pdo->exec('DELETE FROM user_accounts');
+        $this->assertSaveRefused([], 'not_this_site', 'Copiez d\'abord la base');
+
+        $this->insertAccount($pdo, new EncryptionService(random_bytes(32), random_bytes(32)));
+        $this->assertSaveRefused([], 'not_this_site', 'Copiez d\'abord la base');
+    }
+
+    /** @param array<string, string> $fields */
+    private function assertSaveRefused(array $fields, string $reason, string $said): void
+    {
+        $secretsFile = $this->tempDir . '/config/secrets.enc';
+        $before = file_get_contents($secretsFile);
+        [$controller, $settings] = $this->configuredController();
+
+        $response = $this->postConfigUpdate($controller, 'Mon Unité renommée', $fields);
+
+        $this->assertSame(200, $response->getStatusCode(), 'the page answers, with what was typed');
+        $this->assertStringContainsString('Mon Unité renommée', $response->getBody());
+        $this->assertStringContainsString($said, html_entity_decode($response->getBody(), ENT_QUOTES));
+        $this->assertStringContainsString(
+            'Rien n\'a été modifié.',
+            html_entity_decode($response->getBody(), ENT_QUOTES)
+        );
+        $this->assertStringNotContainsString('mauvais', $response->getBody());
+        $this->assertSame($before, file_get_contents($secretsFile));
+        $settings->clearCache();
+        $this->assertSame('Mon Unité', $settings->get('site_name'));
+        $context = $this->configuredPdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'setup_database_refused'"
+        )->fetchColumn();
+        $this->assertSame(['reason' => $reason], json_decode((string) $context, true));
+    }
+
+    /**
+     * « Tester la connexion » unlocks « Enregistrer »: with the password
+     * field empty it tries the one on file, and never towards a server it
+     * was not typed for.
+     */
+    public function testTheConnectionTestUsesTheStoredPasswordOnlyWhereItWasTypedFor(): void
+    {
+        $fields = ['db_password' => ''] + $this->engineFields($this->initialisedSiteSecrets());
+
+        $this->assertTrue($this->askTheWizard('testDatabase', $fields)['success']);
+
+        $elsewhere = $this->askTheWizard('testDatabase', ['db_host' => 'ailleurs.invalid'] + $fields);
+        $this->assertFalse($elsewhere['success']);
+        $this->assertSame(\Core\Security\StoredCredentialDestination::PASSWORD_REQUIRED, $elsewhere['message']);
+    }
+
+    /** An empty password field keeps the one on file, and the save goes through. */
+    public function testASaveWithTheSameCredentialsKeepsTheStoredPassword(): void
+    {
+        $this->initialisedSiteSecrets();
+        $before = $this->secretManager->readSecrets();
+        [$controller, $settings] = $this->configuredController();
+
+        $this->postConfigUpdate($controller, 'Mon Unité renommée');
+
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame($before, $this->secretManager->readSecrets());
+        $settings->clearCache();
+        $this->assertSame('Mon Unité renommée', $settings->get('site_name'));
+    }
+
+    /**
+     * Moving to a copy of the database: the name and the address typed on
+     * the same form belong in the copy, not in the one being left.
+     */
+    public function testAChangedDatabaseReceivesTheNameAndTheAddress(): void
+    {
+        $copy = $this->initialisedSiteSecrets(['db_name' => 'la_base_quittee']);
+        $inTheCopy = new SettingService(new SettingRepository($copy));
+        $inTheCopy->register('site_name', 'Mon Unité', 'text', 'Nom', 'Nom');
+        $inTheCopy->register('short_name', '24SV', 'text', 'Nom court', 'Nom court');
+        $inTheCopy->register('base_url', 'https://old.example.com', 'url', 'URL', 'URL');
+        [$controller, $settings] = $this->configuredController();
+
+        $this->postConfigUpdate($controller, 'Mon Unité renommée');
+
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame($this->engineFields($copy)['db_name'], $this->secretManager->readSecrets()['db_name']);
+        $inTheCopy->clearCache();
+        $this->assertSame(
+            ['Mon Unité renommée', 'https://example.com'],
+            [$inTheCopy->get('site_name'), $inTheCopy->get('base_url')]
+        );
+        $settings->clearCache();
+        $this->assertSame('Mon Unité', $settings->get('site_name'), 'the database being left is not touched');
+        $context = $copy->query("SELECT context FROM event_log WHERE event_type = 'setup_completed'")->fetchColumn();
+        $this->assertSame(['database_changed' => true], json_decode((string) $context, true));
+    }
+
+    /** A copy whose structure cannot be brought up to date is not moved to. */
+    public function testAChangedDatabaseThatRefusesTheMigrationIsNotMovedTo(): void
+    {
+        $this->initialisedSiteSecrets(['db_name' => 'la_base_quittee']);
+        mkdir($this->tempDir . '/schema', 0755, true);
+        file_put_contents(
+            $this->tempDir . '/schema/core.sql',
+            "CREATE TABLE refused_probe (\n    id INT UNSIGNED NOT NULL AUTO_INCREMENT,\n    PRIMARY KEY (id),\n"
+            . "    CONSTRAINT fk_refused FOREIGN KEY (id) REFERENCES nowhere_at_all(id)\n) ENGINE=InnoDB;\n"
+        );
+        $before = file_get_contents($this->tempDir . '/config/secrets.enc');
+        $controller = new SetupController(
+            $this->twig,
+            $this->secretManager,
+            $this->dkimManager,
+            $this->tempDir . '/schema/core.sql'
+        );
+
+        // As many times as it takes the runner to give up, and once more:
+        // giving up caches the schema hash, which must not let it through.
+        for ($attempt = 0; $attempt <= \Core\Database\MigrationRunner::CONVERGENCE_ATTEMPTS; $attempt++) {
+            $response = $this->postConfigUpdate($controller, 'Mon Unité renommée');
+
+            $this->assertSame(200, $response->getStatusCode(), 'attempt ' . $attempt);
+            $this->assertStringContainsString('refuse la mise à jour de sa structure', $response->getBody());
+        }
+        $this->assertSame($before, file_get_contents($this->tempDir . '/config/secrets.enc'));
+    }
+
+    /** « Kept » is the password on file when the save writes, not when it began. */
+    public function testAPasswordChangedByAnotherSaveMeanwhileIsNotPutBack(): void
+    {
+        $this->initialisedSiteSecrets();
+        $racing = new class (
+            $this->tempDir . '/keys/master.key',
+            $this->tempDir . '/config/secrets.enc'
+        ) extends SecretManager {
+            public function updateSecrets(callable $change): void
+            {
+                parent::updateSecrets(static fn(array $current): array => ['db_password' => 'le-nouveau'] + $current);
+                parent::updateSecrets($change);
+            }
+        };
+
+        $this->postConfigUpdate(
+            new SetupController($this->twig, $racing, $this->dkimManager, $this->schemaPath),
+            'Mon Unité renommée'
+        );
+
+        $this->assertSame('le-nouveau', $this->secretManager->readSecrets()['db_password']);
+    }
+
+    /** The secrets that cannot be written, last: the names go back with them. */
+    public function testSecretsThatCannotBeWrittenLeaveTheNamesAsTheyWere(): void
+    {
+        $this->initialisedSiteSecrets();
+        [, $settings] = $this->configuredController();
+        $refusing = new class (
+            $this->tempDir . '/keys/master.key',
+            $this->tempDir . '/config/secrets.enc'
+        ) extends SecretManager {
+            public function updateSecrets(callable $change): void
+            {
+                throw new \RuntimeException('disk full');
+            }
+        };
+        $controller = new SetupController($this->twig, $refusing, $this->dkimManager, $this->schemaPath);
+        $controller->setSettingService($settings);
+
+        $this->postConfigUpdate($controller, 'Mon Unité renommée');
+
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $settings->clearCache();
+        $this->assertSame('Mon Unité', $settings->get('site_name'));
     }
 
     /**
@@ -796,13 +1056,10 @@ class SetupControllerTest extends TestCase
      */
     public function testAnInitialisedSiteSavesWithoutTheFieldsItNoLongerShows(): void
     {
-        $this->secretManager->generateMasterKey();
-        $this->secretManager->writeSecrets([
-            'db_host' => '127.0.0.1',
-            'db_port' => 3306,
-            'db_name' => 'test',
-            'db_user' => 'root',
-            'db_password' => 'pass',
+        // Another database on file than the one posted below: that is what
+        // proves the file was rewritten.
+        $pdo = $this->initialisedSiteSecrets([
+            'db_name' => 'une_autre_base',
             'site_name' => 'Mon Unité',
             'short_name' => '25SV',
             'base_url' => 'https://example.com',
@@ -824,15 +1081,11 @@ class SetupControllerTest extends TestCase
         // the first version of this test passed while proving nothing.
         $this->issueCsrfToken();
         $response = $controller->save(new Request('POST', '/setup/save', [], [
-            'db_host' => '127.0.0.1',
-            'db_port' => '3306',
-            'db_name' => 'test',
-            'db_user' => 'un-autre-utilisateur',
             'db_password' => '',
             'site_name' => 'Mon Unité renommée',
             'short_name' => '25SV',
             'base_url' => 'https://example.com',
-        ], [], []), []);
+        ] + $this->engineFields($pdo), [], []), []);
 
         $this->assertNotSame(
             422,
@@ -848,13 +1101,13 @@ class SetupControllerTest extends TestCase
         // mutation that puts the relay write back stays green. Measured:
         // that is exactly what the first version of this test did.
         //
-        // `db_user` and not `site_name`: the site's name goes to the
+        // `db_name` and not `site_name`: the site's name goes to the
         // settings TABLE on this path, and only the database credentials
         // reach `secrets.enc` — so asserting the name proved nothing about
         // whether the file had been rewritten, which is the question here.
         $this->assertSame(
-            'un-autre-utilisateur',
-            $after['db_user'] ?? null,
+            $this->engineFields($pdo)['db_name'],
+            $after['db_name'] ?? null,
             'the save did not reach the secrets write, so this test proves nothing about the relay'
         );
         $this->assertSame('relais.example.be', $after['smtp_host'] ?? null, 'the relay host was erased');
@@ -880,18 +1133,11 @@ class SetupControllerTest extends TestCase
      */
     public function testAHandPostedRegenerationOrAdminAccountIsIgnoredOnAnInitialisedSite(): void
     {
-        $this->secretManager->generateMasterKey();
-        $this->secretManager->writeSecrets([
-            'db_host' => '127.0.0.1',
-            'db_port' => 3306,
-            'db_name' => 'test',
-            'db_user' => 'root',
-            'db_password' => 'pass',
+        $pdo = $this->initialisedSiteSecrets([
+            'db_name' => 'une_autre_base',
             'site_name' => 'Mon Unité',
             'short_name' => '25SV',
             'base_url' => 'https://example.com',
-            'encryption_key' => base64_encode(str_repeat('k', 32)),
-            'blind_index_key' => base64_encode(str_repeat('b', 32)),
         ]);
         $this->dkimManager->generateKey();
         $before = $this->dkimManager->getPublicKey();
@@ -901,16 +1147,12 @@ class SetupControllerTest extends TestCase
 
         $this->issueCsrfToken();
         $controller->save(new Request('POST', '/setup/save', [], [
-            'db_host' => '127.0.0.1',
-            'db_port' => '3306',
-            'db_name' => 'test',
-            // DIFFERENT from the stored fixture, and that is the premise
-            // assertion rather than a detail: posting 'root' again, as this
-            // test first did, proves nothing at all — the value reads back
-            // the same whether the save ran or returned on the first
-            // validation error, so every assertion below would have passed
-            // over a save that never happened.
-            'db_user' => 'un-autre-utilisateur',
+            // The database is DIFFERENT from the stored fixture, and that is
+            // the premise assertion rather than a detail: posting the same
+            // one, as this test first did, proves nothing at all — the value
+            // reads back the same whether the save ran or returned on the
+            // first validation error, so every assertion below would have
+            // passed over a save that never happened.
             'db_password' => '',
             'site_name' => 'Mon Unité',
             'short_name' => '25SV',
@@ -920,11 +1162,11 @@ class SetupControllerTest extends TestCase
             'admin_email' => 'quelquun-dautre@example.be',
             'admin_password' => 'Un-mot-de-passe-long-1!',
             'admin_password_confirm' => 'Un-mot-de-passe-long-1!',
-        ], [], []), []);
+        ] + $this->engineFields($pdo), [], []), []);
 
         $this->assertSame(
-            'un-autre-utilisateur',
-            $this->secretManager->readSecrets()['db_user'] ?? null,
+            $this->engineFields($pdo)['db_name'],
+            $this->secretManager->readSecrets()['db_name'] ?? null,
             'the save did not reach handleConfigUpdate(), so nothing below is tested'
         );
 
@@ -941,13 +1183,8 @@ class SetupControllerTest extends TestCase
             'a hand-posted admin_email was recorded by a page that no longer offers it'
         );
 
-        // And the assertion above cannot carry the administrator half on its
-        // own, which a reviewer had to point out: the write it watches for
-        // sat AFTER the database connection and the migration, so this
-        // fixture's failure to connect returns through the error path before
-        // reaching it — the key would read as absent with the old call
-        // restored. What cannot be short-circuited by an early return is
-        // that the method is GONE.
+        $this->assertSame('1', (string) $pdo->query('SELECT COUNT(*) FROM user_accounts')->fetchColumn());
+        // And the method that wrote one is GONE, whatever path is taken.
         $this->assertFalse(
             method_exists(SetupController::class, 'upsertAdminAccount'),
             'the page that no longer offers an administrator field has a method to write one again'
@@ -1395,6 +1632,132 @@ class SetupControllerTest extends TestCase
         $this->assertSame(['leftover_table'], $tables);
 
         $this->dropAllTables($pdo);
+    }
+
+    /**
+     * Issue #2138: « Installer la base de données », then the page reloaded.
+     * The schema this step created itself was then « une base qui contient
+     * déjà des tables ». One account or one table of somebody else's in it,
+     * and the warning is back.
+     */
+    #[\PHPUnit\Framework\Attributes\Group('database')]
+    public function testTheSchemaTheWizardJustInstalledIsTakenOverWhileNobodyIsInIt(): void
+    {
+        [$pdo, $params] = $this->connectToTestDatabase();
+        $this->askTheWizard('installDatabase', $params);
+
+        $again = $this->askTheWizard('installDatabase', $params);
+        $this->assertTrue($again['success'], $again['message'] ?? '');
+        $this->assertFalse($again['has_existing_tables']);
+        $this->assertTrue($again['migrated']);
+        $this->assertSame(0, $again['statements_executed']);
+        $this->assertFalse($this->askTheWizard('testDatabase', $params)['has_existing_tables']);
+
+        $pdo->exec('CREATE TABLE wp_posts (id INT PRIMARY KEY)');
+        $this->assertTrue($this->askTheWizard('installDatabase', $params)['has_existing_tables']);
+        $pdo->exec('DROP TABLE wp_posts');
+
+        $pdo->exec("INSERT INTO members (desk_id) VALUES ('D-1')");
+        $this->assertTrue($this->askTheWizard('installDatabase', $params)['has_existing_tables']);
+        $pdo->exec('DELETE FROM members');
+
+        $this->insertAccount($pdo, new EncryptionService(random_bytes(32), random_bytes(32)));
+        $this->assertTrue($this->askTheWizard('installDatabase', $params)['has_existing_tables']);
+        $this->assertTrue($this->askTheWizard('testDatabase', $params)['has_existing_tables']);
+
+        $this->dropAllTables($pdo);
+    }
+
+    /**
+     * @param array<string, string> $params
+     * @return array<string, mixed>
+     */
+    private function askTheWizard(string $action, array $params): array
+    {
+        $controller = new SetupController($this->twig, $this->secretManager, $this->dkimManager, $this->schemaPath);
+        $request = new Request('POST', '/setup', [], $params + ['_csrf_token' => $this->issueCsrfToken()], [], []);
+
+        return (array) json_decode($controller->{$action}($request, [])->getBody(), true);
+    }
+
+    /** A valid master.key without secrets.enc is the one installed with. */
+    #[\PHPUnit\Framework\Attributes\Group('database')]
+    public function testAMasterKeyAlreadyThereIsInstalledWith(): void
+    {
+        [$pdo, $databaseFields] = $this->connectToTestDatabase();
+        $key = random_bytes(32);
+        file_put_contents($this->tempDir . '/keys/master.key', $key);
+
+        $this->installWith($databaseFields);
+
+        $this->assertNotSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame($key, file_get_contents($this->tempDir . '/keys/master.key'));
+        $this->assertSame($databaseFields['db_name'], $this->secretManager->readSecrets()['db_name']);
+        $this->assertSame('1', (string) $pdo->query('SELECT COUNT(*) FROM user_accounts')->fetchColumn());
+
+        $this->dropAllTables($pdo);
+    }
+
+    /** And it stays when the attempt fails: this run did not create it. */
+    #[\PHPUnit\Framework\Attributes\Group('database')]
+    public function testAReusedMasterKeySurvivesAFailedInstallation(): void
+    {
+        [, $databaseFields] = $this->connectToTestDatabase();
+        $key = random_bytes(32);
+        file_put_contents($this->tempDir . '/keys/master.key', $key);
+
+        $this->installWith(['db_name' => 'une_base_qui_n_existe_pas'] + $databaseFields);
+
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame($key, file_get_contents($this->tempDir . '/keys/master.key'));
+        $this->assertFileDoesNotExist($this->tempDir . '/config/secrets.enc');
+    }
+
+    /** A key that is not one is named, and the database is not blamed for it. */
+    #[\PHPUnit\Framework\Attributes\Group('database')]
+    public function testAnInvalidMasterKeyIsNamedInsteadOfTheDatabase(): void
+    {
+        [, $databaseFields] = $this->connectToTestDatabase();
+        file_put_contents($this->tempDir . '/keys/master.key', 'trop court');
+
+        $this->installWith($databaseFields);
+
+        $message = (string) (\Core\Http\FlashMessage::get()['message'] ?? '');
+        $this->assertStringContainsString('master.key', $message);
+        $this->assertStringNotContainsString('base de données', $message);
+        $this->assertSame('trop court', file_get_contents($this->tempDir . '/keys/master.key'));
+    }
+
+    /** @param array<string, string> $databaseFields */
+    private function installWith(array $databaseFields): void
+    {
+        $this->writeCronHeartbeat();
+        $log = (string) tempnam(sys_get_temp_dir(), 'setup_log_');
+        $previousLog = ini_set('error_log', $log);
+        try {
+            (new SetupController(
+                $this->twig,
+                $this->secretManager,
+                $this->dkimManager,
+                $this->schemaPath,
+                $this->publicDir()
+            ))->save(new Request('POST', '/setup/save', [], [
+                '_csrf_token' => $this->issueCsrfToken(),
+                ...$databaseFields,
+                'site_name' => 'Test Unité',
+                'short_name' => '25SV',
+                'base_url' => 'https://test.example.com',
+                'mail_mode' => 'local',
+                'mail_from_address' => 'unit@example.com',
+                'mail_from_name' => 'Test Unité',
+                'dkim_selector' => 'mail',
+                'admin_email' => 'admin@example.com',
+                'admin_password' => 'Motdepasse-2027!',
+            ], [], []), []);
+        } finally {
+            ini_set('error_log', (string) $previousLog);
+            @unlink($log);
+        }
     }
 
     public function testInstallDatabaseRejectsWhenAlreadyInitialized(): void
@@ -2903,11 +3266,11 @@ class SetupControllerTest extends TestCase
 
         $response = $controller->save($request, []);
 
-        $this->assertSame(302, $response->getStatusCode());
-        $this->assertStringNotContainsString(
-            'Aucune tâche cron',
-            (string) (\Core\Http\FlashMessage::get()['message'] ?? '')
-        );
+        // Refused on the credentials, further on — not by the cron.
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringNotContainsString('Aucune tâche cron', $response->getBody());
+        $this->assertStringContainsString('Rien n', $response->getBody());
+        $this->assertStringContainsString('a été modifié.', $response->getBody());
     }
 
     /**
@@ -3080,18 +3443,8 @@ class SetupControllerTest extends TestCase
     #[\PHPUnit\Framework\Attributes\Group('database')]
     public function testSavingTheConfigurationOfAnInstalledSiteJournalsAGuardedDropThatWaits(): void
     {
-        $pdo = $this->productionEngine();
         // The engine's own database, not TEST_DB_NAME: that is where the probe table is.
-        $credentials = ['dbName' => (string) $pdo->query('SELECT DATABASE()')->fetchColumn()]
-            + self::productionEngineCredentials();
-        $this->secretManager->generateMasterKey();
-        $this->secretManager->writeSecrets([
-            'db_host' => $credentials['host'],
-            'db_port' => $credentials['port'],
-            'db_name' => $credentials['dbName'],
-            'db_user' => $credentials['user'],
-            'db_password' => $credentials['password'],
-        ]);
+        $pdo = $this->initialisedSiteSecrets();
 
         // A one-table schema with a guarded drop, in a tree of its own.
         mkdir($this->tempDir . '/schema', 0755, true);
@@ -3118,15 +3471,11 @@ class SetupControllerTest extends TestCase
             );
             $this->issueCsrfToken();
             $controller->save(new Request('POST', '/setup/save', [], [
-                'db_host' => $credentials['host'],
-                'db_port' => (string) $credentials['port'],
-                'db_name' => $credentials['dbName'],
-                'db_user' => $credentials['user'],
                 'db_password' => '',
                 'site_name' => 'Mon Unité',
                 'short_name' => '25SV',
                 'base_url' => 'https://example.com',
-            ], [], []), []);
+            ] + $this->engineFields($pdo), [], []), []);
 
             $row = $pdo->query("SELECT level, context FROM event_log WHERE event_type = 'schema_drop_deferred'")
                 ->fetch(\PDO::FETCH_ASSOC);

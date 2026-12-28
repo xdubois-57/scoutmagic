@@ -92,7 +92,6 @@ class BackupPairReservationTest extends TestCase
         foreach (
             [
                 'AutoBackupHandler.php',
-                'FullResetHandler.php',
                 'ResetSettingsHandler.php',
                 'RestoreBackupHandler.php',
                 'InstallUpdateHandler.php',

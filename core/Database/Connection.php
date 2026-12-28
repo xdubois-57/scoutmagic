@@ -39,6 +39,7 @@ class Connection
     public function getPdo(): \PDO
     {
         if ($this->pdo === null) {
+            self::refuseDsnOptions($this->host, $this->dbName);
             $dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $this->host, $this->port, $this->dbName);
 
             // InstrumentedPdo: the same \PDO, plus a tally of every statement
@@ -55,6 +56,20 @@ class Connection
         }
 
         return $this->pdo;
+    }
+
+    /**
+     * A `;` in a host or a database name would end that DSN option and open
+     * another: `x;host=elsewhere` sends the password to a server the form
+     * does not show (issue #2138). PDO has no escape for it.
+     */
+    private static function refuseDsnOptions(string ...$values): void
+    {
+        foreach ($values as $value) {
+            if (preg_match('/[;\x00-\x1F\x7F]/', $value) === 1) {
+                throw new \PDOException('A database host or name holds a character a DSN cannot carry.');
+            }
+        }
     }
 
     /**
@@ -110,6 +125,9 @@ class Connection
      */
     public function dumpCredentials(): array
     {
+        // The dump and the restore build their own DSN from these.
+        self::refuseDsnOptions($this->host, $this->dbName);
+
         return [
             'host' => $this->host,
             'port' => $this->port,

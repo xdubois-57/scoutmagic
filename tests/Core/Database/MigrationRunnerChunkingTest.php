@@ -286,6 +286,9 @@ class MigrationRunnerChunkingTest extends TestCase
         $this->assertNotNull($result, 'a spent budget must end the pass');
         $this->assertFalse($result->complete);
         $this->assertGreaterThan($writesAfterFirst, $counting->progressWrites, 'the departing pass must write');
+        $this->assertTrue($result->converged);
+        $failed = $method->invoke($runner, 'schema_migration_progress_test', $progress, microtime(true) - 1, false);
+        $this->assertFalse($failed->converged, 'a statement refused before the budget ran out is still said');
 
         $stored = json_decode((string) $this->settingValue($counting, 'schema_migration_progress_test'), true);
         $this->assertSame(

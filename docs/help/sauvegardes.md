@@ -49,7 +49,8 @@ passe à côté du téléchargement. Notez-le.
 - **Base de données seule** : l'export SQL, sans les fichiers. Les
   données personnelles y restent chiffrées.
 - **Sauvegarde portable** : tout, clés comprises. La seule qui se
-  restaure sur une installation neuve ; le sujet « Emporter le site
+  restaure sur une installation neuve, ou après une réinitialisation
+  complète ; le sujet « Emporter le site
   ailleurs » explique ses règles.
 
 Si votre hébergeur ne sait pas chiffrer les archives, la page le dit :

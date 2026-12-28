@@ -1080,6 +1080,29 @@ describe('maintenance.js: "Réinitialisation" — the destructive-action gates',
         });
     });
 
+    // A host that cannot encrypt takes no copy (issue #2138): saying so is
+    // one more box, and the server is told the answer.
+    it('full-reset without a possible copy waits for that to be accepted, and sends it', async () => {
+        buildFullReset();
+        document.getElementById('full-reset-form').prepend(el('<input type="checkbox" id="full-reset-no-copy">'));
+        global.fetch = vi.fn(() => new Promise(() => {}));
+        await boot();
+        const submit = /** @type {HTMLButtonElement} */ (document.getElementById('full-reset-submit'));
+        const box = /** @type {HTMLInputElement} */ (document.getElementById('full-reset-checkbox'));
+        const noCopy = /** @type {HTMLInputElement} */ (document.getElementById('full-reset-no-copy'));
+        box.checked = true;
+        type(document.getElementById('full-reset-keyword'), 'EFFACER');
+        expect(submit.disabled).toBe(true);
+
+        noCopy.checked = true;
+        noCopy.dispatchEvent(new Event('change'));
+        expect(submit.disabled).toBe(false);
+
+        document.getElementById('full-reset-form').dispatchEvent(new Event('submit', { cancelable: true }));
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+        expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual(expect.objectContaining({ no_copy_accepted: true }));
+    });
+
     describe('reset-settings-form submit + pollResetStatus()', () => {
         async function submitReady() {
             buildResetSettings();

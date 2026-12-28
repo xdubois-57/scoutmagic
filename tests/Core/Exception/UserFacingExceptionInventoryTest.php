@@ -69,6 +69,7 @@ final class UserFacingExceptionInventoryTest extends TestCase
         \Core\Privacy\Register\RegisterInputException::class,
         \Core\Privacy\Request\PrivacyRequestInputException::class,
         \Core\Privacy\Request\PrivacyRequestStaleException::class,
+        \Core\Security\MasterKeyException::class,
         \Core\Security\SsrfValidationException::class,
         \Core\Geo\GeoPointException::class,
         \Core\Security\SuperAdminException::class,

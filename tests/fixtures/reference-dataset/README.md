@@ -538,8 +538,8 @@ le refus, il y répond : au lieu de fusionner dans des données existantes, il
 les enlève d'abord.
 
 **Ce n'est pas la « Réinitialisation complète » de l'application.**
-`Core\Maintenance\Task\FullResetHandler` supprime `secrets.enc` et vide
-`storage/` jusqu'à `keys/master.key` : le site repart sur l'assistant
+`Core\Maintenance\Task\FullResetHandler` supprime `secrets.enc` et
+`master.key` et vide `storage/` : le site repart sur l'assistant
 d'installation, état dans lequel le builder ne peut plus rien construire —
 il ouvre l'instance par `SecretManager`. Ici c'est plus étroit et volontairement
 nommé autrement : **les données partent, l'installation reste.**
@@ -548,7 +548,7 @@ Dans cet ordre, par `InstanceReset` :
 
 1. **Une sauvegarde de sécurité**, par `BackupService::createDatabaseDump()` —
    l'API de l'application, sans binaire `mysqldump`, et le même premier geste
-   que `FullResetHandler` et que `SetupController::backupAndEmptyDatabase()`
+   que `SetupController::backupAndEmptyDatabase()`
    avant de détruire quoi que ce soit. Le fichier atterrit dans
    `storage/maintenance/` et son chemin est affiché. Si le dump échoue, **rien
    n'est vidé** : un `storage/` non inscriptible est précisément le moment où

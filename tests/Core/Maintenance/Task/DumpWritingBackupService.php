@@ -61,6 +61,14 @@ final class DumpWritingBackupService implements BackupServiceInterface
         return ['zipPath' => $this->createFileBackup(), 'dbDumpPath' => $this->createDatabaseDump()];
     }
 
+    public function createPortableBackup(
+        string $passphrase,
+        \Core\Maintenance\Portable\PortableArchiveHints $hints,
+        ?string $installationId
+    ): array {
+        return $this->createFullBackup('full_no_gallery', $passphrase);
+    }
+
     public function supportsZipEncryption(): bool
     {
         return false;
