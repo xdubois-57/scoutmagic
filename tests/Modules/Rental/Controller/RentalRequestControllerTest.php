@@ -546,6 +546,29 @@ class RentalRequestControllerTest extends TestCase
         return (int) $this->pdo->query('SELECT COUNT(*) FROM rental_bookings')->fetchColumn();
     }
 
+    /** Issue #2151: a request prices every item asked for, per item and day. */
+    #[\PHPUnit\Framework\Attributes\TestWith(['1', 1])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['3', 3])]
+    public function testARequestIsPricedForTheQuantityAsked(string $units, int $items): void
+    {
+        $assetId = $this->createAsset();
+        $this->pdo->prepare('UPDATE rental_assets SET quantity = ?')->execute([8]);
+        $this->pricingService->saveAssetPricing($assetId, 'per_room_day', 4000, null, null);
+
+        $this->assertSame(302, $this->submit($this->validBody(['units' => $units]))->getStatusCode());
+
+        $select = $this->pdo->prepare('SELECT id FROM rental_bookings');
+        $select->execute();
+        $id = (int) $select->fetchColumn();
+        $booking = $this->bookingRepository->findById($id) ?? self::fail('no booking');
+        $line = $booking->effectivePrice()?->lines[0] ?? self::fail('no price');
+        $days = 1 + (int) (new \DateTimeImmutable($booking->arrivalDate))
+            ->diff(new \DateTimeImmutable($booking->departureDate))->days;
+        $this->assertSame($items * $days, $line->quantity);
+        $this->assertSame($items . ($items > 1 ? ' pièces' : ' pièce'), explode(' × ', $line->label)[0]);
+        $this->assertSame(4000 * $line->quantity, $booking->effectiveTotalCents());
+    }
+
     // ── The form itself ─────────────────────────────────────────────────
 
     public function testTheFormIsReachableByAnAnonymousVisitor(): void

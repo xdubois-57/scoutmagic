@@ -198,16 +198,23 @@ class RentalPricingEngineTest extends TestCase
         $this->assertSame(20000, $quote->totalCents);
     }
 
-    public function testPerRoomDayMultipliesRoomsByDays(): void
+    /**
+     * Issue #2151: a « pièce » is one item of the stock, so the quantity asked
+     * for multiplies the price — and the line says it.
+     */
+    #[\PHPUnit\Framework\Attributes\TestWith([1, 4500, '1 pièce × 3 jours'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([3, 13500, '3 pièces × 3 jours'])]
+    public function testPerItemAndDayMultipliesTheQuantityByTheDays(int $units, int $total, string $label): void
     {
         $quote = $this->engine->quote(
-            $this->settings(BillingUnit::PER_ROOM_DAY, unitPriceCents: 1500),
-            new PricingRequest('2027-07-16', '2027-07-18', persons: 30, rooms: 4)
+            $this->settings(BillingUnit::PER_ITEM_DAY, unitPriceCents: 1500),
+            new PricingRequest('2027-07-16', '2027-07-18', persons: 30, units: $units)
         );
 
-        $this->assertSame(12, $quote->quantity, '4 rooms × 3 days');
-        $this->assertSame(18000, $quote->totalCents);
-        $this->assertSame('4 pièces × 3 jours', $this->baseLine($quote)?->label);
+        $this->assertSame(3 * $units, $quote->quantity);
+        $this->assertSame($total, $quote->totalCents);
+        $this->assertSame($label, $this->baseLine($quote)?->label);
+        $this->assertTrue(BillingUnit::PER_ITEM_DAY->multipliesByUnits());
     }
 
     public function testEveryBillingUnitProducesAQuoteWithoutBlowingUp(): void
@@ -215,7 +222,7 @@ class RentalPricingEngineTest extends TestCase
         foreach (BillingUnit::all() as $unit) {
             $quote = $this->engine->quote(
                 $this->settings($unit, unitPriceCents: 1000),
-                new PricingRequest('2027-07-16', '2027-07-19', persons: 10, units: 2, rooms: 3)
+                new PricingRequest('2027-07-16', '2027-07-19', persons: 10, units: 2)
             );
 
             $this->assertGreaterThan(0, $quote->totalCents, $unit->value . ' should price above zero.');
@@ -234,7 +241,7 @@ class RentalPricingEngineTest extends TestCase
         $this->assertTrue(BillingUnit::PER_PERSON_NIGHT->isNightBased());
         $this->assertFalse(BillingUnit::PER_DAY->isNightBased());
         $this->assertFalse(BillingUnit::PER_PERSON_DAY->isNightBased());
-        $this->assertFalse(BillingUnit::PER_ROOM_DAY->isNightBased());
+        $this->assertFalse(BillingUnit::PER_ITEM_DAY->isNightBased());
     }
 
     public function testEveryBillingUnitExplainsItsCalendarConsequence(): void
@@ -651,15 +658,32 @@ class RentalPricingEngineTest extends TestCase
         $this->assertStringContainsString('dépasse la période', implode(' ', $quote->warnings));
     }
 
-    public function testADateCoveredByNoPeriodWarns(): void
+    public function testADateCoveredByNoPeriodAndByNoPriceWarns(): void
     {
         $high = new PricePeriod(2, 'Haute saison', '2027-07-01', '2027-08-31');
-        $settings = $this->settings(BillingUnit::PER_NIGHT, unitPriceCents: 4000, periods: [$high]);
+        $settings = $this->settings(BillingUnit::PER_NIGHT, unitPriceCents: null, periods: [$high]);
 
         $quote = $this->engine->quote($settings, new PricingRequest('2027-03-05', '2027-03-06'));
 
         $this->assertNull($quote->period);
         $this->assertStringContainsString('Aucune période tarifaire', implode(' ', $quote->warnings));
+    }
+
+    /** Issue #2151: off season, the year's own row (or the default rate) prices the stay — nothing to warn about. */
+    public function testAnOffSeasonPriceIsNotAWarning(): void
+    {
+        $high = new PricePeriod(2, 'Haute saison', '2027-07-01', '2027-08-31');
+        $settings = $this->settings(
+            BillingUnit::PER_NIGHT,
+            unitPriceCents: 4000,
+            periods: [$high],
+            grid: ['0:0' => 2500]
+        );
+
+        $quote = $this->engine->quote($settings, new PricingRequest('2027-03-05', '2027-03-06'));
+
+        $this->assertSame(2500, $quote->totalCents);
+        $this->assertTrue($quote->isComplete(), implode(' | ', $quote->warnings));
     }
 
     public function testOverlappingPeriodsWarnRatherThanBeingResolvedByPrecedence(): void

@@ -22,6 +22,7 @@ use Core\View\EditableContentRepository;
 use Core\View\EditableContentService;
 use Core\View\MonthGrid\DayStateGridBuilder;
 use Core\View\TwigFactory;
+use Modules\Rental\Pricing\BillingUnit;
 use Modules\Rental\Availability\AvailabilityCalculator;
 use Modules\Rental\Availability\BookingConstraints;
 use Modules\Rental\Controller\RentalPublicController;
@@ -51,9 +52,11 @@ final class RentalPublicSelectionTest extends TestCase
     private RentalPublicController $controller;
     private RentalAvailabilityService $availabilityService;
 
+    private \PDO $pdo;
+
     protected function setUp(): void
     {
-        $pdo = DatabaseTestHelper::createTestDatabase();
+        $pdo = $this->pdo = DatabaseTestHelper::createTestDatabase();
         RentalTestHelper::createTables($pdo);
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $settingService = new SettingService(new SettingRepository($pdo));
@@ -212,6 +215,25 @@ final class RentalPublicSelectionTest extends TestCase
             'La durée maximum est de ' . BookingConstraints::MAX_STAY_NIGHTS . ' nuits.',
             $this->body($response)
         );
+    }
+
+    /** Issue #2151: the visitor's estimate bills each item of a countable stock. */
+    #[\PHPUnit\Framework\Attributes\TestWith(['1', '1 pièce × 3 jours', '120,00'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['3', '3 pièces × 3 jours', '360,00'])]
+    public function testTheEstimateBillsTheAskedQuantityPerItemAndDay(string $units, string $label, string $total): void
+    {
+        $this->pdo->prepare('UPDATE rental_assets SET quantity = ?')->execute([8]);
+        (new RentalPricingRepository($this->pdo))->saveAssetPricing(1, BillingUnit::PER_ITEM_DAY, 4000, null, null);
+
+        $body = $this->body($this->page('show', [
+            'arrival' => self::date('+10 days'),
+            'departure' => self::date('+12 days'),
+            'units' => $units,
+            'estimate' => '1',
+        ]));
+
+        $this->assertStringContainsString($label, $body);
+        $this->assertStringContainsString($total, $body);
     }
 
     /** A head count or a quantity beyond any bound reads as none, never as a price that overflows. */

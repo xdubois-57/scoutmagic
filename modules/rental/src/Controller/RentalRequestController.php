@@ -539,7 +539,6 @@ class RentalRequestController extends AbstractController
                     departureDate: $departure,
                     persons: $persons,
                     units: $units,
-                    rooms: 1,
                     renterCategoryId: $categoryId !== '' ? (int) $categoryId : null
                 )
             )

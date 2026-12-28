@@ -667,6 +667,19 @@ class RentalOperationsServiceTest extends TestCase
         $this->assertSame(36000, $quote->totalCents);
     }
 
+    /** Issue #2151: recomputed from the tariff, three items are billed three times. */
+    #[\PHPUnit\Framework\Attributes\TestWith([1, 16000, '1 pièce × 4 jours'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([3, 48000, '3 pièces × 4 jours'])]
+    public function testTheTariffBillsTheBookedQuantityPerItemAndDay(int $units, int $total, string $label): void
+    {
+        $this->pricingService->saveAssetPricing($this->assetId, 'per_room_day', 4000, null, null);
+
+        $quote = $this->service->workingQuote($this->createBooking(units: $units), $this->asset());
+
+        $this->assertSame($total, $quote->totalCents);
+        $this->assertSame($label, $quote->lines[0]->label);
+    }
+
     // ── Internal comments (§6.6) ────────────────────────────────────────
 
     public function testAnInternalCommentIsStoredEncrypted(): void

@@ -12,8 +12,7 @@ paths: /mes-locations/*/reglages
 related: gerer-les-locations, config-locations, locations-conformite, locations-gabarits
 ---
 
-Cinq sections, cinq questions différentes. Chacune se lit d'un coup d'œil,
-et le bouton « Modifier » de la carte ouvre son formulaire.
+Chaque carte se lit d'un coup d'œil ; « Modifier » ouvre son formulaire.
 
 ## Règles de réservation
 
@@ -32,14 +31,18 @@ option.
 
 ## Tarification
 
-Le mode de facturation décide tout le reste. Viennent ensuite le tarif
-par défaut, la grille par période et par catégorie, le minimum facturable
-et les frais. Une case vide de la grille suit le tarif par défaut, en
-gris ; remplie, même à 0, elle a son prix. Deux périodes ne partagent
-jamais un jour.
+Le mode de facturation décide tout le reste. En « Par pièce et par jour »,
+une pièce est un exemplaire du bien — une tente, une chaise — et le prix
+se multiplie par la quantité demandée.
 
-Le simulateur calcule avec **le même moteur** que la page publique et le
-contrat.
+Viennent ensuite le tarif par défaut, la grille par période et par
+catégorie, le minimum facturable et les frais. Une case vide de la grille
+suit le tarif par défaut ; remplie, même à 0, elle a son prix. La ligne
+« Toute l'année » devient « Hors saison » dès qu'une période existe : le
+prix des dates qu'aucune ne couvre, que les cases vides des périodes ne
+reprennent pas. Deux périodes ne partagent jamais un jour.
+
+Le simulateur calcule comme la page publique.
 
 ## Acompte, solde et caution
 
@@ -51,8 +54,7 @@ d'abord un compte et une catégorie, fixés dans « Biens à louer ».
 Finances : le contrat les indique. L'acompte est attendu après le premier
 envoi du contrat ; le solde et la caution, ensemble, avant l'arrivée.
 
-Les conditions de location se trouvent désormais sur la page « Gabarits »,
-avec le contrat et la facture.
+Les conditions de location sont sur la page « Gabarits ».
 
 ## Bailleur
 

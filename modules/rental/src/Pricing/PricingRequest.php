@@ -27,8 +27,7 @@ final class PricingRequest
      * @param int $persons Expected head count. Actual, never pre-raised to a minimum: applying the minimum is the
      *     engine's job and has to stay visible in the result.
      * @param int $units How many items of a countable stock are wanted (three of eight tents). Ignored by the
-     *     person-based and per-room billing units.
-     * @param int $rooms How many rooms are wanted. Only used by BillingUnit::PER_ROOM_DAY.
+     *     person-based billing units. For BillingUnit::PER_ITEM_DAY, this is the number of « pièces ».
      * @param int|null $renterCategoryId Second axis of the price grid; null means "not stated yet", which prices from
      *     the default rate and warns.
      */
@@ -37,7 +36,6 @@ final class PricingRequest
         public readonly string $departureDate,
         public readonly int $persons = 0,
         public readonly int $units = 1,
-        public readonly int $rooms = 1,
         public readonly ?int $renterCategoryId = null
     ) {
     }

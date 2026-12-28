@@ -145,7 +145,26 @@ final class RentalPaymentSettingsTest extends TestCase
         ));
     }
 
-    /** @param array<string, string> $body */
+    /** Issue #2151: the grid dialog shares this controller — an empty field removes its cell, no other. */
+    public function testSavingThePriceGridRemovesOnlyTheCellsSentEmpty(): void
+    {
+        $pricing = new RentalPricingRepository($this->pdo);
+        $pricing->replaceGrid($this->assetId, ['0:0' => 800]);
+        $summer = $pricing->createPeriod($this->assetId, 'Été', '2027-07-01', '2027-08-31', false, 0);
+        $spring = $pricing->createPeriod($this->assetId, 'Printemps', '2027-03-01', '2027-05-31', false, 1);
+        $pricing->replaceGrid($this->assetId, ['0:0' => 800, $spring . ':0' => 500]);
+
+        $response = $this->post($this->controller(false), 'saveGrid', [
+            'grid' => [$summer . ':0' => '12,50', $spring . ':0' => ''],
+        ]);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $grid = $pricing->findGrid($this->assetId);
+        ksort($grid);
+        $this->assertSame(['0:0' => 800, $summer . ':0' => 1250], $grid);
+    }
+
+    /** @param array<string, mixed> $body */
     private function post(RentalPricingController $controller, string $action, array $body): Response
     {
         $body['_csrf_token'] = CsrfGuard::generateToken();

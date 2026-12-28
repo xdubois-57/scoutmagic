@@ -219,9 +219,12 @@ class RentalPricingService
         return $conflicts;
     }
 
+    /** Under the grid's lock, like a category's: see saveGrid(). */
     public function deletePeriod(int $assetId, int $periodId): void
     {
-        $this->pricingRepository->deletePeriod($assetId, $periodId);
+        $this->pricingRepository->withAssetLocked($assetId, function () use ($assetId, $periodId): void {
+            $this->pricingRepository->deletePeriod($assetId, $periodId);
+        });
     }
 
     /**
@@ -244,40 +247,63 @@ class RentalPricingService
 
     public function deleteCategory(int $assetId, int $categoryId): void
     {
-        $this->pricingRepository->deleteCategory($assetId, $categoryId);
+        $this->pricingRepository->withAssetLocked($assetId, function () use ($assetId, $categoryId): void {
+            $this->pricingRepository->deleteCategory($assetId, $categoryId);
+        });
     }
 
     /**
-     * @param array<string, int> $cells Keyed by PricingSettings::gridKey().
+     * Saves the cells a form sent, and only those: a price sets its cell, null
+     * is a cell sent empty and removes it. A cell the form did not send — a
+     * row or a column it does not show, a season added meanwhile — keeps its
+     * price: replacing the grid by what was posted erased the year's prices
+     * the day a first season hid their row (issue #2151).
+     *
+     * @param array<string, int|null> $cells Keyed by PricingSettings::gridKey().
      * @throws RentalException
      */
     public function saveGrid(int $assetId, array $cells): void
     {
         foreach ($cells as $priceCents) {
-            if ($priceCents < 0) {
+            if ($priceCents !== null && $priceCents < 0) {
                 throw new RentalException('Un tarif ne peut pas être négatif.');
             }
         }
 
-        // Only cells whose period and category still exist are kept: a stale
-        // form posting a deleted season's id would otherwise reinsert a row
-        // the foreign key then rejects, failing the whole save.
-        $validPeriodIds = array_map(fn($p) => $p->id, $this->pricingRepository->findPeriods($assetId));
-        $validCategoryIds = array_map(fn($c) => $c->id, $this->pricingRepository->findCategories($assetId));
+        // Locked: the grid is read and written back. Two saves at once must
+        // not each restore what the other changed, and a season or a category
+        // deleted meanwhile must not be written back to (its deletion takes
+        // the same lock).
+        $this->pricingRepository->withAssetLocked($assetId, function () use ($assetId, $cells): void {
+            // A cell whose season or category is gone is dropped: a stale form
+            // posting a deleted season's id would otherwise reinsert a row the
+            // foreign key then rejects, failing the whole save.
+            $periodIds = array_map(fn($p) => $p->id, $this->pricingRepository->findPeriods($assetId));
+            $categoryIds = array_map(fn($c) => $c->id, $this->pricingRepository->findCategories($assetId));
 
-        $kept = [];
-        foreach ($cells as $key => $priceCents) {
-            [$periodId, $categoryId] = array_map('intval', explode(':', (string) $key));
-            if ($periodId !== 0 && !in_array($periodId, $validPeriodIds, true)) {
-                continue;
-            }
-            if ($categoryId !== 0 && !in_array($categoryId, $validCategoryIds, true)) {
-                continue;
-            }
-            $kept[PricingSettings::gridKey($periodId ?: null, $categoryId ?: null)] = $priceCents;
-        }
+            $grid = $this->pricingRepository->findGrid($assetId);
+            foreach ($cells as $key => $priceCents) {
+                if (preg_match('/^(\d+):(\d+)$/', (string) $key, $match) !== 1) {
+                    continue;
+                }
+                [$periodId, $categoryId] = [(int) $match[1], (int) $match[2]];
+                if (
+                    ($periodId !== 0 && !in_array($periodId, $periodIds, true))
+                    || ($categoryId !== 0 && !in_array($categoryId, $categoryIds, true))
+                ) {
+                    continue;
+                }
 
-        $this->pricingRepository->replaceGrid($assetId, $kept);
+                $cell = PricingSettings::gridKey($periodId ?: null, $categoryId ?: null);
+                if ($priceCents === null) {
+                    unset($grid[$cell]);
+                } else {
+                    $grid[$cell] = $priceCents;
+                }
+            }
+
+            $this->pricingRepository->replaceGrid($assetId, $grid);
+        });
     }
 
     /**

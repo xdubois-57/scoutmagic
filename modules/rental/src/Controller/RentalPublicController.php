@@ -549,7 +549,6 @@ class RentalPublicController extends AbstractController
             departureDate: $selection[1],
             persons: $persons,
             units: $units,
-            rooms: 1,
             renterCategoryId: $categoryId !== '' ? (int) $categoryId : null
         );
 

@@ -242,9 +242,10 @@ class RentalPricingRepository
     /**
      * Replaces the whole grid for an asset in one transaction.
      *
-     * Delete-then-insert rather than a per-cell upsert: the configuration
-     * screen posts the entire grid, and a cell the operator cleared has to
-     * disappear rather than keep its old price. Doing it row by row would
+     * Delete-then-insert rather than a per-cell upsert: $cells is the whole
+     * grid to keep (RentalPricingService::saveGrid() merges what a form sent
+     * into what is stored), and a cell the operator cleared has to disappear
+     * rather than keep its old price. Doing it row by row would
      * leave a half-updated grid if anything failed midway — which, for a
      * price list, is worse than not saving at all.
      *
