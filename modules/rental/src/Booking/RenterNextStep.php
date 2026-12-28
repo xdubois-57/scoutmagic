@@ -271,7 +271,7 @@ final class RenterNextStep
     public static function nothingToPay(InvoiceBalance $balance): self
     {
         return new self($balance->announcedCents > 0
-            ? 'Rien à payer : le montant à vous rembourser figure sur votre facture.'
+            ? 'Rien à payer : le bailleur vous remboursera le montant versé en trop.'
             : 'Rien à faire de votre côté : rien ne reste à payer.');
     }
 

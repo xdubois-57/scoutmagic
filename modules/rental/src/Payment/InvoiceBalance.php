@@ -38,9 +38,9 @@ final class InvoiceBalance
      */
     public static function of(array $status, ?Settlement $settlement, ?array $instructions = null): self
     {
-        if (($status['tracked'] ?? false) === true && ($status['available'] ?? false) === true
-            && ($status['enabled'] ?? false) === true
-        ) {
+        // Whether Finance can read the receivable, not whether payments are
+        // still switched on for the asset: money received stays received.
+        if (($status['tracked'] ?? false) === true && ($status['available'] ?? false) === true) {
             $overpaid = (int) ($status['overpaid_cents'] ?? 0);
 
             return new self(
@@ -57,9 +57,27 @@ final class InvoiceBalance
             return new self(max(0, $settlement->balanceCents), $settlement->alreadyPaidCents, $overpaid, $overpaid);
         }
 
-        $remaining = $status['remaining_cents'] ?? $status['total_cents'] ?? null;
+        return new self(self::agreedTotal($status), null, 0, 0);
+    }
 
-        return new self($remaining !== null ? max(0, (int) $remaining) : null, null, 0, 0);
+    /**
+     * What is owed when nothing records what was received: the agreed total,
+     * the security deposit with it. Null when no price says it — an
+     * unreadable receivable answers 0, which is never « paid ».
+     *
+     * @param array<string, mixed> $status
+     */
+    private static function agreedTotal(array $status): ?int
+    {
+        $total = (int) ($status['total_cents'] ?? 0);
+        if ($total > 0) {
+            return $total;
+        }
+        if (isset($status['rental_cents'])) {
+            return (int) $status['rental_cents'] + (int) ($status['security_deposit']['amount_cents'] ?? 0);
+        }
+
+        return null;
     }
 
     /** True only when it is known that nothing is left to pay. */

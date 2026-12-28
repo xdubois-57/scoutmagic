@@ -835,6 +835,22 @@ final class RentalClosureServiceTest extends TestCase
         $this->assertSame(65000, $this->moneyOf($booking)['remaining_cents']);
     }
 
+    public function testASettlementCannotBeValidatedOnceTheBookingWasCancelled(): void
+    {
+        $confirmed = $this->confirmedBooking();
+        $settlement = $this->stay->recordSettlement($this->reload($confirmed->id), $this->assetId, null, [], 1);
+        // The page the manager validates from still shows it confirmed.
+        $this->cancel($confirmed, '2027-03-10 10:00:00');
+
+        try {
+            $this->stay->validateSettlement($confirmed, $settlement->id, 1);
+            $this->fail('the settlement was validated');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('a changé entre-temps', $e->getMessage());
+        }
+        $this->assertNull($this->stay->latestValidatedSettlement($confirmed->id));
+    }
+
     public function testAnOtherStateIsNotJudged(): void
     {
         $booking = $this->confirmedBooking();

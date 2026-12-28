@@ -970,7 +970,7 @@ class RentalDocumentService
         ?string $communication
     ): array {
         $status = $this->payments?->statusFor($booking, $paymentSettings)
-            ?? ['total_cents' => $booking->effectiveTotalCents()];
+            ?? ['rental_cents' => $booking->effectiveTotalCents()];
         $instructions = $this->payments?->paymentInstructions($booking, $paymentSettings, $status);
         $balance = InvoiceBalance::of($status, $settlement, $instructions);
 

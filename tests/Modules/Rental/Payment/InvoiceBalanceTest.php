@@ -26,7 +26,7 @@ class InvoiceBalanceTest extends TestCase
         $this->assertSame(20000, $balance->overpaidCents);
         $this->assertSame(15000, $balance->announcedCents);
         $this->assertStringStartsWith(
-            'Rien à payer : le montant à vous rembourser',
+            'Rien à payer : le bailleur vous remboursera',
             RenterNextStep::payInvoice($balance)->sentence
         );
     }
@@ -44,6 +44,31 @@ class InvoiceBalanceTest extends TestCase
                 RenterNextStep::payInvoice($balance)->sentence
             );
         }
+    }
+
+    public function testMoneyReceivedStaysReceivedOncePaymentsAreSwitchedOff(): void
+    {
+        $status = ['enabled' => false] + $this->tracked(['remaining_cents' => 0, 'received_cents' => 36000]);
+
+        $this->assertTrue(InvoiceBalance::of($status, $this->settlement(36000))->hasNothingToPay());
+    }
+
+    public function testAnUnreadableReceivableIsNotAPaidOne(): void
+    {
+        $balance = InvoiceBalance::of(
+            ['total_cents' => 0, 'remaining_cents' => 0, 'rental_cents' => 36000,
+                'security_deposit' => ['amount_cents' => 50000]],
+            null
+        );
+
+        $this->assertSame(86000, $balance->dueCents);
+    }
+
+    public function testAnUnpricedBookingIsNotAPaidOne(): void
+    {
+        $balance = InvoiceBalance::of(['total_cents' => null, 'remaining_cents' => 0, 'rental_cents' => null], null);
+
+        $this->assertNull($balance->dueCents);
     }
 
     public function testWithoutFinanceTheValidatedSettlementDecides(): void

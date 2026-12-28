@@ -19,6 +19,7 @@ use Core\View\EditableContentRepository;
 use Core\View\EditableContentService;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Document\DocumentType;
+use Modules\Rental\Document\StandardTemplates;
 use Modules\Rental\File\RentalDocumentOwnershipChecker;
 use Modules\Rental\Payment\PaymentSettings;
 use Modules\Rental\Repository\RentalAsset;
@@ -2772,8 +2773,11 @@ class RentalDocumentServiceTest extends TestCase
     // ── What an invoice says of the money (issue #2140) ─────────────────
 
     /** @return array<string, ?string> the values the invoice was rendered from */
-    private function invoiceValues(RentalBooking $booking, ?\Modules\Rental\Stay\Settlement $settlement): array
-    {
+    private function invoiceValues(
+        RentalBooking $booking,
+        ?\Modules\Rental\Stay\Settlement $settlement,
+        bool $defaultTemplate = true
+    ): array {
         $document = $this->service->generate(
             $booking,
             $this->asset(),
@@ -2790,7 +2794,15 @@ class RentalDocumentServiceTest extends TestCase
         );
 
         $snapshot = $this->documentRepository->findSnapshot($document->id);
-        $this->assertStringNotContainsString('annexe', $this->renderedTextOf($document->id));
+        $text = (string) preg_replace('/\s+/u', ' ', $this->renderedTextOf($document->id));
+        $this->assertStringNotContainsString('annexe', $text);
+        // The default template prints the charge lines. Its conclusion is a
+        // justified paragraph the text layer does not give back whole, so
+        // that one is read from the values it was rendered from.
+        if ($defaultTemplate) {
+            $this->assertStringContainsString((string) $snapshot['detail_facture'], $text);
+            $this->assertStringContainsString('{{ conclusion_facture }}', StandardTemplates::invoice());
+        }
 
         return $snapshot;
     }
@@ -2871,7 +2883,7 @@ class RentalDocumentServiceTest extends TestCase
             bookingId: $booking->id
         );
 
-        $values = $this->invoiceValues($booking, $settlement);
+        $values = $this->invoiceValues($booking, $settlement, defaultTemplate: false);
 
         $this->assertSame('439,95 €', $values['prix_total']);
         $this->assertSame('20', $values['participants']);
