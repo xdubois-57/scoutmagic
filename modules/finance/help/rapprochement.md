@@ -25,15 +25,16 @@ d'une créance, ouvrez-le et choisissez « Rattacher à une créance ».
 ## À répartir
 
 Un virement unique qui couvre plusieurs créances du même foyer. Le site
-propose la répartition, vous corrigez puis confirmez. Une ligne refusée
-annule toute la répartition. Si la famille voulait plutôt être remboursée, choisissez « Rembourser
-plutôt » : le surplus passe en trop-perçu à rembourser.
+propose la répartition, vous corrigez puis confirmez. Une ligne refusée,
+ou un montant illisible (« 2450,50 » se lit, pas « 2.450 »),
+annule toute la répartition. Si la famille voulait plutôt être
+remboursée, choisissez « Rembourser plutôt » : le surplus passe en trop-perçu à rembourser.
 
 ## Non imputés
 
 Un crédit dont la **communication structurée valide** ne désigne aucune
 créance, ou une créance créée bien après lui (plus d'un an scout) : il
-n'est alors pas rattaché tout seul. De même pour un virement citant
+n'est pas rattaché tout seul. De même pour un virement citant
 plusieurs créances sans en payer aucune. Deux issues :
 
 - le **rattacher** à une créance, en tapant le nom du membre ;
@@ -46,12 +47,11 @@ plusieurs créances sans en payer aucune. Deux issues :
 Une créance ayant reçu plus que son montant, sans que ce surplus soit
 déjà proposé à la répartition. Deux réponses : le déclarer à rembourser,
 ou l'imputer sur une autre créance du même foyer, souvent la bonne
-réponse : un parent qui arrondit veut payer, pas se faire rembourser
-6,75 €.
+réponse : un parent qui arrondit veut payer.
 
 Une location peut afficher un trop-perçu attendu : depuis la réservation,
 le gestionnaire y a rattaché en entier un virement sans communication,
-celui d'un assureur par exemple, avant le décompte qui facture le dégât.
+celui d'un assureur, avant le décompte qui facture le dégât.
 Attendez ce décompte avant de rembourser.
 
 Pour rembourser, faites le virement depuis la banque **avec la

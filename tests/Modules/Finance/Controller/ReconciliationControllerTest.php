@@ -457,6 +457,90 @@ class ReconciliationControllerTest extends TestCase
         $this->assertSame(0, $this->allocationCount());
     }
 
+    /**
+     * Counted as zero, the unreadable share was dropped while the page
+     * announced the payment had been split (#2152).
+     */
+    public function testOneUnreadableShareStopsTheWholeSplit(): void
+    {
+        $lucie = $this->receivable('Lucie', 4500, '+++123/4567/89012+++');
+        $antoine = $this->receivable('Antoine', 4500, '+++123/4567/89025+++');
+        $transactionId = $this->credit('DUPONT J « cotisation »', 90.00);
+        \Core\Http\FlashMessage::get();
+
+        $this->controller->applySplit(
+            $this->post(['amount' => [(string) $lucie => '45,00', (string) $antoine => '0,005']]),
+            ['transactionId' => (string) $transactionId]
+        );
+
+        $this->assertSame(
+            [
+                'type' => 'error',
+                'message' => 'Le montant « 0,005 » n\'est pas lisible : écrivez-le comme 1234,56.',
+            ],
+            \Core\Http\FlashMessage::get()
+        );
+        $this->assertSame(0, $this->allocationCount());
+    }
+
+    public function testANegativeShareStopsTheWholeSplit(): void
+    {
+        $lucie = $this->receivable('Lucie', 4500, '+++123/4567/89012+++');
+        $antoine = $this->receivable('Antoine', 4500, '+++123/4567/89025+++');
+        $transactionId = $this->credit('DUPONT J « cotisation »', 90.00);
+        \Core\Http\FlashMessage::get();
+
+        $this->controller->applySplit(
+            $this->post(['amount' => [(string) $lucie => '45,00', (string) $antoine => '-5']]),
+            ['transactionId' => (string) $transactionId]
+        );
+
+        $this->assertStringContainsString('négative', (string) (\Core\Http\FlashMessage::get()['message'] ?? ''));
+        $this->assertSame(0, $this->allocationCount());
+    }
+
+    public function testAnAmbiguousAmountAttachesNothing(): void
+    {
+        $lucie = $this->receivable('Lucie', 4500, '+++123/4567/89012+++');
+        $transactionId = $this->credit('DUPONT J « cotisation »', 45.00);
+        \Core\Http\FlashMessage::get();
+
+        $this->controller->attach(
+            $this->post(['receivable_id' => (string) $lucie, 'amount' => '1.045']),
+            ['transactionId' => (string) $transactionId]
+        );
+
+        $this->assertSame(
+            [
+                'type' => 'error',
+                'message' => 'Le montant « 1.045 » peut se lire de deux façons : écrivez 1045 ou 1,05.',
+            ],
+            \Core\Http\FlashMessage::get()
+        );
+        $this->assertSame(0, $this->allocationCount());
+    }
+
+    public function testAnUnreadableAmountMovesNoSurplus(): void
+    {
+        $lucie = $this->receivable('Lucie', 3825, '+++123/4567/89012+++');
+        $antoine = $this->receivable('Antoine', 4500, '+++123/4567/89025+++');
+        $this->credit('Virement arrondi +++123/4567/89012+++', 45.00);
+        $this->allocations->reconcileAccount($this->accountId);
+        \Core\Http\FlashMessage::get();
+
+        $this->controller->resolveOverpayment(
+            $this->post(['action' => 'transfer', 'target_receivable_id' => (string) $antoine, 'amount' => '6 ou 7']),
+            ['receivableId' => (string) $lucie]
+        );
+
+        $this->assertStringContainsString(
+            '« 6 ou 7 » n\'est pas lisible',
+            (string) (\Core\Http\FlashMessage::get()['message'] ?? '')
+        );
+        $this->assertSame(675, $this->settlement($lucie)->amountOverpaidCents);
+        $this->assertSame(0, $this->settlement($antoine)->amountAllocatedCents);
+    }
+
     public function testAttachingMoreThanTheReceivableStillAwaitsIsRefusedAndAttachesNothing(): void
     {
         $lucie = $this->receivable('Lucie', 4500, '+++123/4567/89012+++');

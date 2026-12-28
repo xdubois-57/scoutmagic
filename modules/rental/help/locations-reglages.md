@@ -36,8 +36,10 @@ une pièce est un exemplaire du bien — une tente, une chaise — et le prix
 se multiplie par la quantité demandée.
 
 Viennent ensuite le tarif par défaut, la grille par période et par
-catégorie, le minimum facturable et les frais. Une case vide de la grille
-suit le tarif par défaut ; remplie, même à 0, elle a son prix. La ligne
+catégorie, le minimum facturable et les frais. Écrivez
+« 2450,50 » ; « 2.450 », ambigu, est refusé.
+
+Une case vide de la grille suit le tarif par défaut ; remplie, même à 0, elle a son prix. La ligne
 « Toute l'année » devient « Hors saison » dès qu'une période existe : le
 prix des dates qu'aucune ne couvre, que les cases vides des périodes ne
 reprennent pas. Deux périodes ne partagent jamais un jour.

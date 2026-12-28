@@ -194,7 +194,7 @@ class CampaignImportServiceTest extends TestCase
             ));
             $this->fail('An unreadable amount must refuse the file.');
         } catch (CampaignImportException $e) {
-            $this->assertStringContainsString('Montant illisible', $e->lines[0]['problem']);
+            $this->assertStringContainsString('« à définir » n\'est pas lisible', $e->lines[0]['problem']);
         }
     }
 
@@ -308,28 +308,7 @@ class CampaignImportServiceTest extends TestCase
         $this->assertSame(150000, $result->rows[0]['amount_cents']);
     }
 
-    /**
-     * The thousands rule still holds for what it was written for: a
-     * treasurer who typed « 1.500 » into a text cell meant fifteen
-     * hundred euros.
-     */
-    public function testATextCellKeepsTheThousandsReading(): void
-    {
-        $result = $this->service->read($this->workbook(function (Worksheet $sheet): void {
-            $sheet->setCellValue('A1', 'ID interne');
-            $sheet->setCellValue('B1', 'Montant');
-            $sheet->setCellValue('A2', $this->memberIds['D-100']);
-            $sheet->setCellValueExplicit('B2', '1.500', DataType::TYPE_STRING);
-        }));
-
-        $this->assertSame(150000, $result->rows[0]['amount_cents']);
-    }
-
-    /**
-     * What a text « 31,875 » meant for 31,88 € still reads as thousands —
-     * text cannot say which it was — so the ceiling refuses the line,
-     * names it, and says why, instead of billing 31 875 €.
-     */
+    /** The ceiling refuses the line and names it, whether the cell holds a text or a number. */
     public function testAnAmountAboveTheCeilingIsRefusedWithItsLineNumber(): void
     {
         try {
@@ -339,7 +318,7 @@ class CampaignImportServiceTest extends TestCase
                 $sheet->setCellValue('A2', $this->memberIds['D-100']);
                 $sheet->setCellValueExplicit('B2', '45,00', DataType::TYPE_STRING);
                 $sheet->setCellValue('A3', $this->memberIds['D-200']);
-                $sheet->setCellValueExplicit('B3', '31,875', DataType::TYPE_STRING);
+                $sheet->setCellValueExplicit('B3', '31 875', DataType::TYPE_STRING);
                 $sheet->setCellValue('A4', $this->memberIds['D-300']);
                 $sheet->setCellValueExplicit('B4', 5000.01, DataType::TYPE_NUMERIC);
             }));
@@ -387,43 +366,56 @@ class CampaignImportServiceTest extends TestCase
             'infinity' => [INF, '', null],
             'absurdly large' => [1.0E20, '1E+20', null],
             'a boolean' => [true, 'VRAI', null],
-            'text keeps the text rule' => ['1.500', '1.500', 150000],
+            'a text read two ways' => ['1.500', '1.500', null],
+            'a text amount' => ['1 500,00', '1 500,00', 150000],
             'empty' => [null, '', null],
         ];
     }
 
-    // ── amounts, as Belgian spreadsheets actually write them ────────────
+    // ── numbers and texts in one file (#2152) ───────────────────────────
 
-    /**
-     * @param string $raw
-     * @param ?int $expected
-     */
-    #[\PHPUnit\Framework\Attributes\DataProvider('amountProvider')]
-    public function testAmountsAreReadTheWayASpreadsheetWritesThem(string $raw, ?int $expected): void
+    public function testAFileMixingNumbersAndTextsReadsEachForWhatItIs(): void
     {
-        $this->assertSame($expected, CampaignImportService::parseAmountCents($raw));
+        $result = $this->service->read($this->amounts([
+            'D-100' => [2.45, DataType::TYPE_NUMERIC],
+            'D-200' => ['1 234,50 €', DataType::TYPE_STRING],
+            'D-300' => [31.875, DataType::TYPE_NUMERIC],
+        ]));
+
+        $this->assertSame([245, 123450, 3188], array_column($result->rows, 'amount_cents'));
     }
 
-    /**
-     * @return array<string, array{string, ?int}>
-     */
-    public static function amountProvider(): array
+    public function testTextsThatAreNotOneAmountAreRefusedByLineWithTheirContent(): void
     {
-        return [
-            'comma decimal' => ['38,25', 3825],
-            'dot decimal' => ['38.25', 3825],
-            'with a currency sign' => ['€ 45,00', 4500],
-            'a whole number' => ['45', 4500],
-            'one decimal' => ['45,5', 4550],
-            'a thousands separator' => ['1 234,50', 123450],
-            // Three digits after the last separator is a thousands
-            // separator, not a decimal one: "1.500" is fifteen hundred
-            // euros, not one euro fifty.
-            'a dotted thousand' => ['1.500', 150000],
-            'empty' => ['', null],
-            'words' => ['à définir', null],
-            'more digits than any amount' => ['12345678901234567890', null],
-        ];
+        try {
+            $this->service->read($this->amounts([
+                'D-100' => [45, DataType::TYPE_NUMERIC],
+                'D-200' => ['45 (payé 20)', DataType::TYPE_STRING],
+                'D-300' => ['2.450', DataType::TYPE_STRING],
+            ]));
+            $this->fail('A text that is not one amount must refuse the file.');
+        } catch (CampaignImportException $e) {
+            $this->assertSame([3, 4], array_column($e->lines, 'line'));
+            $this->assertSame([
+                'Le montant « 45 (payé 20) » n\'est pas lisible : écrivez-le comme 1234,56.',
+                'Le montant « 2.450 » peut se lire de deux façons : écrivez 2450 ou 2,45.',
+            ], array_column($e->lines, 'problem'));
+        }
+    }
+
+    /** @param array<string, array{int|float|string, string}> $cells by desk id: a value and its cell type */
+    private function amounts(array $cells): string
+    {
+        return $this->workbook(function (Worksheet $sheet) use ($cells): void {
+            $sheet->setCellValue('A1', 'ID interne');
+            $sheet->setCellValue('B1', 'Montant');
+            $line = 2;
+            foreach ($cells as $deskId => [$value, $type]) {
+                $sheet->setCellValue('A' . $line, $this->memberIds[$deskId]);
+                $sheet->setCellValueExplicit('B' . $line, $value, $type);
+                $line++;
+            }
+        });
     }
 
     // ── helper ──────────────────────────────────────────────────────────

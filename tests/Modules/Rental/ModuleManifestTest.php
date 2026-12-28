@@ -223,10 +223,12 @@ class ModuleManifestTest extends TestCase
      *
      * 1.64.4 bills every item of a stock priced per item and day, and keeps
      * the year's prices when a season is added (#2151).
+     *
+     * 1.64.5 refuses an amount that reads two ways, « 1.250 » (#2152).
      */
     public function testTheVersionIncludesPortableUnicodePdfs(): void
     {
-        $this->assertSame('1.64.4', $this->manifest->version);
+        $this->assertSame('1.64.5', $this->manifest->version);
     }
 
     /**

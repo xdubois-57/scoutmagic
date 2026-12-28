@@ -2167,7 +2167,7 @@ That is the whole model. **There is no rule precedence, no resolution, and no ru
 
 **`PriceQuote` is directly snapshotable**, and carries every fact its lines depend on (period, category, minimum, billing unit) rather than referencing the live configuration. That is what keeps the three amounts the spec warns never to confuse actually distinct: the **estimated** price is recomputed on demand, the **agreed** price is this object serialised at the moment of agreement and never recomputed — changing the asset's rates afterwards must not move it, and cannot, because the snapshot is self-contained — and the **final settlement** is the agreed snapshot plus real meter readings. `PriceLine::$isManual` marks the one line a manager types — the discount (`PriceLine::RULE_DISCOUNT`, §8.53) — and the hand-edited lines snapshots older than #927 still carry; neither is ever recalculated.
 
-Money is in **cents, as integers, everywhere**. Never a `DECIMAL`, never a float. `RentalPricingService::parseAmountToCents()` accepts the French decimal comma an operator actually types — `(float) "2,50"` is `2.0`, a tariff silently entered at a fifth of its value with nothing to notice it by.
+Money is in **cents, as integers, everywhere**. Never a `DECIMAL`, never a float. What an operator types is read by `Core\Money\TypedAmount` (§8.135), never by a cast — `(float) "2,50"` is `2.0`, a tariff silently entered at a fifth of its value with nothing to notice it by.
 
 ### 8.45 Rental availability (`Modules\Rental\Availability`)
 
@@ -8033,6 +8033,15 @@ And the creation calls `$claim->created($id)` **as soon as the object exists**: 
 **Who creates is decided by `UNIQUE (owner_key, action, token)`** on `creation_claims`: the row is inserted before anything is created. An advisory lock on the same three values makes the second request wait for the first — 20 seconds at most — so that it can answer with the object; it also tells a request still running from one whose process died, whose row, still without an object, is then taken over. **One send per person waits at most**, held by a second lock taken without waiting: the public registration form is open to everybody and this runs before its human check, so an open wait would let one visitor hold many PHP processes. A further send, or one past the wait, creates nothing and the page says the first send is still running. A missing or malformed token creates as before. The token is not an authorisation and answers only its owner. An article and its form are written in one transaction for this (`ArticleService::atomically()`): a refused form used to leave its article behind.
 
 **After the back button**, a page sent once keeps its token as long as nothing on it changes; the first change draws another (`form-submit-lock.js`), so the brother registered from the same page is a request of his own. `Core\Creation\Task\PurgeCreationClaimsHandler` drops the rows after 24 hours, every hour. The Discussions keep their own token, stored with the message (§8.40): it has to survive a draft, and to outlive a day.
+
+### 8.135 An amount somebody typed (`Core\Money\TypedAmount`, issue #2152)
+
+**One reading, and an ambiguous amount is refused, never guessed.** « 2.450 » is 2 450 € or 2,45 €, and « 45 (payé 20) » is a sentence; five screens each guessed, and a family saw 4 520 € on its home page. `TypedAmount::cents()` returns the cents or null, and `TypedAmount::refusal()` the French sentence to show, which quotes what was typed and says what to write instead. Any new field where a person types an amount uses both.
+
+- **The sign, zero and the maximum belong to the caller**: a refund, a price and a payment QR do not share them.
+- **An empty field is the caller's too.** `cents('')` is null like an unreadable amount, so a screen where empty means « not set » or zero tests for it first; treating null as zero is how « Paiements à traiter » announced a payment it had not allocated.
+- **A bank's file goes through `bareCents()`**, by way of Finance's `EuroAmount`: the same rule without the spaces and the « € » a machine never writes.
+- **A spreadsheet cell that holds a number is that number**, and never comes here (`CampaignImportService::cellAmountCents()`, #1472).
 
 ## 9. Installation / bootstrap
 

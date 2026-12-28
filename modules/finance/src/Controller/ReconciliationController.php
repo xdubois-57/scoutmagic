@@ -15,6 +15,7 @@ use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Member\MemberService;
+use Core\Money\TypedAmount;
 use Core\Security\AuthSession;
 use Core\Security\Role;
 use Modules\Finance\Api\SepaQrCodeInterface;
@@ -172,18 +173,18 @@ class ReconciliationController extends AbstractController
         }
 
         $submitted = $request->getBody('amount', []);
-        $amounts = [];
-        foreach (is_array($submitted) ? $submitted : [] as $receivableId => $amount) {
-            $cents = self::parseAmountCents(is_scalar($amount) ? (string) $amount : '');
-            if ($cents !== null && $cents > 0) {
-                $amounts[(int) $receivableId] = $cents;
-            }
-        }
-
         $transactionId = (int) ($params['transactionId'] ?? 0);
         $actor = AuthSession::getUserAccountId();
 
         try {
+            $amounts = [];
+            foreach (is_array($submitted) ? $submitted : [] as $receivableId => $amount) {
+                $cents = self::typedCents($amount);
+                if ($cents !== 0) {
+                    $amounts[(int) $receivableId] = $cents;
+                }
+            }
+
             $this->allocations->split($transactionId, $amounts, Role::fromString(AuthSession::getRole()), $actor);
             // One line per share, so every line keeps the shape of a
             // single allocation: one movement, one receivable, one amount.
@@ -218,12 +219,12 @@ class ReconciliationController extends AbstractController
             return $guard;
         }
 
-        $amount = self::parseAmountCents((string) $request->getBody('amount', '')) ?? 0;
         $transactionId = (int) ($params['transactionId'] ?? 0);
         $receivableId = (int) $request->getBody('receivable_id', 0);
         $actor = AuthSession::getUserAccountId();
 
         try {
+            $amount = self::typedCents($request->getBody('amount', ''));
             $this->allocations->allocate(
                 $transactionId,
                 $receivableId,
@@ -308,7 +309,7 @@ class ReconciliationController extends AbstractController
         try {
             if ((string) $request->getBody('action', '') === 'transfer') {
                 $targetId = (int) $request->getBody('target_receivable_id', 0);
-                $amount = self::parseAmountCents((string) $request->getBody('amount', '')) ?? 0;
+                $amount = self::typedCents($request->getBody('amount', ''));
                 $this->allocations->transferOverpayment($receivableId, $targetId, $amount, $role, $actor);
                 // The surplus is drawn from whichever movements named the
                 // first receivable, oldest first: no single movement to name.
@@ -441,12 +442,20 @@ class ReconciliationController extends AbstractController
     }
 
     /**
-     * The same reading as a campaign file's amounts — one rule for
-     * "what a human typed as an amount", not two.
+     * A field left empty is zero. One that cannot be read refuses the whole
+     * gesture: counted as zero, it left the page announcing a payment that
+     * had not been allocated (#2152).
+     *
+     * @throws FinanceException
      */
-    private static function parseAmountCents(string $raw): ?int
+    private static function typedCents(mixed $raw): int
     {
-        return \Modules\Finance\Service\CampaignImportService::parseAmountCents($raw);
+        $raw = is_scalar($raw) ? trim((string) $raw) : '';
+        if ($raw === '') {
+            return 0;
+        }
+
+        return TypedAmount::cents($raw) ?? throw new FinanceException(TypedAmount::refusal($raw));
     }
 
     /**

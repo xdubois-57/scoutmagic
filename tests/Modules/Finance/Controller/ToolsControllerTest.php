@@ -156,9 +156,24 @@ class ToolsControllerTest extends TestCase
     {
         AuthSession::login(1, 'intendant@test.be', 'intendant');
 
-        foreach (['0', '-5', 'gratuit', ''] as $amount) {
+        foreach (['0', '-5', ''] as $amount) {
             $body = $this->postQr(['beneficiary' => 'Unité', 'iban' => 'BE71096123456769', 'amount' => $amount])->getBody();
             $this->assertStringContainsString('Le montant doit être un nombre positif.', $body, "amount: {$amount}");
+        }
+    }
+
+    public function testItRefusesAnAmountItCannotReadAndKeepsWhatWasTyped(): void
+    {
+        AuthSession::login(1, 'intendant@test.be', 'intendant');
+
+        $refusals = ['1.250' => 'écrivez 1250 ou 1,25.', 'gratuit' => '« gratuit » n\'est pas lisible'];
+        foreach ($refusals as $amount => $message) {
+            $body = html_entity_decode($this->postQr([
+                'beneficiary' => 'Unité', 'iban' => 'BE71096123456769', 'amount' => $amount,
+            ])->getBody(), ENT_QUOTES);
+            $this->assertStringContainsString($message, $body);
+            $this->assertStringContainsString('value="' . $amount . '"', $body);
+            $this->assertStringNotContainsString('data:image/png;base64,', $body);
         }
     }
 

@@ -474,6 +474,23 @@ class RentalConfigControllerTest extends TestCase
         $this->assertStringNotContainsString('Tarif manquant', $this->listPage($config));
         // Nothing was granted to get there.
         $this->assertSame([], $this->managerRepository->findAllByAsset($assetId, false));
+
+        // An amount with two readings is refused and changes nothing (#2152).
+        \Core\Http\FlashMessage::get();
+        $body = ['_csrf_token' => CsrfGuard::generateToken(), 'default_unit_price' => '1.250'] + $body;
+        $_POST = $body;
+        $pricing->savePricing(
+            new Request('POST', '/mes-locations/local/reglages/tarif', [], $body, [], []),
+            ['slug' => 'local']
+        );
+        $this->assertSame(
+            [
+                'type' => 'error',
+                'message' => 'Le montant « 1.250 » peut se lire de deux façons : écrivez 1250 ou 1,25.',
+            ],
+            \Core\Http\FlashMessage::get()
+        );
+        $this->assertSame(2500, $pricingService->loadSettings($assetId)->defaultUnitPriceCents);
     }
 
     /**
