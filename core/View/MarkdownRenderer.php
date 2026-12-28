@@ -41,12 +41,11 @@ namespace Core\View;
  * 'links' (bool, default true): off, `[text](url)` renders as « text (url) »
  * with nothing to click — for text a model wrote from strangers' words.
  *
- * The optional $options parameter exists for the contextual help pages
+ * The optional $options parameter first served the contextual help pages
  * (ARCHITECTURE.md §8.64), whose topics are longer documents than release
- * notes. Its defaults reproduce the historical behaviour EXACTLY — every
- * pre-existing caller (MaintenanceController, the `markdown` Twig filter)
- * keeps rendering byte-identical output, pinned by
- * tests/Core/View/MarkdownRendererOptionsTest.php:
+ * notes. Its defaults reproduce the historical behaviour EXACTLY, pinned by
+ * tests/Core/View/MarkdownRendererOptionsTest.php; the release and commit
+ * notes themselves opt into RELEASE_NOTES_OPTIONS (the 'tables' entry):
  *
  * - 'heading_base_level' (int, default 6): the <hN> a single-# heading
  *   maps to; each extra # goes one level deeper, capped at <h6>. The
