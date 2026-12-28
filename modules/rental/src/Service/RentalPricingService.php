@@ -219,9 +219,12 @@ class RentalPricingService
         return $conflicts;
     }
 
+    /** Under the grid's lock, like a category's: see saveGrid(). */
     public function deletePeriod(int $assetId, int $periodId): void
     {
-        $this->pricingRepository->deletePeriod($assetId, $periodId);
+        $this->pricingRepository->withAssetLocked($assetId, function () use ($assetId, $periodId): void {
+            $this->pricingRepository->deletePeriod($assetId, $periodId);
+        });
     }
 
     /**
@@ -244,7 +247,9 @@ class RentalPricingService
 
     public function deleteCategory(int $assetId, int $categoryId): void
     {
-        $this->pricingRepository->deleteCategory($assetId, $categoryId);
+        $this->pricingRepository->withAssetLocked($assetId, function () use ($assetId, $categoryId): void {
+            $this->pricingRepository->deleteCategory($assetId, $categoryId);
+        });
     }
 
     /**
@@ -265,8 +270,10 @@ class RentalPricingService
             }
         }
 
-        // Locked: the grid is read and written back, and two saves at once
-        // must not each restore what the other changed.
+        // Locked: the grid is read and written back. Two saves at once must
+        // not each restore what the other changed, and a season or a category
+        // deleted meanwhile must not be written back to (its deletion takes
+        // the same lock).
         $this->pricingRepository->withAssetLocked($assetId, function () use ($assetId, $cells): void {
             // A cell whose season or category is gone is dropped: a stale form
             // posting a deleted season's id would otherwise reinsert a row the

@@ -552,12 +552,14 @@ class RentalRequestControllerTest extends TestCase
     public function testARequestIsPricedForTheQuantityAsked(string $units, int $items): void
     {
         $assetId = $this->createAsset();
-        $this->pdo->exec('UPDATE rental_assets SET quantity = 8');
+        $this->pdo->prepare('UPDATE rental_assets SET quantity = ?')->execute([8]);
         $this->pricingService->saveAssetPricing($assetId, 'per_room_day', 4000, null, null);
 
         $this->assertSame(302, $this->submit($this->validBody(['units' => $units]))->getStatusCode());
 
-        $id = (int) $this->pdo->query('SELECT id FROM rental_bookings')->fetchColumn();
+        $select = $this->pdo->prepare('SELECT id FROM rental_bookings');
+        $select->execute();
+        $id = (int) $select->fetchColumn();
         $booking = $this->bookingRepository->findById($id) ?? self::fail('no booking');
         $line = $booking->effectivePrice()?->lines[0] ?? self::fail('no price');
         $days = 1 + (int) (new \DateTimeImmutable($booking->arrivalDate))

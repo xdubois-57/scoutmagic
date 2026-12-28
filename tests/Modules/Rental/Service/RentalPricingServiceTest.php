@@ -285,6 +285,49 @@ class RentalPricingServiceTest extends TestCase
         $this->assertCount(1, $settings->priceGridCents);
     }
 
+    /**
+     * The grid save reads the stored cells and writes them back: a season or a
+     * category deleted between the two would fail the whole save on its
+     * foreign key, so both deletions take the same lock.
+     */
+    public function testDeletingASeasonOrACategoryTakesTheGridsLock(): void
+    {
+        $spy = new class ($this->pdo) extends RentalPricingRepository {
+            public int $depth = 0;
+            /** @var list<string> */
+            public array $deletedUnderTheLock = [];
+
+            public function withAssetLocked(int $assetId, callable $work): mixed
+            {
+                $this->depth++;
+                try {
+                    return parent::withAssetLocked($assetId, $work);
+                } finally {
+                    $this->depth--;
+                }
+            }
+
+            public function deletePeriod(int $assetId, int $periodId): void
+            {
+                $this->deletedUnderTheLock[] = $this->depth > 0 ? 'period' : 'period outside';
+                parent::deletePeriod($assetId, $periodId);
+            }
+
+            public function deleteCategory(int $assetId, int $categoryId): void
+            {
+                $this->deletedUnderTheLock[] = $this->depth > 0 ? 'category' : 'category outside';
+                parent::deleteCategory($assetId, $categoryId);
+            }
+        };
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        $service = new RentalPricingService($spy, new RentalPricingEngine(), $journal);
+
+        $service->deletePeriod($this->assetId, 1);
+        $service->deleteCategory($this->assetId, 1);
+
+        $this->assertSame(['period', 'category'], $spy->deletedUnderTheLock);
+    }
+
     public function testDeletingAPeriodTakesItsGridCellsWithIt(): void
     {
         $period = $this->service->addPeriod($this->assetId, 'P', '2027-01-01', '2027-12-31', false);

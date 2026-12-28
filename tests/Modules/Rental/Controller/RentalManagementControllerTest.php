@@ -10804,7 +10804,7 @@ class RentalManagementControllerTest extends TestCase
         $this->pricingService->saveAssetPricing($this->assetId, 'per_room_day', 4000, null, null);
         $this->assertStringNotContainsString('name="sim_units"', $this->settingsPage());
 
-        $this->pdo->exec('UPDATE rental_assets SET quantity = 8');
+        $this->pdo->prepare('UPDATE rental_assets SET quantity = ?')->execute([8]);
 
         $this->assertStringContainsString('name="sim_units"', $this->settingsPage());
     }

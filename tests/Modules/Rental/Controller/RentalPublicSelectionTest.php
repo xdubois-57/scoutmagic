@@ -222,7 +222,7 @@ final class RentalPublicSelectionTest extends TestCase
     #[\PHPUnit\Framework\Attributes\TestWith(['3', '3 pièces × 3 jours', '360,00'])]
     public function testTheEstimateBillsTheAskedQuantityPerItemAndDay(string $units, string $label, string $total): void
     {
-        $this->pdo->exec('UPDATE rental_assets SET quantity = 8');
+        $this->pdo->prepare('UPDATE rental_assets SET quantity = ?')->execute([8]);
         (new RentalPricingRepository($this->pdo))->saveAssetPricing(1, BillingUnit::PER_ITEM_DAY, 4000, null, null);
 
         $body = $this->body($this->page('show', [
