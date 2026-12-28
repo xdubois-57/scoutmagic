@@ -436,8 +436,10 @@ class ForecastServiceTest extends TestCase
                 'branch_sort_order' => 20,
                 'year_in_branch' => 1,
                 'capacity' => 10,
+                'birth_year' => 2018,
                 'projected' => 3,
                 'accepted' => 2,
+                'occupied' => 5,
                 'remaining' => 5,
                 'level' => 'yes',
             ],
@@ -447,8 +449,10 @@ class ForecastServiceTest extends TestCase
                 'branch_sort_order' => 20,
                 'year_in_branch' => 2,
                 'capacity' => 10,
+                'birth_year' => 2018,
                 'projected' => 8,
                 'accepted' => 1,
+                'occupied' => 9,
                 'remaining' => 1,
                 'level' => 'no',
             ],
@@ -458,8 +462,10 @@ class ForecastServiceTest extends TestCase
                 'branch_sort_order' => 30,
                 'year_in_branch' => 1,
                 'capacity' => 8,
+                'birth_year' => 2018,
                 'projected' => 8,
                 'accepted' => 2,
+                'occupied' => 10,
                 'remaining' => -2,
                 'level' => 'no',
             ],
@@ -471,11 +477,17 @@ class ForecastServiceTest extends TestCase
         $this->assertSame('Louveteaux', $grouped[0]['label']);
         $this->assertCount(2, $grouped[0]['rows']);
         $this->assertSame(
-            ['year_in_branch' => 1, 'capacity' => 10, 'remaining' => 5, 'level' => 'yes'],
+            [
+                'year_in_branch' => 1, 'birth_year' => 2018, 'capacity' => 10,
+                'occupied' => 5, 'remaining' => 5, 'level' => 'yes',
+            ],
             $grouped[0]['rows'][0]
         );
         $this->assertSame(
-            ['year_in_branch' => 2, 'capacity' => 10, 'remaining' => 1, 'level' => 'no'],
+            [
+                'year_in_branch' => 2, 'birth_year' => 2018, 'capacity' => 10,
+                'occupied' => 9, 'remaining' => 1, 'level' => 'no',
+            ],
             $grouped[0]['rows'][1]
         );
 
@@ -493,8 +505,10 @@ class ForecastServiceTest extends TestCase
                 'branch_sort_order' => 20,
                 'year_in_branch' => 1,
                 'capacity' => 10,
+                'birth_year' => 2018,
                 'projected' => 3,
                 'accepted' => 2,
+                'occupied' => 5,
                 'remaining' => 5,
                 'level' => 'yes',
             ],
@@ -503,6 +517,32 @@ class ForecastServiceTest extends TestCase
         $grouped = $this->service->groupCapacityByBranch($rows);
 
         $this->assertSame(\Core\Member\MemberYearService::colorForBranchSortOrder(20), $grouped[0]['color']);
+    }
+
+    /**
+     * @return array<string, array{list<array{capacity: ?int, occupied: int}>, int, list<int>}>
+     */
+    public static function capacityScales(): array
+    {
+        $row = static fn(?int $capacity, int $occupied): array => ['capacity' => $capacity, 'occupied' => $occupied];
+
+        return [
+            'headcount above every capacity' => [[$row(28, 31), $row(30, 1)], 35, [0, 10, 20, 30]],
+            'capacity above every headcount' => [[$row(30, 4), $row(null, 2)], 35, [0, 10, 20, 30]],
+            'everything at zero' => [[$row(0, 0), $row(null, 0)], 5, [0, 2, 4]],
+            'no slot at all' => [[], 5, [0, 2, 4]],
+            'a large unit' => [[$row(120, 96)], 125, [0, 50, 100]],
+        ];
+    }
+
+    /**
+     * @param list<array{capacity: ?int, occupied: int}> $rows
+     * @param list<int> $ticks
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('capacityScales')]
+    public function testCapacityScaleStaysAboveEveryFigure(array $rows, int $max, array $ticks): void
+    {
+        $this->assertSame(['max' => $max, 'ticks' => $ticks], $this->service->capacityScale($rows));
     }
 
     public function testGroupCapacityByBranchReturnsEmptyForEmptyInput(): void
