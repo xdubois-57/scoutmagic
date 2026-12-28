@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Réponses manuelles et redirections</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<!-- The site's own Bootstrap and icons, from this checkout: open this file from the repository. -->
+<link rel="stylesheet" href="../../../public/assets/vendor/bootstrap/css/bootstrap.min.css">
+<link rel="stylesheet" href="../../../public/assets/vendor/bootstrap-icons/bootstrap-icons.min.css">
+<style>
+/* Mockup chrome only: control bar, phone frame, annotation boxes, inline dialogs. Everything inside .frame is plain Bootstrap 5, as on the site. */
+:root{--mk-bg:#eef0f4;--mk-bar:#f8f9fb;--mk-line:#cfd5df;--mk-note:#fff8e1;--mk-note-line:#e0c26a;--mk-note-fg:#5c4710;--mk-accent:#2f5bd3;--mk-accent-fg:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--mk-bg:#101216;--mk-bar:#1a1d23;--mk-line:#3a3f4a;--mk-note:#2d2612;--mk-note-line:#7a6326;--mk-note-fg:#f0d99a;--mk-accent:#7196f3;--mk-accent-fg:#0e1220;color-scheme:dark}}
+:root[data-theme="dark"]{--mk-bg:#101216;--mk-bar:#1a1d23;--mk-line:#3a3f4a;--mk-note:#2d2612;--mk-note-line:#7a6326;--mk-note-fg:#f0d99a;--mk-accent:#7196f3;--mk-accent-fg:#0e1220;color-scheme:dark}
+body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px}
+.mk-bar{max-width:1080px;margin:0 auto 12px;background:var(--mk-bar);border:1px dashed var(--mk-line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:13px}
+.mk-row{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.mk-lbl{font-weight:700;text-transform:uppercase;letter-spacing:.06em;font-size:11px;opacity:.7;min-width:62px}
+.mk-seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--mk-line);border-radius:6px;overflow:hidden}
+.mk-seg button{border:0;background:transparent;color:inherit;padding:4px 10px;font-size:13px}
+.mk-seg button[aria-pressed="true"]{background:var(--mk-accent);color:var(--mk-accent-fg)}
+.frame{max-width:1080px;margin:0 auto;border:1px solid var(--mk-line);border-radius:10px;overflow:hidden;position:relative;min-height:560px}
+.frame.phone{max-width:390px}
+.frame.phone [class*="col-md-"],.frame.phone [class*="col-sm-"],.frame.phone [class*="col-lg-"]{flex:0 0 100%;max-width:100%}
+.mk-note{background:var(--mk-note);border:1px dashed var(--mk-note-line);color:var(--mk-note-fg);border-radius:8px;padding:8px 10px;font-size:13px}
+.mk-note b{font-weight:700}
+.mk-note ul{margin:4px 0 0;padding-left:18px}
+.tabs-scroll{overflow-x:auto;white-space:nowrap}
+.tabs-scroll .nav{flex-wrap:nowrap}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em;overflow-wrap:anywhere}
+.table-wrap{overflow-x:auto}
+.mk-modal-back{position:absolute;inset:0;background:rgb(0 0 0 / .45);z-index:20;display:flex;align-items:flex-start;justify-content:center;padding:24px 16px;overflow:auto}
+.mk-modal-back .modal-content{max-width:680px;width:100%}
+.mk-modal-back .modal-header,.mk-modal-back .modal-body,.mk-modal-back .modal-footer{padding:1rem}
+.mk-modal-back .modal-header{border-bottom:1px solid var(--bs-border-color)}
+.mk-modal-back .modal-footer{border-top:1px solid var(--bs-border-color);gap:.5rem}
+.mk-modal-back .modal-footer>*{margin:0}
+.frame.phone .mk-modal-back{padding:0}
+.frame.phone .mk-modal-back .modal-content{border-radius:0;max-width:none;min-height:100%}
+.ogm-input{max-width:15rem}
+.prefix{max-width:100%}
+</style>
+
+</head>
+<body>
+<div class="mk-bar" role="group" aria-label="Commandes de la maquette">
+  <div class="mk-row"><span class="mk-lbl">Écran</span>
+    <span class="mk-seg" id="seg-screen">
+      <button type="button" data-v="responses" aria-pressed="true">Actualités — ajouter une réponse</button>
+      <button type="button" data-v="redirects" aria-pressed="false">Configuration — redirections d'URL</button>
+    </span></div>
+  <div class="mk-row" data-for="responses"><span class="mk-lbl">Formulaire</span>
+    <span class="mk-seg" id="seg-form">
+      <button type="button" data-v="public" aria-pressed="true">Public, payant</button>
+      <button type="button" data-v="identified" aria-pressed="false">Identifié, payant</button>
+      <button type="button" data-v="free" aria-pressed="false">Gratuit</button>
+    </span></div>
+  <div class="mk-row" data-for="responses"><span class="mk-lbl">OGM saisie</span>
+    <span class="mk-seg" id="seg-ogm">
+      <button type="button" data-v="found" aria-pressed="true">Libre, paiements trouvés</button>
+      <button type="button" data-v="none" aria-pressed="false">Libre, aucun paiement</button>
+      <button type="button" data-v="taken" aria-pressed="false">Déjà attribuée</button>
+      <button type="button" data-v="invalid" aria-pressed="false">Invalide</button>
+    </span></div>
+  <div class="mk-row" data-for="redirects" hidden><span class="mk-lbl">Saisie</span>
+    <span class="mk-seg" id="seg-rule">
+      <button type="button" data-v="ok" aria-pressed="true">Valide</button>
+      <button type="button" data-v="reserved" aria-pressed="false">Chemin réservé</button>
+      <button type="button" data-v="overlap" aria-pressed="false">Chevauchement</button>
+      <button type="button" data-v="external" aria-pressed="false">Autre domaine</button>
+    </span></div>
+  <div class="mk-row"><span class="mk-lbl">Largeur</span>
+    <span class="mk-seg" id="seg-width">
+      <button type="button" data-v="desk" aria-pressed="true">Ordinateur</button>
+      <button type="button" data-v="phone" aria-pressed="false">Téléphone</button>
+    </span>
+    <span class="mk-lbl" style="min-width:0;margin-left:8px">Notes</span>
+    <span class="mk-seg" id="seg-notes">
+      <button type="button" data-v="on" aria-pressed="true">Visibles</button>
+      <button type="button" data-v="off" aria-pressed="false">Masquées</button>
+    </span></div>
+</div>
+
+<div class="frame bg-body" id="frame">
+
+  <!-- ================= RÉPONSES ================= -->
+  <section data-screen="responses">
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small text-truncate"><strong>25 SV</strong> <span class="text-body-secondary">Actualités › Souper de la Saint-Nicolas › Réponses</span></div>
+    <div class="px-3 pt-3">
+      <h1 class="h4 mb-3">Réponses — Souper de la Saint-Nicolas</h1>
+      <div class="tabs-scroll border-bottom"><ul class="nav nav-underline small">
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Édition</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Aperçu</a></li>
+        <li class="nav-item"><a class="nav-link active" href="#" aria-current="page">Réponses</a></li>
+        <li class="nav-item"><a class="nav-link" href="#" tabindex="-1">Finance</a></li>
+      </ul></div>
+    </div>
+    <div class="p-3 d-flex flex-column gap-3">
+      <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2">
+        <p class="text-body-secondary small mb-0">Chef d'Unité : peut toujours modifier. Répondant identifié : peut modifier tant que le formulaire est ouvert.</p>
+        <div class="d-flex flex-column flex-sm-row flex-sm-wrap gap-2 text-nowrap">
+          <button type="button" class="btn btn-sm btn-outline-primary" data-open="dlg-response"><i class="bi bi-plus-lg" aria-hidden="true"></i> Ajouter une réponse</button>
+          <a href="#" class="btn btn-sm btn-outline-primary" tabindex="-1"><i class="bi bi-file-earmark-spreadsheet" aria-hidden="true"></i> Exporter (37)</a>
+          <a href="#" class="btn btn-sm btn-outline-primary" tabindex="-1"><i class="bi bi-envelope-paper" aria-hidden="true"></i> Écrire (37)</a>
+        </div>
+      </div>
+      <div class="table-wrap"><table class="table table-sm small align-middle">
+        <thead><tr><th>Répondant</th><th>Repas</th><th>Total</th><th>Paiement</th><th>Date</th></tr></thead>
+        <tbody>
+          <tr><td>Famille Dupont</td><td>4</td><td>60,00 €</td><td><span class="badge text-bg-success">Payé</span></td><td>02/12/2026</td></tr>
+          <tr><td>Famille Lambert <span class="badge bg-body-tertiary text-body-secondary border">Ajoutée à la main</span></td><td>3</td><td>45,00 €</td><td><span class="badge text-bg-success">Payé</span></td><td>28/12/2026</td></tr>
+          <tr><td>Famille Martin</td><td>2</td><td class="text-nowrap">30,00 €</td><td><span class="badge text-bg-warning">En attente</span></td><td>05/12/2026</td></tr>
+        </tbody>
+      </table></div>
+      <div class="mk-note" data-note>
+        <b>Bouton « Ajouter une réponse »</b> : visible pour le superadmin seulement (refusé côté serveur pour tout autre rôle). Possible même formulaire fermé ou échu, jamais sur un formulaire importé de l'ancien site. La réponse ajoutée compte partout comme les autres (listes, exports, compteurs, capacité) ; la gestion la montre « Ajoutée à la main ».
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= REDIRECTIONS ================= -->
+  <section data-screen="redirects" hidden>
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small text-truncate"><strong>25 SV</strong> <span class="text-body-secondary">Configuration › Redirections d'URL</span></div>
+    <div class="p-3 d-flex flex-column gap-3">
+      <div>
+        <h1 class="h4 mb-1">Redirections d'URL</h1>
+        <p class="text-body-secondary mb-0">Pour qu'un ancien lien vers ce site mène à la bonne page. Une page du site l'emporte toujours sur une redirection.</p>
+      </div>
+      <div><button type="button" class="btn btn-sm btn-primary" data-open="dlg-rule"><i class="bi bi-plus-lg" aria-hidden="true"></i> Ajouter une redirection</button></div>
+      <div class="table-wrap"><table class="table table-sm align-middle small mb-0">
+        <thead><tr><th>Ancienne adresse</th><th>Destination</th><th>État</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="mono">/v4/nouvelles.php<span class="text-body-secondary">?uuid=ce3c3f4b665dea81bde28eafa4ee65</span></td>
+            <td class="mono">/news/128</td>
+            <td><span class="badge text-bg-success">Active</span><div class="text-body-secondary">utilisée 14 fois, la dernière le 28/12</div></td>
+            <td class="text-nowrap">
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-open="dlg-rule" title="Modifier" aria-label="Modifier la redirection de /v4/nouvelles.php"><i class="bi bi-pencil" aria-hidden="true"></i></button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" title="Désactiver" aria-label="Désactiver la redirection de /v4/nouvelles.php"><i class="bi bi-pause" aria-hidden="true"></i></button>
+              <button type="button" class="btn btn-sm btn-outline-danger" title="Supprimer" aria-label="Supprimer la redirection de /v4/nouvelles.php"><i class="bi bi-trash" aria-hidden="true"></i></button>
+            </td>
+          </tr>
+          <tr>
+            <td class="mono">/v4/nouvelles.php<span class="text-body-secondary">?uuid=9a01f2d7c4b8e3a5f6d0c1b2a3e4f5</span></td>
+            <td class="mono">/news/131</td>
+            <td><span class="badge bg-body-tertiary text-body-secondary border">Inactive</span></td>
+            <td class="text-nowrap">
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-open="dlg-rule" title="Modifier" aria-label="Modifier la redirection"><i class="bi bi-pencil" aria-hidden="true"></i></button>
+              <button type="button" class="btn btn-sm btn-outline-success" title="Activer" aria-label="Activer la redirection"><i class="bi bi-play" aria-hidden="true"></i></button>
+              <button type="button" class="btn btn-sm btn-outline-danger" title="Supprimer" aria-label="Supprimer la redirection"><i class="bi bi-trash" aria-hidden="true"></i></button>
+            </td>
+          </tr>
+          <tr>
+            <td class="mono">/camps</td>
+            <td class="mono">/news/97</td>
+            <td><span class="badge text-bg-warning">Conflit</span><div class="text-body-secondary">Une page du site occupe maintenant cette adresse (module Camps) : elle l'emporte.</div></td>
+            <td class="text-nowrap">
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-open="dlg-rule" title="Modifier" aria-label="Modifier la redirection de /camps"><i class="bi bi-pencil" aria-hidden="true"></i></button>
+              <button type="button" class="btn btn-sm btn-outline-danger" title="Supprimer" aria-label="Supprimer la redirection de /camps"><i class="bi bi-trash" aria-hidden="true"></i></button>
+            </td>
+          </tr>
+        </tbody>
+      </table></div>
+      <div class="mk-note" data-note>
+        <b>Redirections.</b>
+        <ul>
+          <li>Superadmin seulement. Même domaine que le site uniquement ; correspondance exacte du chemin, les paramètres configurés doivent être présents et égaux, les autres sont ignorés et jamais transmis (le <span class="mono">xsrf_token</span> des anciens liens disparaît).</li>
+          <li>Consultée en dernier recours, quand aucune route du site ne répond : même une règle en base ne peut masquer une page. Une règle que recouvre plus tard une page passe « Conflit », sans rien bloquer.</li>
+          <li>GET et HEAD seulement, réponse 302, sans cache durable.</li>
+          <li>« Utilisée 14 fois » : un simple compteur, sans adresse ni visiteur — utile pour savoir quand on peut supprimer une règle.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== dialog: add response ===== -->
+  <div class="mk-modal-back" id="dlg-response" hidden>
+    <div class="modal-content bg-body shadow" role="dialog" aria-modal="true" aria-labelledby="dr-title">
+      <div class="modal-header"><h2 class="h5 modal-title" id="dr-title">Ajouter une réponse</h2>
+        <button type="button" class="btn-close" aria-label="Fermer" data-close></button></div>
+      <div class="modal-body d-flex flex-column gap-3">
+        <p class="small text-body-secondary mb-0">Encodée au nom d'un répondant : les mêmes champs, contrôles et calculs qu'une réponse en ligne.</p>
+
+        <div data-form="identified">
+          <label class="form-label" for="dr-account">Compte du répondant</label>
+          <input class="form-control" id="dr-account" value="Claire Lambert — claire.lambert@example.be" aria-describedby="dr-account-help">
+          <p class="form-text mb-0" id="dr-account-help">Formulaire réservé aux personnes connectées : la réponse est rattachée à ce compte, qui ne peut répondre qu'une fois.</p>
+        </div>
+        <div class="row g-2" data-form="public free">
+          <div class="col-12 col-md-6"><label class="form-label" for="dr-name">Nom du répondant</label><input class="form-control" id="dr-name" value="Famille Lambert"></div>
+          <div class="col-12 col-md-6"><label class="form-label" for="dr-email">Adresse e-mail</label><input class="form-control" id="dr-email" type="email" value="claire.lambert@example.be"></div>
+        </div>
+
+        <div class="row g-2">
+          <div class="col-12 col-md-6"><label class="form-label" for="dr-child">Nom de l'animé</label><input class="form-control" id="dr-child" value="Léon Lambert"></div>
+          <div class="col-12 col-md-6"><label class="form-label" for="dr-section">Section</label><select class="form-select" id="dr-section"><option>Louveteaux</option><option>Baladins</option><option>Éclaireurs</option></select></div>
+          <div class="col-12 col-md-6"><label class="form-label" for="dr-meals">Repas (15,00 € par repas)</label><input class="form-control" id="dr-meals" type="number" value="3" min="0" aria-describedby="dr-meals-help"><p class="form-text mb-0" id="dr-meals-help">Encore 12 places.</p></div>
+        </div>
+
+        <div class="border rounded p-3" data-form="public identified">
+          <div class="d-flex justify-content-between flex-wrap gap-2 mb-2"><h3 class="h6 mb-0">Paiement</h3><strong>Total : 45,00 €</strong></div>
+          <div class="form-check"><input class="form-check-input" type="radio" name="ogm-mode" id="ogm-gen" value="gen"><label class="form-check-label" for="ogm-gen">Générer une communication structurée</label></div>
+          <div class="form-check mb-2"><input class="form-check-input" type="radio" name="ogm-mode" id="ogm-own" value="own" checked><label class="form-check-label" for="ogm-own">Utiliser une communication déjà donnée à la famille</label></div>
+
+          <div data-ogm-own>
+            <label class="form-label small mb-1" for="dr-ogm">Communication structurée</label>
+            <div class="d-flex gap-2 flex-wrap align-items-start">
+              <input class="form-control mono ogm-input" id="dr-ogm" value="+++090/9337/55493+++" aria-describedby="dr-ogm-state">
+              <button type="button" class="btn btn-outline-secondary">Vérifier</button>
+            </div>
+
+            <div id="dr-ogm-state" aria-live="polite" class="mt-2">
+              <div data-ogm="invalid" class="text-danger small"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>Cette communication n'est pas valide : ses deux derniers chiffres ne correspondent pas aux dix premiers. Vérifiez-la sur le document donné à la famille.</div>
+              <div data-ogm="taken" class="text-danger small"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>Cette communication a déjà été attribuée par ce site à une autre demande de paiement : elle ne peut pas servir deux fois.</div>
+              <div data-ogm="none" class="small"><i class="bi bi-check-circle-fill text-success me-1" aria-hidden="true"></i>Communication valide et libre. Aucun virement ne la porte encore dans les extraits importés : les prochains seront rapprochés automatiquement.</div>
+              <div data-ogm="found">
+                <p class="small mb-2"><i class="bi bi-check-circle-fill text-success me-1" aria-hidden="true"></i>Communication valide et libre. Ces mouvements la portent déjà ; cochez ceux qui paient cette réponse :</p>
+                <div class="table-wrap"><table class="table table-sm small align-middle mb-2">
+                  <thead><tr><th><span class="visually-hidden">Rattacher</span></th><th>Date</th><th>Montant</th><th>Compte</th><th>État</th></tr></thead>
+                  <tbody>
+                    <tr><td><input class="form-check-input" type="checkbox" checked data-cents="3000" aria-label="Rattacher le virement du 14/11/2024"></td><td>14/11/2024</td><td class="text-nowrap">30,00 €</td><td>Compte de l'unité</td><td>Non imputé</td></tr>
+                    <tr><td><input class="form-check-input" type="checkbox" checked data-cents="1500" aria-label="Rattacher le virement du 20/11/2024"></td><td>20/11/2024</td><td class="text-nowrap">15,00 €</td><td>Compte de l'unité</td><td>Non imputé</td></tr>
+                    <tr class="text-body-secondary"><td><input class="form-check-input" type="checkbox" disabled aria-label="Non rattachable"></td><td>21/11/2024</td><td class="text-nowrap">15,00 €</td><td>Compte des Louveteaux</td><td>Autre compte : à transférer d'abord (« Mauvais compte »)</td></tr>
+                    <tr class="text-body-secondary"><td><input class="form-check-input" type="checkbox" disabled aria-label="Non rattachable"></td><td>02/12/2024</td><td class="text-nowrap">−15,00 €</td><td>Compte de l'unité</td><td>Débit : jamais un paiement</td></tr>
+                  </tbody>
+                </table></div>
+                <p class="small mb-0" data-summary aria-live="polite"><strong>45,00 € rattachés sur 45,00 € dus</strong> : la réponse sera payée.</p>
+                <p class="form-text mb-0">Un virement décoché ne sera jamais imputé à cette réponse, même par le rapprochement automatique.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="text-body-secondary small" data-form="free">Formulaire gratuit : aucune demande de paiement, aucune communication.</div>
+
+        <div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" id="dr-mail"><label class="form-check-label" for="dr-mail">Envoyer un e-mail de confirmation au répondant</label></div>
+          <p class="form-text mb-0">Décochée : rien ne part. Un billet éventuel est tout de même créé, et visible dans la gestion des réponses.</p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-close>Annuler</button>
+        <button type="button" class="btn btn-primary" data-save>Enregistrer la réponse</button>
+      </div>
+      <div class="px-3 pb-3" data-note>
+        <div class="mk-note">
+          <b>Communication imposée.</b>
+          <ul>
+            <li>« Vérifier » (et la sortie du champ) contrôle le modulo 97, la normalise et cherche dans <b>tout l'historique bancaire importé</b>, sans limite d'ancienneté : une seule lecture indexée.</li>
+            <li>Refus si invalide ou déjà attribuée par ce site, même à une demande supprimée. Une communication vue seulement en banque reste utilisable.</li>
+            <li>À l'enregistrement : tout est revérifié ; la réponse, la créance avec cette communication et les rattachements cochés s'écrivent ensemble ou pas du tout. En cas de changement entre-temps, la fenêtre reste ouverte avec un message, et la saisie est conservée.</li>
+            <li>Les rattachements passent par le rattachement explicite des trésoriers : la limite automatique de #2019 ne change pas.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== dialog: redirect rule ===== -->
+  <div class="mk-modal-back" id="dlg-rule" hidden>
+    <div class="modal-content bg-body shadow" role="dialog" aria-modal="true" aria-labelledby="rr-title">
+      <div class="modal-header"><h2 class="h5 modal-title" id="rr-title">Redirection</h2>
+        <button type="button" class="btn-close" aria-label="Fermer" data-close></button></div>
+      <div class="modal-body d-flex flex-column gap-3">
+        <div>
+          <label class="form-label" for="rr-paste">Coller un ancien lien <span class="text-body-secondary fw-normal">(facultatif)</span></label>
+          <input class="form-control mono" id="rr-paste" placeholder="https://25sv.be/v4/nouvelles.php?uuid=…" aria-describedby="rr-paste-help">
+          <p class="form-text mb-0" id="rr-paste-help">Le chemin et les paramètres sont repris ci-dessous. Seules les adresses de ce site sont acceptées.</p>
+          <div class="text-danger small mt-1" data-rule="external"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>Cette adresse n'est pas sur ce site (https://25sv.be) : une redirection ne mène que d'une adresse du site à une autre.</div>
+        </div>
+
+        <fieldset>
+          <legend class="form-label fs-6 fw-semibold mb-1">Ancienne adresse</legend>
+          <div class="input-group prefix">
+            <span class="input-group-text mono">https://25sv.be</span>
+            <input class="form-control mono" id="rr-src" value="/v4/nouvelles.php" aria-label="Chemin de l'ancienne adresse">
+          </div>
+          <div class="text-danger small mt-1" data-rule="reserved"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>Cette adresse appartient à une page du site (<span class="mono">/news</span>, module Actualités) : une redirection ne peut pas la remplacer, même avec des paramètres.</div>
+          <div class="mt-2 small">Paramètres qui doivent être présents :</div>
+          <div class="d-flex gap-2 align-items-center mt-1 flex-wrap">
+            <input class="form-control form-control-sm mono" style="max-width:8rem" value="uuid" aria-label="Nom du paramètre">
+            <span>=</span>
+            <input class="form-control form-control-sm mono" style="max-width:18rem" value="ce3c3f4b665dea81bde28eafa4ee65" aria-label="Valeur du paramètre">
+            <button type="button" class="btn btn-sm btn-outline-secondary" aria-label="Retirer ce paramètre"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+          </div>
+          <button type="button" class="btn btn-sm btn-link px-0 mt-1">+ Ajouter un paramètre</button>
+          <p class="form-text mb-0">Les autres paramètres de l'ancien lien (comme <span class="mono">xsrf_token</span>) sont ignorés et ne sont jamais transmis.</p>
+          <div class="text-danger small mt-1" data-rule="overlap"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>Une autre redirection pourrait répondre au même lien : <span class="mono">/v4/nouvelles.php</span> sans paramètre. Deux redirections du même chemin doivent porter sur des valeurs différentes d'un même paramètre.</div>
+        </fieldset>
+
+        <fieldset>
+          <legend class="form-label fs-6 fw-semibold mb-1">Destination</legend>
+          <div class="input-group prefix">
+            <span class="input-group-text mono">https://25sv.be</span>
+            <input class="form-control mono" id="rr-dst" value="/news/128" aria-label="Chemin de la destination">
+          </div>
+          <p class="form-text mb-0"><i class="bi bi-check-circle-fill text-success me-1" aria-hidden="true"></i>Page du site : « Souper de la Saint-Nicolas ». Les règles d'accès de cette page s'appliquent au visiteur.</p>
+        </fieldset>
+
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="rr-active" checked><label class="form-check-label" for="rr-active">Active</label></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-close>Annuler</button>
+        <button type="button" class="btn btn-primary" data-close data-rule-save>Enregistrer</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast align-items-center text-bg-success border-0 position-absolute bottom-0 end-0 m-3" id="toast" role="status" aria-live="polite" hidden style="z-index:30">
+    <div class="d-flex"><div class="toast-body" data-toast-text>Réponse ajoutée.</div></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var state = { screen: 'responses', form: 'public', ogm: 'found', rule: 'ok', width: 'desk', notes: 'on' };
+  var root = document.documentElement;
+  function syncTheme() {
+    var t = root.getAttribute('data-theme');
+    var dark = t ? t === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+    root.setAttribute('data-bs-theme', dark ? 'dark' : 'light');
+  }
+  syncTheme();
+  try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncTheme); } catch (e) {}
+  new MutationObserver(syncTheme).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+
+  var LISTS = {
+    screen: ['responses', 'redirects'], form: ['public', 'identified', 'free'],
+    ogm: ['found', 'none', 'taken', 'invalid'], rule: ['ok', 'reserved', 'overlap', 'external'],
+    width: ['desk', 'phone'], notes: ['on', 'off']
+  };
+  function pick(key, v) { var l = LISTS[key]; var i = l.indexOf(v); return i >= 0 ? l[i] : l[0]; }
+  function press(el, v) { el.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', x.dataset.v === v ? 'true' : 'false'); }); }
+  [['seg-screen', 'screen'], ['seg-form', 'form'], ['seg-ogm', 'ogm'], ['seg-rule', 'rule'], ['seg-width', 'width'], ['seg-notes', 'notes']].forEach(function (p) {
+    var el = document.getElementById(p[0]);
+    el.addEventListener('click', function (ev) {
+      var b = ev.target.closest('button'); if (!b) return;
+      state[p[1]] = pick(p[1], String(b.dataset.v || ''));
+      press(el, state[p[1]]);
+      if (p[1] === 'ogm' || p[1] === 'form') { document.getElementById('ogm-own').checked = true; open('dlg-response'); }
+      if (p[1] === 'rule') { open('dlg-rule'); }
+      if (p[1] === 'screen') { closeAll(); }
+      render();
+    });
+  });
+  function among(el, attr, v) { return String(el.getAttribute(attr)).split(' ').indexOf(v) >= 0; }
+  function closeAll() { document.querySelectorAll('.mk-modal-back').forEach(function (d) { d.hidden = true; }); var f = document.getElementById('frame'); if (f) f.style.minHeight = ''; }
+  function open(id) { closeAll(); var d = document.getElementById(id === 'dlg-rule' ? 'dlg-rule' : 'dlg-response'); d.hidden = false; fit(); }
+  function fit() {
+    var frame = document.getElementById('frame'); var openDlg = null;
+    document.querySelectorAll('.mk-modal-back').forEach(function (d) { if (!d.hidden) openDlg = d; });
+    frame.style.minHeight = openDlg ? (openDlg.querySelector('.modal-content').scrollHeight + 64) + 'px' : '';
+  }
+  function render() {
+    document.querySelectorAll('[data-screen]').forEach(function (s) { s.hidden = s.dataset.screen !== state.screen; });
+    document.querySelectorAll('[data-for]').forEach(function (r) { r.hidden = r.dataset.for !== state.screen; });
+    document.querySelectorAll('[data-form]').forEach(function (el) { el.hidden = !among(el, 'data-form', state.form); });
+    document.querySelectorAll('[data-ogm]').forEach(function (el) { el.hidden = el.getAttribute('data-ogm') !== state.ogm; });
+    document.querySelectorAll('[data-rule]').forEach(function (el) { el.hidden = el.getAttribute('data-rule') !== state.rule; });
+    document.querySelector('[data-ogm-own]').hidden = !document.getElementById('ogm-own').checked;
+    var ogm = document.getElementById('dr-ogm');
+    ogm.classList.toggle('is-invalid', state.ogm === 'invalid' || state.ogm === 'taken');
+    ogm.value = state.ogm === 'invalid' ? '+++090/9337/55494+++' : '+++090/9337/55493+++';
+    document.querySelector('[data-save]').disabled = document.getElementById('ogm-own').checked && state.form !== 'free' && (state.ogm === 'invalid' || state.ogm === 'taken');
+    document.getElementById('rr-src').value = state.rule === 'reserved' ? '/news' : '/v4/nouvelles.php';
+    document.getElementById('rr-src').classList.toggle('is-invalid', state.rule === 'reserved');
+    document.getElementById('rr-paste').value = state.rule === 'external' ? 'https://ancien-hebergeur.be/v4/nouvelles.php?uuid=ce3c3f4b665dea81bde28eafa4ee65' : '';
+    document.getElementById('rr-paste').classList.toggle('is-invalid', state.rule === 'external');
+    document.querySelector('[data-rule-save]').disabled = state.rule !== 'ok';
+    summarize();
+    document.getElementById('frame').classList.toggle('phone', state.width === 'phone');
+    setTimeout(fit, 0);
+    document.querySelectorAll('[data-note]').forEach(function (n) { n.hidden = state.notes !== 'on'; });
+  }
+  var DUE = 4500;
+  function euros(c) { return (c / 100).toFixed(2).replace('.', ',') + '\u00a0€'; }
+  function attachedCents() {
+    var t = 0;
+    document.querySelectorAll('[data-cents]').forEach(function (c) { if (c.checked) t += Number(c.getAttribute('data-cents')); });
+    return t;
+  }
+  function summarize() {
+    var el = document.querySelector('[data-summary]'); if (!el) return;
+    var a = attachedCents();
+    el.textContent = '';
+    var strong = document.createElement('strong');
+    strong.textContent = euros(a) + ' rattachés sur ' + euros(DUE) + ' dus';
+    el.appendChild(strong);
+    el.appendChild(document.createTextNode(a === 0 ? ' : rien n\u2019est rattaché, la réponse attend son paiement.' : a >= DUE ? ' : la réponse sera payée.' : ' : il restera ' + euros(DUE - a) + ' à payer.'));
+  }
+  document.querySelectorAll('[data-cents]').forEach(function (c) { c.addEventListener('change', summarize); });
+  function toastText() {
+    if (state.form === 'free') return 'Réponse ajoutée.';
+    if (!document.getElementById('ogm-own').checked || state.ogm === 'none') return 'Réponse ajoutée. Elle attend son paiement.';
+    var a = attachedCents();
+    if (a === 0) return 'Réponse ajoutée. Elle attend son paiement.';
+    return a >= DUE ? 'Réponse ajoutée. ' + euros(a) + ' rattachés : elle est payée.' : 'Réponse ajoutée. ' + euros(a) + ' rattachés, il reste ' + euros(DUE - a) + ' à payer.';
+  }
+  document.querySelectorAll('input[name="ogm-mode"]').forEach(function (r) { r.addEventListener('change', render); });
+  document.querySelectorAll('[data-open]').forEach(function (b) { b.addEventListener('click', function () { open(b.dataset.open); render(); }); });
+  document.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', closeAll); });
+  document.querySelector('[data-save]').addEventListener('click', function () {
+    document.querySelector('[data-toast-text]').textContent = toastText();
+    closeAll();
+    var t = document.getElementById('toast'); t.hidden = false; t.classList.add('show');
+    setTimeout(function () { t.hidden = true; }, 3000);
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeAll(); });
+  render();
+})();
+</script>
+
+</body>
+</html>
