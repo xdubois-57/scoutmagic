@@ -21,7 +21,7 @@ use Core\Storage\Location\StoredObject;
  * class covers them all; only the endpoint and the region differ (the
  * Stockage screen's provider presets).
  */
-class ObjectStorageBackend implements RangeReadableBackend, ServerSideCopyBackend
+class ObjectStorageBackend implements RangeReadableBackend, ServerSideCopyBackend, StreamWritableBackend
 {
     /**
      * Four of the six, and the two that are missing are the interesting
@@ -168,6 +168,25 @@ class ObjectStorageBackend implements RangeReadableBackend, ServerSideCopyBacken
             'Bucket' => $this->bucket,
             'Key' => $key,
             'Body' => $contents,
+            'ContentType' => $mimeType,
+        ]);
+    }
+
+    /**
+     * The client reads the stream as it sends it (#2148): a film is never
+     * a string here. Sent in one request, so the ETag stays the object's
+     * MD5 up to the size S3 accepts in one piece (5 GB), far above any
+     * rendition.
+     *
+     * @param resource $stream
+     */
+    public function putStream(string $key, $stream, int $sizeBytes, string $mimeType): void
+    {
+        $this->client->putObject([
+            'Bucket' => $this->bucket,
+            'Key' => $key,
+            'Body' => $stream,
+            'ContentLength' => $sizeBytes,
             'ContentType' => $mimeType,
         ]);
     }

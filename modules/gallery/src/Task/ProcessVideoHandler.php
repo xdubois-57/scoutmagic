@@ -13,6 +13,7 @@ use Core\File\TemporaryDirectory;
 use Core\File\FileRepository;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
+use Core\Storage\Location\FileTransfer;
 use Modules\Gallery\Api\GalleryException;
 use Modules\Gallery\Repository\AlbumRepository;
 use Modules\Gallery\Repository\MediaRepository;
@@ -152,20 +153,23 @@ class ProcessVideoHandler implements TaskHandlerInterface
             $storage = $storageWiring->backends->create($location);
             $thumbKey = "{$media->albumId}/thumb_{$mediaId}.jpg";
             $mediumKey = "{$media->albumId}/med_{$mediaId}.mp4";
-            $storage->put($thumbKey, (string) file_get_contents($posterTempPath), 'image/jpeg');
-            $storage->put($mediumKey, (string) file_get_contents($mediumTempPath), 'video/mp4');
+            // Through FileTransfer, never as a string (#2148): a 1080p
+            // rendition held whole was a fatal on a 128 MB memory_limit,
+            // and the fatal took the rest of the scheduler pass with it.
+            FileTransfer::upload($storage, $thumbKey, $posterTempPath, 'image/jpeg');
+            FileTransfer::upload($storage, $mediumKey, $mediumTempPath, 'video/mp4');
 
             $largeKey = null;
             if ($largeTempPath !== null) {
                 $largeKey = "{$media->albumId}/lg_{$mediaId}.mp4";
-                $storage->put($largeKey, (string) file_get_contents($largeTempPath), 'video/mp4');
+                FileTransfer::upload($storage, $largeKey, $largeTempPath, 'video/mp4');
             }
 
             $keepOriginal = (bool) $context->settings->get('gallery_keep_original_video', 'gallery', false);
             $originalKey = null;
             if ($keepOriginal) {
                 $originalKey = "{$media->albumId}/orig_{$mediaId}." . pathinfo($file->relativePath, PATHINFO_EXTENSION);
-                $storage->put($originalKey, (string) file_get_contents($sourceTempPath), $file->mimeType);
+                FileTransfer::upload($storage, $originalKey, $sourceTempPath, $file->mimeType);
             }
 
             $mediaRepository->markVideoDone(

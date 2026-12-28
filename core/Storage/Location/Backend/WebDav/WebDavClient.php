@@ -33,7 +33,7 @@ namespace Core\Storage\Location\Backend\WebDav;
  * above it can be.
  *
  * @phpstan-type WebDavResponse array{status: int, body: string, headers: array<string, string>}
- * @phpstan-type WebDavTransport \Closure(string, string, array<string, string>, ?string, int): WebDavResponse
+ * @phpstan-type WebDavTransport \Closure(string, string, array<string, string>, mixed, int): WebDavResponse
  */
 final class WebDavClient
 {
@@ -84,6 +84,27 @@ final class WebDavClient
         // 201 for a file that was not there, 204 for one that was, 200
         // from servers that answer the write with the resource. All three
         // mean the bytes are stored.
+        if (!in_array($response['status'], [200, 201, 204], true)) {
+            throw self::errorFor($response['status'], 'Le fichier n\'a pas pu être écrit sur le partage.');
+        }
+    }
+
+    /**
+     * As {@see put()}, the body read from $stream as it is sent (#2148):
+     * a film never becomes a string. $sizeBytes is the `Content-Length`.
+     *
+     * @param resource $stream
+     * @throws WebDavAccessException
+     */
+    public function putStream(string $url, string $auth, $stream, int $sizeBytes, string $mimeType): void
+    {
+        $transport = $this->transport ?? self::defaultTransport();
+        $response = $transport('PUT', $url, [
+            'Authorization' => $auth,
+            'Content-Type' => $mimeType,
+            'Content-Length' => (string) $sizeBytes,
+        ], $stream, self::transferCeilingSeconds($sizeBytes));
+
         if (!in_array($response['status'], [200, 201, 204], true)) {
             throw self::errorFor($response['status'], 'Le fichier n\'a pas pu être écrit sur le partage.');
         }
@@ -384,7 +405,7 @@ final class WebDavClient
             string $method,
             string $url,
             array $headers,
-            ?string $body,
+            mixed $body,
             int $ceilingSeconds
         ): array {
             $handle = curl_init($url);
@@ -394,6 +415,12 @@ final class WebDavClient
 
             $headerLines = [];
             foreach ($headers as $name => $value) {
+                // A streamed body's length goes to cURL itself, below:
+                // given only as a header, cURL does not know the size and
+                // sends the body chunked beside it.
+                if (is_resource($body) && strcasecmp($name, 'Content-Length') === 0) {
+                    continue;
+                }
                 $headerLines[] = $name . ': ' . $value;
             }
 
@@ -417,7 +444,14 @@ final class WebDavClient
                     return strlen($header);
                 },
             ];
-            if ($body !== null) {
+            if (is_resource($body)) {
+                // Read from the file as it is sent (#2148), with its length
+                // known to cURL, which then sends `Content-Length` rather
+                // than chunking the body.
+                $options[CURLOPT_UPLOAD] = true;
+                $options[CURLOPT_INFILE] = $body;
+                $options[CURLOPT_INFILESIZE] = (int) ($headers['Content-Length'] ?? -1);
+            } elseif ($body !== null) {
                 $options[CURLOPT_POSTFIELDS] = $body;
             }
             curl_setopt_array($handle, $options);

@@ -132,11 +132,22 @@ class LocalStorageBackend implements
         // one empty file in a location is enough to stop its whole
         // protection pass. Here the announced total says outright that
         // there is nothing to wait for.
+        //
+        // **A fresh start starts empty** (#2148). Every caller begins only
+        // when nothing is in flight, so a partial file still here is what an
+        // interrupted earlier write left; appending to it would put its
+        // bytes in front of the new ones.
+        $path = $this->fullPath($key . self::PARTIAL_SUFFIX);
         if ($totalBytes !== 0) {
+            // A leftover that cannot be removed would end up in front of
+            // the new bytes, and the file be published wrong: refuse.
+            if (file_exists($path) && !@unlink($path) && file_exists($path)) {
+                throw new \RuntimeException("Stale partial upload could not be removed: {$key}");
+            }
+
             return;
         }
 
-        $path = $this->fullPath($key . self::PARTIAL_SUFFIX);
         $dir = dirname($path);
         if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
             throw new \RuntimeException("Storage directory could not be created for: {$key}");
