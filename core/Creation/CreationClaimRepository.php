@@ -58,6 +58,15 @@ class CreationClaimRepository
         return $id === false || $id === null ? null : (int) $id;
     }
 
+    /** Dates a claim from now: the purge goes by that date alone. */
+    public function renew(string $owner, string $action, string $token): void
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE creation_claims SET claimed_at = ? WHERE owner_key = ? AND action = ? AND token = ?'
+        );
+        $stmt->execute([(new \DateTimeImmutable())->format('Y-m-d H:i:s'), $owner, $action, $token]);
+    }
+
     public function recordObject(string $owner, string $action, string $token, int $objectId): void
     {
         $stmt = $this->pdo->prepare(

@@ -129,6 +129,34 @@ final class CreationGuardTest extends TestCase
         $this->assertSame('existing 1', $this->send());
     }
 
+    /** Dated from the takeover, or the purge would drop it while the object is being created. */
+    public function testATakenOverSendIsNotPurgedWhileItCreates(): void
+    {
+        $claims = new CreationClaimRepository($this->pdo);
+        $claims->insert('account:7', 'test.thing', self::TOKEN);
+        $this->pdo->exec("UPDATE creation_claims SET claimed_at = '2020-01-01 00:00:00'");
+
+        $this->sendFailing(static function (CreationClaim $claim) use ($claims): never {
+            self::assertSame(0, $claims->deleteClaimedBefore('2021-01-01 00:00:00'));
+            $claim->created(1);
+            throw new \RuntimeException('halfway');
+        });
+
+        $this->assertSame('existing 1', $this->send());
+    }
+
+    /** The failure that broke the connection is the one to report, not the clean-up it broke too. */
+    public function testAFailingCleanUpNeverHidesTheFailure(): void
+    {
+        $this->sendFailing(function (CreationClaim $claim): never {
+            $this->pdo->exec('ALTER TABLE creation_claims RENAME TO creation_claims_away');
+            throw new \RuntimeException('halfway');
+        });
+
+        $this->pdo->exec('ALTER TABLE creation_claims_away RENAME TO creation_claims');
+        $this->assertSame('created 1', $this->send());
+    }
+
     public function testAnotherDatabaseErrorIsNotReadAsAUsedToken(): void
     {
         $this->pdo->exec('DROP TABLE creation_claims');

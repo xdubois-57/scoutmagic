@@ -89,6 +89,9 @@ final class CreationGuard
                 if ($objectId !== null) {
                     return $existing($objectId);
                 }
+                // Left by a process that died: taken over, and dated from
+                // now, so the purge does not drop it while it is in use.
+                $claims->renew($owner, $action, $token);
             }
 
             try {
@@ -98,7 +101,13 @@ final class CreationGuard
                     }
                 ));
             } finally {
-                $claims->deleteUnused($owner, $action, $token);
+                try {
+                    $claims->deleteUnused($owner, $action, $token);
+                } catch (\PDOException) {
+                    // Never over the answer, nor over the failure that broke
+                    // the connection. The row left is one without an object:
+                    // the next send takes it over.
+                }
             }
         } finally {
             AdvisoryLock::release($claims->pdo(), $lock);
