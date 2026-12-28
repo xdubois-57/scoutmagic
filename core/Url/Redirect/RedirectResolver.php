@@ -60,9 +60,11 @@ final class RedirectResolver
     }
 
     /**
-     * Counts the redirection this request followed, if any. Called once the
-     * answer has left: a visitor never waits for a counter, and a counter
-     * that cannot be written costs nothing.
+     * Counts the redirection this request followed, if any, once the answer
+     * has been sent. Under PHP-FPM the connection is closed by then; another
+     * host may keep it open until the script ends, and the visitor then
+     * waits for this one UPDATE by primary key. A counter that cannot be
+     * written never changes the answer.
      */
     public function recordUse(\DateTimeImmutable $now): void
     {

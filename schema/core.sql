@@ -1602,7 +1602,9 @@ CREATE TABLE short_urls (
 -- RedirectRuleService, and answer nothing if they exist anyway.
 --
 -- `use_count` and `last_used_on` say when an old link is no longer
--- followed. The day, never the time, and nothing about the visitor.
+-- followed. The day, never the time, and nothing about the visitor. The
+-- addresses and parameters are typed by a superadmin and may name somebody
+-- (docs/privacy/inventory.md).
 CREATE TABLE url_redirects (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     source_path VARCHAR(500) NOT NULL,

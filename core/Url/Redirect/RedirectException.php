@@ -18,10 +18,12 @@ use Core\Exception\UserFacingException;
  * own address and the name of a module, and never another exception's text,
  * a table or a file path.
  *
- * `$field` names the part of the form the sentence belongs under.
+ * `$field` names the part of the form the sentence belongs under, or is
+ * FIELD_NONE when it is about none of them.
  */
 final class RedirectException extends \RuntimeException implements UserFacingException
 {
+    public const FIELD_NONE = '';
     public const FIELD_LINK = 'link';
     public const FIELD_SOURCE = 'source';
     public const FIELD_PARAMS = 'params';

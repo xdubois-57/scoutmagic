@@ -57,5 +57,6 @@ le visiteur doit d'abord se connecter.
   exemple parce qu'un module vient d'être activé. C'est elle qui
   s'affiche. Changez l'ancienne adresse ou supprimez la redirection.
 
-Si la page de destination a disparu, le site l'écrit sous l'état :
-modifiez la redirection pour en indiquer une autre.
+Si le site n'a plus ce genre de page, par exemple parce que son module a
+été désactivé, il l'écrit sous l'état. Il ne remarque pas la suppression
+d'un seul article : ouvrez l'ancien lien pour vérifier.

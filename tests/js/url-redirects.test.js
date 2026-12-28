@@ -11,7 +11,7 @@ const RULE = { id: 4, source: '/v4', params: [{ name: 'uuid', value: 'A' }], des
 
 /** @type {Array<{url: string, body: any}>} */
 let sent;
-/** @type {Record<string, {status?: number, body: any}>} */
+/** `until` holds the answer back. @type {Record<string, {status?: number, body: any, until?: Promise<void>}>} */
 let answers;
 /** @type {{status: number, type: string, html: string}} */
 let target;
@@ -50,12 +50,18 @@ beforeEach(async () => {
         }
         sent.push({ url: String(url), body: JSON.parse(options.body) });
         const answer = answers[String(url).split('/').pop()] ?? { body: { success: true } };
+        if (answer.until) {
+            return answer.until.then(() => respond(answer));
+        }
+        return respond(answer);
+    });
+    const respond = (answer) => {
         const status = answer.status ?? 200;
         return Promise.resolve({
             ok: status < 400, status, headers: new Headers({ 'Content-Type': 'application/json' }),
             json: () => Promise.resolve(answer.body),
         });
-    });
+    };
     global.bootstrap = window.bootstrap = { Modal: { getOrCreateInstance: vi.fn(() => ({ show: vi.fn() })) } };
     window.ScoutMagicToast = { show: vi.fn() };
     window.ScoutMagicConfirm = { ask: vi.fn(() => Promise.resolve(true)) };
@@ -144,6 +150,67 @@ describe('url-redirects.js', () => {
         expect(bodies('enregistrement')).toHaveLength(2);
         expect(bodies('enregistrement')[1]).toMatchObject(RULE);
         expect(reload).toHaveBeenCalledOnce();
+    });
+
+    it('does not save twice when the person types while a save is running', async () => {
+        document.querySelector('[data-redirect-edit]').click();
+        await settle();
+        let release;
+        const until = new Promise((resolve) => { release = resolve; });
+        answers.enregistrement = { status: 422, body: { success: false, field: 'source', error: 'Prise.' }, until };
+        const submit = () => el('redirect-form').dispatchEvent(new Event('submit', { cancelable: true }));
+        submit();
+        await change('redirect-source', '/v5');
+        expect(el('redirect-save').disabled).toBe(true);
+        submit();
+        await settle();
+        expect(bodies('enregistrement')).toHaveLength(1);
+
+        release();
+        await settle();
+        expect(el('redirect-source-error').textContent).toBe('Prise.');
+        expect(el('redirect-save').disabled).toBe(false);
+    });
+
+    it('drops the answer about a link once the old address is typed by hand', async () => {
+        let release;
+        answers.lien.until = new Promise((resolve) => { release = resolve; });
+        await change('redirect-link', '/v4?uuid=A');
+        el('redirect-source').value = '/manuel';
+        el('redirect-source').dispatchEvent(new Event('input', { bubbles: true }));
+        release();
+        await settle();
+
+        expect(el('redirect-source').value).toBe('/manuel');
+        expect(document.querySelectorAll('[data-redirect-param]')).toHaveLength(0);
+    });
+
+    it('keeps reading the link while the destination is typed', async () => {
+        let release;
+        answers.lien.until = new Promise((resolve) => { release = resolve; });
+        await change('redirect-link', '/v4?uuid=A');
+        await change('redirect-destination', '/news/2');
+        release();
+        await settle();
+
+        expect(el('redirect-source').value).toBe('/v4');
+        expect(bodies('verification').at(-1)).toMatchObject({ source: '/v4', destination: '/news/2' });
+    });
+
+    it('drops a check about what is no longer typed', async () => {
+        let release;
+        answers.verification = {
+            status: 422, body: { success: false, field: 'source', error: 'Prise.' },
+            until: new Promise((resolve) => { release = resolve; }),
+        };
+        await change('redirect-source', '/news');
+        el('redirect-source').value = '/v4';
+        el('redirect-source').dispatchEvent(new Event('input', { bubbles: true }));
+        release();
+        await settle();
+
+        expect(el('redirect-source-error').hidden).toBe(true);
+        expect(el('redirect-save').disabled).toBe(false);
     });
 
     it('shows a failure that belongs to no field as a toast', async () => {

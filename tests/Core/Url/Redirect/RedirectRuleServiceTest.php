@@ -78,6 +78,47 @@ final class RedirectRuleServiceTest extends TestCase
         $this->assertStringContainsString('« uuid » figure plusieurs fois', $refusal->getMessage());
     }
 
+    #[DataProvider('unreadableLinks')]
+    public function testALinkThatCannotBeReadIsRefusedUnderItsField(string $link, string $sentence): void
+    {
+        $refusal = $this->refusal(fn () => $this->site->service->readLink($link));
+
+        $this->assertSame(RedirectException::FIELD_LINK, $refusal->field);
+        $this->assertStringContainsString($sentence, $refusal->getMessage());
+        $this->assertTrue(mb_check_encoding($refusal->getMessage(), 'UTF-8'));
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function unreadableLinks(): array
+    {
+        return [
+            'a value that is not UTF-8' => ['/v4?nom=Andr%E9', 'illisibles'],
+            'a name that is not UTF-8' => ['/v4?pr%E9nom=A', 'illisibles'],
+            'the same twice' => ['/v4?nom=%E9&nom=%E9', 'illisibles'],
+            'a path that is not UTF-8' => ['/Andr%E9', 'pas lisible'],
+            'a list' => ['/v4?uuid[]=A', 'est une liste'],
+        ];
+    }
+
+    public function testBracketsAreTextInAValue(): void
+    {
+        $link = $this->site->service->readLink('/v4?title=Camp%20%5B2026%5D');
+        $rule = $this->check($link['path'], [['title', $link['params']['title']]]);
+
+        $this->assertSame(['title' => 'Camp [2026]'], $rule->params);
+    }
+
+    public function testSavingAsksTheOtherRulesAgain(): void
+    {
+        $first = $this->check('/v4', [['a', '1']]);
+        $second = $this->check('/v4', [['b', '2']]);
+        $this->site->service->save($first);
+
+        $refusal = $this->refusal(fn () => $this->site->service->save($second));
+        $this->assertSame(RedirectException::FIELD_PARAMS, $refusal->field);
+        $this->assertCount(1, $this->site->rules->findAll());
+    }
+
     public function testARuleIsStoredInItsCanonicalForm(): void
     {
         $rule = $this->check('/équipe', [['uuid', 'A'], ['', ''], ['lang', 'fr']], '/articles/12?vue=é');

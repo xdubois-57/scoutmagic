@@ -364,7 +364,7 @@ Base : IL (protéger le site). Rien de lisible : des index aveugles et des empre
 |---|---|---|---|
 | `scheduled_actions` | A (`requested_by_user_account_id`), charge utile | non vérifié (charge utile attendue : des ids) | id du compte → NULL par la clé |
 | `short_urls` | adresse cible chiffrée, auteur | non appliquée | auteur → NULL par la clé |
-| `url_redirects` | aucune donnée de personne : une ancienne adresse du site, sa destination, le nombre d'utilisations et le jour de la dernière, rien sur le visiteur | — | — |
+| `url_redirects` | ancienne adresse, paramètres exigés et destination, saisis par un superadmin et en clair : ils peuvent désigner quelqu'un (`/members/42`, `email=…`) ; le nombre d'utilisations et le jour de la dernière ne disent rien du visiteur | jusqu'à la suppression de la redirection à l'écran | laissés : aucun lien vers la personne, la redirection se supprime à l'écran |
 | `geocoding_cache` | empreinte d'une adresse et ses coordonnées | 90 jours trouvée, 6 h non trouvée (`core/Geo/AddressLocator.php:76-77`) | laissée à sa purge |
 | `editable_contents`, `text_pages`, `settings`, `email_template_overrides`, `module_registry`, `scout_year_transition_steps`, `backups`, `update_history`, `import_journal.user_account_id` | A · auteur d'une action (id) ; un texte libre peut nommer quelqu'un | non appliquée | auteur → NULL par les clés `ON DELETE SET NULL` |
 | `operational_alerts`, `help_assistant_cache`, `gallery_link_preview_cache`, `storage_locations`, `storage_protections`, `mail_providers`, `mail_lane_*`, `mail_send_counters`, `mail_provider_health` | aucune donnée de personne (non vérifié pour `operational_alerts.notified_subjects`) | — | — |

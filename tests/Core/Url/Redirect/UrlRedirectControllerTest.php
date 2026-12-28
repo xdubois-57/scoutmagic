@@ -136,6 +136,18 @@ final class UrlRedirectControllerTest extends TestCase
         $this->assertSame([['name' => 'uuid', 'value' => 'A']], $answer['params']);
     }
 
+    public function testALinkWithUnreadableBytesIsARefusalAndNotAnError(): void
+    {
+        foreach (['/v4?nom=Andr%E9', '/%2Ecach%E9'] as $link) {
+            $response = $this->post('readLink', ['link' => $link]);
+            $this->assertSame(422, $response->getStatusCode(), $link);
+            $this->assertSame('link', self::json($response)['field']);
+        }
+        $response = $this->post('check', $this->fields(['source' => '/%2Ecach%E9']));
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertSame('source', self::json($response)['field']);
+    }
+
     public function testARefusalNamesItsField(): void
     {
         $response = $this->post('check', $this->fields(['source' => '/articles']));

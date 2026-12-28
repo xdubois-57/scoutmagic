@@ -57,6 +57,11 @@ final class AddressParts
         if (preg_match('/[\x00-\x1f\x7f\\\\]/', $decoded) === 1) {
             return null;
         }
+        // Not UTF-8: no page of this site is spelled so, and a sentence
+        // quoting it could not be sent as JSON.
+        if (!mb_check_encoding($decoded, 'UTF-8')) {
+            return null;
+        }
         foreach (explode('/', $decoded) as $segment) {
             if ($segment === '.' || $segment === '..') {
                 return null;
@@ -71,10 +76,12 @@ final class AddressParts
      *
      * Read from the raw query string and not from `$_GET`, which keeps only
      * the last of two values and rewrites the names (`a.b` becomes `a_b`).
-     * `uuid[]=…` counts as one more value of `uuid`: PHP would read the two
-     * as the same parameter.
+     * `uuid[]=…` counts under `uuid`, as null: PHP would read the two as the
+     * same parameter, but a list is never the single value a rule requires.
      *
-     * @return array<string, list<string>>
+     * The values are the visitor's bytes, UTF-8 or not.
+     *
+     * @return array<string, list<?string>>
      */
     public static function query(string $raw): array
     {
@@ -84,9 +91,9 @@ final class AddressParts
                 continue;
             }
             $parts = explode('=', $pair, 2);
-            $name = explode('[', urldecode($parts[0]), 2)[0];
-            if ($name !== '') {
-                $values[$name][] = urldecode($parts[1] ?? '');
+            $name = explode('[', urldecode($parts[0]), 2);
+            if ($name[0] !== '') {
+                $values[$name[0]][] = isset($name[1]) ? null : urldecode($parts[1] ?? '');
             }
         }
 

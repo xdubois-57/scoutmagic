@@ -24,6 +24,14 @@ test('an old link pasted in the dialog leads to its page until the redirection i
     /** @type {string[]} */
     const pageErrors = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
+    // A 500 on the destination's title is hidden by the script's fallback.
+    /** @type {string[]} */
+    const serverErrors = [];
+    page.on('response', (response) => {
+        if (response.status() >= 500) {
+            serverErrors.push(`${response.status()} ${response.url()}`);
+        }
+    });
 
     await autoConfirm(page);
     await loginAsAdmin(page);
@@ -80,4 +88,5 @@ test('an old link pasted in the dialog leads to its page until the redirection i
     await visitor.dispose();
 
     expect(pageErrors).toEqual([]);
+    expect(serverErrors).toEqual([]);
 });

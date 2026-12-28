@@ -16326,7 +16326,8 @@ if (session_status() === PHP_SESSION_ACTIVE) {
 // nothing was kept and this does nothing. It never throws.
 $afterResponse->flush();
 
-// How often an old link is still followed. Never throws.
+// How often an old link is still followed. Never throws; where the answer
+// could not be finished first, it costs one UPDATE by primary key.
 $redirectResolver->recordUse(new DateTimeImmutable());
 
 // The application firewall counts what this answer says about its source

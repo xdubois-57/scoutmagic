@@ -76,6 +76,19 @@ final class RedirectRuleService
             if (AddressParts::namesAToken($name) || AddressParts::namesTracking($name)) {
                 continue;
             }
+            if (!mb_check_encoding($name . implode('', $values), 'UTF-8')) {
+                throw new RedirectException(
+                    RedirectException::FIELD_LINK,
+                    'Un paramètre de ce lien contient des caractères illisibles : retirez-le du lien.'
+                );
+            }
+            if ($values[0] === null && count($values) === 1) {
+                throw new RedirectException(
+                    RedirectException::FIELD_LINK,
+                    'Le paramètre « ' . $name . ' » de ce lien est une liste : une redirection demande une seule '
+                    . 'valeur. Retirez-le du lien.'
+                );
+            }
             if (count($values) > 1) {
                 throw new RedirectException(
                     RedirectException::FIELD_LINK,
@@ -83,7 +96,7 @@ final class RedirectRuleService
                     . 'quelle valeur compte.'
                 );
             }
-            $params[$name] = $values[0];
+            $params[$name] = (string) $values[0];
         }
 
         return ['path' => $path, 'params' => $params];
@@ -103,6 +116,14 @@ final class RedirectRuleService
             $this->destinationAddress($destination),
             $active
         );
+        $this->refuseClashes($rule);
+
+        return $rule;
+    }
+
+    /** What the other rules, and the pages of today, say against this one. */
+    private function refuseClashes(RedirectRule $rule): void
+    {
         $others = array_filter($this->rules->findAll(), static fn (RedirectRule $r): bool => $r->id !== $rule->id);
 
         foreach ($others as $other) {
@@ -123,22 +144,26 @@ final class RedirectRuleService
             }
         }
         $this->checkDestination($rule, $others);
-
-        return $rule;
     }
 
     /**
-     * Writes a checked rule and returns its id.
+     * Writes a rule check() returned, and returns its id. The other rules are
+     * asked again while nobody else can write one: two superadmins saving
+     * together could each pass the check, and leave two rules that answer
+     * the same link.
      */
     public function save(RedirectRule $rule): int
     {
-        if ($rule->id === 0) {
-            return $this->rules->insert($rule);
-        }
-        $this->find($rule->id);
-        $this->rules->update($rule);
+        return $this->alone(function () use ($rule): int {
+            $this->refuseClashes($rule);
+            if ($rule->id === 0) {
+                return $this->rules->insert($rule);
+            }
+            $this->find($rule->id);
+            $this->rules->update($rule);
 
-        return $rule->id;
+            return $rule->id;
+        });
     }
 
     /**
@@ -147,17 +172,39 @@ final class RedirectRuleService
      */
     public function setActive(int $id, bool $active): RedirectRule
     {
-        $rule = $this->find($id);
-        if ($active) {
-            $params = [];
-            foreach ($rule->params as $name => $value) {
-                $params[] = ['name' => (string) $name, 'value' => $value];
+        return $this->alone(function () use ($id, $active): RedirectRule {
+            $rule = $this->find($id);
+            if ($active) {
+                $params = [];
+                foreach ($rule->params as $name => $value) {
+                    $params[] = ['name' => (string) $name, 'value' => $value];
+                }
+                $this->check($id, $rule->sourcePath, $params, $rule->destination, true);
             }
-            $this->check($id, $rule->sourcePath, $params, $rule->destination, true);
-        }
-        $this->rules->setActive($id, $active);
+            $this->rules->setActive($id, $active);
 
-        return $rule;
+            return $rule;
+        });
+    }
+
+    /**
+     * @template T
+     * @param \Closure(): T $write
+     * @return T
+     */
+    private function alone(\Closure $write): mixed
+    {
+        if (!$this->rules->lock()) {
+            throw new RedirectException(
+                RedirectException::FIELD_NONE,
+                'Une autre redirection est en cours d\'enregistrement. Réessayez dans un instant.'
+            );
+        }
+        try {
+            return $write();
+        } finally {
+            $this->rules->unlock();
+        }
     }
 
     public function delete(int $id): RedirectRule
@@ -231,7 +278,9 @@ final class RedirectRuleService
             $problem = match (true) {
                 $name === '' => 'Donnez un nom à chaque paramètre.',
                 isset($checked[$name]) => 'Le paramètre « ' . $name . ' » est indiqué deux fois.',
-                preg_match('/[\x00-\x1f\x7f\[\]]/', $name . $value) === 1,
+                // Brackets make a list of a name; in a value they are text.
+                preg_match('/[\[\]]/', $name) === 1,
+                preg_match('/[\x00-\x1f\x7f]/', $name . $value) === 1,
                 !mb_check_encoding($name . $value, 'UTF-8')
                     => 'Un paramètre contient un caractère qui n\'est pas accepté.',
                 strlen($name) > self::MAX_PARAM_NAME, strlen($value) > self::MAX_PARAM_VALUE

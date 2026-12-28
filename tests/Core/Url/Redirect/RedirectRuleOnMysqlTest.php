@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Tests\Core\Url\Redirect;
 
 use Core\Http\Request;
+use Core\Url\Redirect\RedirectException;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Tests\UsesProductionEngine;
@@ -45,5 +46,42 @@ final class RedirectRuleOnMysqlTest extends TestCase
 
         $this->expectException(\PDOException::class);
         $site->insert('/v4/nouvelles.php', ['lang' => 'fr', 'uuid' => 'é&=1']);
+    }
+
+    /** Two superadmins at once: the second is told so, and writes nothing. */
+    public function testARuleIsNotWrittenWhileAnotherIsBeingWritten(): void
+    {
+        $site = new RedirectSite($this->productionEngine());
+        $other = new RedirectSite(self::productionEngineConnection(self::$productionEngineDatabase)->getPdo());
+        $mine = $site->service->check(0, '/v4', [['name' => 'a', 'value' => '1']], '/articles', true);
+        $theirs = $other->service->check(0, '/v4', [['name' => 'b', 'value' => '2']], '/articles', true);
+        $off = $site->insert('/v5', [], '/articles', false);
+
+        $this->assertTrue($other->rules->lock());
+        foreach ([fn () => $site->service->save($mine), fn () => $site->service->setActive($off, true)] as $write) {
+            $this->assertSame(RedirectException::FIELD_NONE, $this->refusal($write)->field);
+        }
+        $other->rules->unlock();
+        $this->assertCount(1, $site->rules->findAll());
+
+        // Free again, after a success as after a refusal: the pair is refused.
+        $site->service->save($mine);
+        $this->assertSame(
+            RedirectException::FIELD_PARAMS,
+            $this->refusal(fn () => $other->service->save($theirs))->field
+        );
+        $this->assertTrue($site->rules->lock());
+        $site->rules->unlock();
+        $this->assertCount(2, $site->rules->findAll());
+    }
+
+    private function refusal(callable $write): RedirectException
+    {
+        try {
+            $write();
+        } catch (RedirectException $e) {
+            return $e;
+        }
+        $this->fail('Nothing was refused.');
     }
 }

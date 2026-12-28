@@ -8,14 +8,34 @@ declare(strict_types=1);
 
 namespace Core\Url\Redirect;
 
+use Core\Database\AdvisoryLock;
+
 /**
- * `url_redirects`. Nothing here is personal: addresses of the site, and how
- * many times one was followed.
+ * `url_redirects`. The addresses are typed by a superadmin and may name
+ * somebody (`/members/42`, `email=…`): they stay until the rule is deleted
+ * from the screen. The counter says nothing about who followed one.
  */
 final class RedirectRuleRepository
 {
+    private const LOCK_NAME = 'url_redirects_write';
+
     public function __construct(private readonly \PDO $pdo)
     {
+    }
+
+    /**
+     * Reserves the writing of rules, so that what a check read is still true
+     * when its rule is written. One lock for the whole table: a chain joins
+     * two paths. False when somebody else is writing; no wait.
+     */
+    public function lock(): bool
+    {
+        return AdvisoryLock::acquire($this->pdo, self::LOCK_NAME);
+    }
+
+    public function unlock(): void
+    {
+        AdvisoryLock::release($this->pdo, self::LOCK_NAME);
     }
 
     /** @return list<RedirectRule> */

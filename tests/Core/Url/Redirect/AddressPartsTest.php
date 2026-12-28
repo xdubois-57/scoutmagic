@@ -43,6 +43,8 @@ final class AddressPartsTest extends TestCase
             'broken escape' => ['/a%zz', null],
             'dot segment' => ['/a/../news', null],
             'encoded dot segment' => ['/a/%2e%2e/news', null],
+            'not UTF-8' => ['/Andr%E9', null],
+            'not UTF-8, not encoded' => ["/Andr\xE9", null],
             'too long' => ['/' . str_repeat('a', 500), null],
         ];
     }
@@ -50,7 +52,7 @@ final class AddressPartsTest extends TestCase
     public function testEveryValueOfAParameterIsKept(): void
     {
         $this->assertSame(
-            ['uuid' => ['A', 'B', 'C'], 'a.b' => ['x y'], 'nu' => ['']],
+            ['uuid' => ['A', 'B', null], 'a.b' => ['x y'], 'nu' => ['']],
             AddressParts::query('uuid=A&uuid=B&uuid[]=C&a.b=x+y&&nu&=perdu')
         );
     }
@@ -75,7 +77,10 @@ final class AddressPartsTest extends TestCase
             'another case' => ['uuid=a&lang=fr', false],
             'repeated' => ['uuid=A&uuid=B&lang=fr', false],
             'repeated with the same value' => ['uuid=A&uuid=A&lang=fr', false],
-            'as a list' => ['uuid[]=A&uuid=A&lang=fr', false],
+            'also as a list' => ['uuid[]=A&uuid=A&lang=fr', false],
+            'only as a list' => ['uuid[]=A&lang=fr', false],
+            'as an encoded list' => ['uuid%5Bx%5D=A&lang=fr', false],
+            'beside unreadable bytes' => ['uuid=A&lang=fr&nom=Andr%E9', true],
             'none' => ['', false],
         ];
     }

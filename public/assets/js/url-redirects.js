@@ -27,9 +27,15 @@
     var active = /** @type {HTMLInputElement} */ (document.getElementById('redirect-active'));
     var link = input('link');
     var ruleId = 0;
-    // Only the latest answer may write on the form: two checks can come
-    // back in the other order.
+    // Only an answer about what the form still says may write on it: two
+    // can come back in the other order, or after the person typed again.
+    // The pasted link is counted apart, because typing a destination while
+    // it is being read does not make its answer wrong.
     var round = 0;
+    var linkRound = 0;
+    // Two reasons to hold « Enregistrer », and lifting one keeps the other.
+    var saving = false;
+    var refused = false;
 
     /**
      * @param {string} field
@@ -81,6 +87,10 @@
         };
     }
 
+    function updateSaveButton() {
+        saveButton.disabled = saving || refused;
+    }
+
     function clearErrors() {
         FIELDS.forEach(function (field) {
             var error = /** @type {HTMLElement} */ (document.getElementById('redirect-' + field + '-error'));
@@ -89,7 +99,8 @@
             document.getElementById('redirect-' + field)?.classList.remove('is-invalid');
         });
         found.hidden = true;
-        saveButton.disabled = false;
+        refused = false;
+        updateSaveButton();
     }
 
     /**
@@ -112,7 +123,8 @@
         if (field !== 'params') {
             input(field).classList.add('is-invalid');
         }
-        saveButton.disabled = blocking;
+        refused = blocking;
+        updateSaveButton();
     }
 
     /**
@@ -184,13 +196,14 @@
     /** @returns {Promise<void>} */
     function readLink() {
         clearErrors();
+        round++;
+        var current = ++linkRound;
         if (link.value.trim() === '') {
             return Promise.resolve();
         }
-        var current = ++round;
 
         return api.postJson('/config/redirections/lien', { link: link.value }).then(function (res) {
-            if (current !== round) {
+            if (current !== linkRound) {
                 return undefined;
             }
             if (!res.data?.success) {
@@ -206,6 +219,7 @@
     /** @param {{id: number, source: string, params: Array<{name: string, value: string}>, destination: string, active: boolean}} rule */
     function open(rule) {
         round++;
+        linkRound++;
         clearErrors();
         ruleId = rule.id;
         link.value = '';
@@ -220,8 +234,18 @@
     }
 
     link.addEventListener('change', function () { void readLink(); });
-    // A field emptied of its mistake frees the button before the next check.
-    form.addEventListener('input', clearErrors);
+    // A field emptied of its mistake frees the button before the next check,
+    // and what was asked about its former content no longer matters.
+    form.addEventListener('input', function (event) {
+        if (event.target === active) {
+            return;
+        }
+        round++;
+        if (event.target !== input('destination')) {
+            linkRound++;
+        }
+        clearErrors();
+    });
     form.addEventListener('change', function (event) {
         if (event.target !== link && event.target !== active) {
             void check();
@@ -236,11 +260,13 @@
     });
 
     /** @type {HTMLElement} */ (document.getElementById('redirect-param-add')).addEventListener('click', function () {
+        linkRound++;
         addParam('', '').focus();
     });
     rows.addEventListener('click', function (event) {
         var remove = /** @type {HTMLElement} */ (event.target).closest('[data-param-remove]');
         if (remove) {
+            linkRound++;
             remove.closest('[data-redirect-param]')?.remove();
             void check();
         }
@@ -252,12 +278,16 @@
             return;
         }
         round++;
-        saveButton.disabled = true;
+        linkRound++;
+        saving = true;
+        updateSaveButton();
         void api.postJson('/config/redirections/enregistrement', readForm()).then(function (res) {
             if (res.data?.success) {
+                // Held until the page is replaced.
                 window.location.reload();
                 return;
             }
+            saving = false;
             clearErrors();
             showRefusal(res, false);
         });

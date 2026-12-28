@@ -35,7 +35,7 @@ final class RedirectRule
      * A required parameter given twice is not « present and equal »: which
      * of the two values counts is a guess, and no guess is made.
      *
-     * @param array<string, list<string>> $query see AddressParts::query()
+     * @param array<string, list<?string>> $query see AddressParts::query()
      */
     public function matchesQuery(array $query): bool
     {
