@@ -219,13 +219,14 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
                 <div class="table-wrap"><table class="table table-sm small align-middle mb-2">
                   <thead><tr><th><span class="visually-hidden">Rattacher</span></th><th>Date</th><th>Montant</th><th>Compte</th><th>État</th></tr></thead>
                   <tbody>
-                    <tr><td><input class="form-check-input" type="checkbox" checked aria-label="Rattacher le virement du 14/11/2024"></td><td>14/11/2024</td><td class="text-nowrap">30,00 €</td><td>Compte de l'unité</td><td>Non imputé</td></tr>
-                    <tr><td><input class="form-check-input" type="checkbox" checked aria-label="Rattacher le virement du 20/11/2024"></td><td>20/11/2024</td><td class="text-nowrap">15,00 €</td><td>Compte de l'unité</td><td>Non imputé</td></tr>
+                    <tr><td><input class="form-check-input" type="checkbox" checked data-cents="3000" aria-label="Rattacher le virement du 14/11/2024"></td><td>14/11/2024</td><td class="text-nowrap">30,00 €</td><td>Compte de l'unité</td><td>Non imputé</td></tr>
+                    <tr><td><input class="form-check-input" type="checkbox" checked data-cents="1500" aria-label="Rattacher le virement du 20/11/2024"></td><td>20/11/2024</td><td class="text-nowrap">15,00 €</td><td>Compte de l'unité</td><td>Non imputé</td></tr>
                     <tr class="text-body-secondary"><td><input class="form-check-input" type="checkbox" disabled aria-label="Non rattachable"></td><td>21/11/2024</td><td class="text-nowrap">15,00 €</td><td>Compte des Louveteaux</td><td>Autre compte : à transférer d'abord (« Mauvais compte »)</td></tr>
                     <tr class="text-body-secondary"><td><input class="form-check-input" type="checkbox" disabled aria-label="Non rattachable"></td><td>02/12/2024</td><td class="text-nowrap">−15,00 €</td><td>Compte de l'unité</td><td>Débit : jamais un paiement</td></tr>
                   </tbody>
                 </table></div>
-                <p class="small mb-0"><strong>45,00 € rattachés sur 45,00 € dus</strong> : la réponse sera payée.</p>
+                <p class="small mb-0" data-summary aria-live="polite"><strong>45,00 € rattachés sur 45,00 € dus</strong> : la réponse sera payée.</p>
+                <p class="form-text mb-0">Un virement décoché ne sera jamais imputé à cette réponse, même par le rapprochement automatique.</p>
               </div>
             </div>
           </div>
@@ -300,13 +301,13 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-outline-secondary" data-close>Annuler</button>
-        <button type="button" class="btn btn-primary" data-close>Enregistrer</button>
+        <button type="button" class="btn btn-primary" data-close data-rule-save>Enregistrer</button>
       </div>
     </div>
   </div>
 
   <div class="toast align-items-center text-bg-success border-0 position-absolute bottom-0 end-0 m-3" id="toast" role="status" aria-live="polite" hidden style="z-index:30">
-    <div class="d-flex"><div class="toast-body">Réponse ajoutée. 45,00 € rattachés : elle est payée.</div></div>
+    <div class="d-flex"><div class="toast-body" data-toast-text>Réponse ajoutée.</div></div>
   </div>
 </div>
 
@@ -365,14 +366,41 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
     document.getElementById('rr-src').classList.toggle('is-invalid', state.rule === 'reserved');
     document.getElementById('rr-paste').value = state.rule === 'external' ? 'https://ancien-hebergeur.be/v4/nouvelles.php?uuid=ce3c3f4b665dea81bde28eafa4ee65' : '';
     document.getElementById('rr-paste').classList.toggle('is-invalid', state.rule === 'external');
+    document.querySelector('[data-rule-save]').disabled = state.rule !== 'ok';
+    summarize();
     document.getElementById('frame').classList.toggle('phone', state.width === 'phone');
     setTimeout(fit, 0);
     document.querySelectorAll('[data-note]').forEach(function (n) { n.hidden = state.notes !== 'on'; });
+  }
+  var DUE = 4500;
+  function euros(c) { return (c / 100).toFixed(2).replace('.', ',') + '\u00a0€'; }
+  function attachedCents() {
+    var t = 0;
+    document.querySelectorAll('[data-cents]').forEach(function (c) { if (c.checked) t += Number(c.getAttribute('data-cents')); });
+    return t;
+  }
+  function summarize() {
+    var el = document.querySelector('[data-summary]'); if (!el) return;
+    var a = attachedCents();
+    el.textContent = '';
+    var strong = document.createElement('strong');
+    strong.textContent = euros(a) + ' rattachés sur ' + euros(DUE) + ' dus';
+    el.appendChild(strong);
+    el.appendChild(document.createTextNode(a === 0 ? ' : rien n\u2019est rattaché, la réponse attend son paiement.' : a >= DUE ? ' : la réponse sera payée.' : ' : il restera ' + euros(DUE - a) + ' à payer.'));
+  }
+  document.querySelectorAll('[data-cents]').forEach(function (c) { c.addEventListener('change', summarize); });
+  function toastText() {
+    if (state.form === 'free') return 'Réponse ajoutée.';
+    if (!document.getElementById('ogm-own').checked || state.ogm === 'none') return 'Réponse ajoutée. Elle attend son paiement.';
+    var a = attachedCents();
+    if (a === 0) return 'Réponse ajoutée. Elle attend son paiement.';
+    return a >= DUE ? 'Réponse ajoutée. ' + euros(a) + ' rattachés : elle est payée.' : 'Réponse ajoutée. ' + euros(a) + ' rattachés, il reste ' + euros(DUE - a) + ' à payer.';
   }
   document.querySelectorAll('input[name="ogm-mode"]').forEach(function (r) { r.addEventListener('change', render); });
   document.querySelectorAll('[data-open]').forEach(function (b) { b.addEventListener('click', function () { open(b.dataset.open); render(); }); });
   document.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', closeAll); });
   document.querySelector('[data-save]').addEventListener('click', function () {
+    document.querySelector('[data-toast-text]').textContent = toastText();
     closeAll();
     var t = document.getElementById('toast'); t.hidden = false; t.classList.add('show');
     setTimeout(function () { t.hidden = true; }, 3000);

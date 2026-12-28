@@ -56,7 +56,7 @@
 
 | # | Décision |
 |---|---|
-| **D9** | **Un registre permanent minimal** des seules OGM déjà attribuées, qui survit à la suppression de la créance. Il ne contient ni nom, ni coordonnées, ni montant, ni détail. Pas d'exception pour les créances de test. Une **contrainte d'unicité en base** et une écriture atomique s'appliquent à tous les créateurs de créances (Actualités, Locations, campagnes de Finances), et pas seulement à Actualités. Le générateur réessaie de façon sûre en cas de collision concurrente. |
+| **D9** | **Un registre permanent minimal** des seules OGM déjà attribuées, qui survit à la suppression de la créance. Il ne contient ni nom, ni coordonnées, ni montant, ni détail. Pas d'exception pour les créances de test. Une **contrainte d'unicité en base** et une écriture atomique s'appliquent à tous les créateurs de créances (Actualités, Locations, campagnes de Finances), et pas seulement à Actualités. Le générateur réessaie de façon sûre en cas de collision concurrente. **Le registre survit à une restauration de sauvegarde** : une réservation faite après la sauvegarde n'est pas perdue en la restaurant. Elle est conservée et fusionnée, sur le modèle de ce que `core/Maintenance/Restore/RestoreStateSnapshot.php` garde déjà lors d'une restauration (`RestoreBackupHandler`). |
 | **D10** | **Un index des OGM vues en banque**, tous comptes, exercices et sens confondus (champ dédié comme texte libre), par **index aveugle**. Il n'y a ni libellé en clair, ni seconde interprétation des OGM (`StructuredCommunicationService::extract()` reste la seule), ni déchiffrement de tout l'historique à chaque génération. Il est rempli une fois à la mise à jour, par une tâche de fond par lots, puis tenu à jour à chaque import, réimport, modification, suppression ou purge de mouvement, et après une restauration de sauvegarde. |
 
 ### Redirections d'URL (cœur)
@@ -105,6 +105,7 @@
 - **L'écran** : selon la maquette, avec D1 à D7.
 - **Le service** : une méthode distincte de `submit()`, par exemple `addManually()`, qui partage ses contrôles et son verrou sans les assouplir, sauf `isOpen()` (D2). Elle prend la date d'encodage et l'auteur (le superadmin, journalisé).
 - **La créance** : une variante de `openReceivable()` avec OGM imposée. Les rattachements de D7 se font dans la même transaction, par l'API de Finances.
+- **Le choix du superadmin est respecté**, y compris par le rapprochement automatique. `createReceivable()` lance déjà le rapprochement automatique avant de rendre la main (`ExpectedReceivableService`, `ReceivableAllocationService`). Un crédit récent portant l'OGM, dans la fenêtre de #2019, serait donc imputé même décoché. Un candidat **décoché** reçoit, dans la même transaction, l'enregistrement existant « ce mouvement ne paie rien pour cette créance » (`allocate()` avec un montant de 0), que le passage automatique respecte. Les **paiements futurs** portant l'OGM restent rapprochés automatiquement comme aujourd'hui.
 - **La protection contre le double clic** : un jeton à usage unique pour la fenêtre, et une contrainte côté serveur.
 
 ## 4. Lots, ordre et parallélisme
@@ -136,11 +137,13 @@
   - une collision entre modules, comptes et années ;
   - le générateur qui évite une OGM vue en banque (crédit **et** débit, autre compte, OGM extraite du texte libre) ;
   - l'index après un réimport, une suppression ou une purge ;
-  - la migration avec des doublons préexistants.
+  - la migration avec des doublons préexistants ;
+  - une OGM réservée après une sauvegarde reste réservée après la restauration de cette sauvegarde.
 - **Rapprochement** :
   - un virement de 2024 pour une créance de 2026, rattaché ;
   - un virement partiel, plusieurs crédits, aucun paiement, un trop-perçu, un mauvais compte, un débit, un crédit déjà imputé ou déclaré « pas un paiement » ;
   - un changement entre la vérification et l'enregistrement ;
+  - un crédit récent décoché, jamais imputé par le passage automatique ;
   - un paiement ultérieur rapproché automatiquement ;
   - #2019 inchangé.
 - **Redirections** :
