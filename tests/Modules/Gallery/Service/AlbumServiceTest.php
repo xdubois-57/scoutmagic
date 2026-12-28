@@ -424,6 +424,35 @@ class AlbumServiceTest extends TestCase
         $this->assertSame(Album::MIGRATION_IN_PROGRESS, $album?->migrationStatus);
     }
 
+    /**
+     * Two locations configured on one folder are one place (#2148): the move
+     * is refused at the form, before any task is scheduled.
+     */
+    public function testAMoveToAnotherLocationOnTheSameFolderIsRefusedAtTheForm(): void
+    {
+        $id = $this->albumRepository->create(
+            Album::TYPE_LOCAL, 'Titre', null, '2026-01-01', null, $this->scoutYearId, null, $this->locationId,
+            $this->authorId
+        );
+        $twinId = $this->storageLocationRepository->create(
+            StorageLocationType::Local, 'Même dossier', new LocalLocationConfig('gallery/'), null
+        );
+        $this->storageLocationRepository->recordCheckResult($twinId, true, null);
+        $this->schedulerService->expects($this->never())->method('scheduleAfter');
+
+        try {
+            $this->service->startMigration($id, $twinId, Role::CHIEF, 'chief@test.com');
+            $this->fail('A move between two locations on the same folder must be refused.');
+        } catch (GalleryException $e) {
+            $this->assertSame(
+                'Ces deux emplacements désignent le même endroit : il n\'y a rien à déplacer.',
+                $e->getMessage()
+            );
+        }
+
+        $this->assertSame(Album::MIGRATION_NONE, $this->albumRepository->findById($id)?->migrationStatus);
+    }
+
     public function testStartMigrationSchedulesTheTaskAndMarksInProgress(): void
     {
         $id = $this->albumRepository->create(Album::TYPE_LOCAL, 'Titre', null, '2026-01-01', null, $this->scoutYearId, null, $this->locationId, $this->authorId);
