@@ -36,6 +36,9 @@ use Modules\InboundMail\Client\FetchedMessage;
  */
 class MimeMessageParser
 {
+    /** The part of a delivery report that returns the refused message. */
+    private const RETURNED_MESSAGE_TYPES = ['message/rfc822', 'message/global', 'text/rfc822-headers'];
+
     /**
      * How deep a nested multipart structure is followed. Real mail nests
      * two or three levels (`mixed` → `alternative` → `related`); anything
@@ -152,6 +155,13 @@ class MimeMessageParser
             return;
         }
 
+        // An unnamed returned message in a report gives its headers, like a
+        // named one, never its content (#2141).
+        if ($inReport && in_array(self::parameterlessValue($contentType), self::RETURNED_MESSAGE_TYPES, true)) {
+            self::appendBody($bodyText, self::reportTextOf($contentType, $headers, $body));
+            return;
+        }
+
         $decoded = self::decodeBody($headers, $body);
 
         if (str_starts_with($contentType, 'text/html')) {
@@ -182,9 +192,9 @@ class MimeMessageParser
     {
         return match (self::parameterlessValue($contentType)) {
             'message/delivery-status' => self::decodeBody($headers, $body),
-            'message/rfc822', 'message/global', 'text/rfc822-headers'
-                => self::splitHeadersAndBody(ltrim(self::decodeBody($headers, $body)))[0],
-            default => '',
+            default => in_array(self::parameterlessValue($contentType), self::RETURNED_MESSAGE_TYPES, true)
+                ? self::splitHeadersAndBody(ltrim(self::decodeBody($headers, $body)))[0]
+                : '',
         };
     }
 

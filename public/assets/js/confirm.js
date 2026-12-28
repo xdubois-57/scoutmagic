@@ -57,6 +57,11 @@
     // whenever no dialog is open.
     var open = null;
 
+    // The Bootstrap dialog last told to go, which may still be on screen:
+    // its hide is a transition, and the next dialog waits for its end
+    // (issue #2160).
+    var leaving = null;
+
     /**
      * The dialog's buttons. No « Annuler » when there is nothing to
      * decline: inform() says why something cannot be done, and its one
@@ -282,8 +287,22 @@
         dialog.appendChild(content);
         root.appendChild(dialog);
 
-        close.addEventListener('click', dismiss);
-        cancelBtn?.addEventListener('click', dismiss);
+        // Each control answers for ITS dialog only: a dialog on its way out
+        // stays clickable until its transition ends, and must not answer
+        // the question that replaced it.
+        /** @param {boolean|string|Object<string, string>} result */
+        var agree = function (result) {
+            if (open?.root === root) {
+                settle(result);
+            }
+        };
+        var decline = function () {
+            if (open?.root === root) {
+                dismiss();
+            }
+        };
+        close.addEventListener('click', decline);
+        cancelBtn?.addEventListener('click', decline);
         /** @returns {boolean|string|Object<string, string>} */
         var answer = function () {
             if (form !== null) {
@@ -292,14 +311,14 @@
             return field === null ? true : field.value;
         };
         confirmBtn.addEventListener('click', function () {
-            settle(answer());
+            agree(answer());
         });
         form?.inputs.forEach(function (input) {
             // Enter in any field agrees, as it does in a prompt.
             input.addEventListener('keydown', function (e) {
                 if (e.key === 'Enter') {
                     e.preventDefault();
-                    settle(answer());
+                    agree(answer());
                 }
             });
         });
@@ -309,7 +328,7 @@
             field.addEventListener('keydown', function (e) {
                 if (e.key === 'Enter') {
                     e.preventDefault();
-                    settle(field.value);
+                    agree(field.value);
                 }
             });
         }
@@ -548,8 +567,7 @@
             el.removeAttribute('id');
         });
         if (closing.instance) {
-            closing.root.addEventListener('hidden.bs.modal', function () { closing.root.remove(); });
-            closing.instance.hide();
+            hideDialog(closing);
         } else {
             if (closing.backdrop) {
                 closing.backdrop.remove();
@@ -567,6 +585,29 @@
             opener.focus({ preventScroll: true });
         }
         closing.resolve(result);
+    }
+
+    /**
+     * Takes a Bootstrap dialog off the screen, whatever stage its opening
+     * has reached. Its `hidden.bs.modal` listener (see show()) removes it.
+     *
+     * @param {{root: HTMLElement, instance: any, started: boolean, shown: boolean, gone: boolean}} dialog
+     * @returns {void}
+     */
+    function hideDialog(dialog) {
+        if (dialog.gone) {
+            // Bootstrap closed it itself (backdrop click).
+            return;
+        }
+        if (!dialog.started) {
+            // Still waiting behind the one before it: nothing to animate.
+            dialog.root.remove();
+            return;
+        }
+        leaving = dialog.root;
+        // Mid-opening, Bootstrap ignores hide() without a word: the
+        // `shown.bs.modal` listener hides it then.
+        dialog.instance.hide();
     }
 
     /**
@@ -656,15 +697,19 @@
                 document.body.appendChild(backdrop);
             }
 
-            open = {
+            var dialog = {
                 root: built.root,
                 instance: instance,
                 backdrop: backdrop,
                 resolve: resolve,
                 onKeydown: onKeydown,
                 cancelValue: cancelValue,
-                opener: opener
+                opener: opener,
+                started: false,
+                shown: false,
+                gone: false
             };
+            open = dialog;
 
             document.addEventListener('keydown', onKeydown);
             // Bootstrap dismisses on backdrop click for us; without it, the
@@ -677,12 +722,43 @@
                 });
             }
 
-            if (instance) {
-                built.root.addEventListener('hidden.bs.modal', dismiss);
-                built.root.addEventListener('shown.bs.modal', takeFocus);
-                instance.show();
-            } else {
+            if (!instance) {
                 takeFocus();
+                return;
+            }
+
+            // Both listeners speak for THIS dialog only. A closing dialog's
+            // `hidden.bs.modal` arrives after the next one has opened; it
+            // used to cancel that one and leave it on screen, dead (#2160).
+            built.root.addEventListener('hidden.bs.modal', function () {
+                dialog.gone = true;
+                if (open === dialog) {
+                    dismiss();
+                }
+                built.root.remove();
+            });
+            built.root.addEventListener('shown.bs.modal', function () {
+                dialog.shown = true;
+                if (open === dialog) {
+                    takeFocus();
+                } else {
+                    // Answered or replaced while it was still opening.
+                    instance.hide();
+                }
+            });
+
+            var start = function () {
+                if (open === dialog) {
+                    dialog.started = true;
+                    instance.show();
+                }
+            };
+            // Two Bootstrap modals in transition at once fight over the
+            // page (scroll lock, backdrop): let the previous one leave.
+            if (leaving?.isConnected) {
+                leaving.addEventListener('hidden.bs.modal', start, { once: true });
+            } else {
+                start();
             }
         });
     }

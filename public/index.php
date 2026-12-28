@@ -3814,6 +3814,9 @@ $attentionProviders = [
     // shut until a superadmin decides (issue #1469). Core's, because the
     // usual cause is the test_tools module not loading at all.
     new \Core\Security\SandboxLossAttentionProvider($sandboxLossState),
+    // A restore interrupted half way whose rollback failed (issue #2139):
+    // the one way back, the safety copy, is listed nowhere else.
+    new \Core\Maintenance\Restore\InterruptedRestoreAttentionProvider(dirname(__DIR__) . '/storage'),
     // Former members past the retention duration while nobody confirmed
     // the purge's first pass (RGPD chantier, IT-04).
     new \Core\Privacy\Retention\RetentionAttentionProvider(

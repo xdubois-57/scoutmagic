@@ -620,6 +620,22 @@ class AlbumService
             );
         }
 
+        // The obvious case of two locations that are one place (#2148): the
+        // same type, the same target, reached with the same account — one
+        // WebDAV address or one S3 endpoint can hold a separate space per
+        // account. The task checks again with the storages themselves, for
+        // what no configuration shows: a symbolic link, two addresses of
+        // one share.
+        if (
+            $target->type === $currentLocation->type
+            && $target->config->target() === $currentLocation->config->target()
+            && StorageLocationService::sameCredentialDestination($currentLocation->config, $target->config)
+        ) {
+            throw new GalleryException(
+                'Ces deux emplacements désignent le même endroit : il n\'y a rien à déplacer.'
+            );
+        }
+
         $target = $this->storageLocationService->checkFresh($target);
         if ($target->lastCheckOk !== true) {
             throw new GalleryException('Cet emplacement n\'est pas disponible actuellement — testez-le avant de '

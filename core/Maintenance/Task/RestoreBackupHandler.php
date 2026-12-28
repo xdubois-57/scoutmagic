@@ -28,6 +28,8 @@ use Core\Maintenance\Portable\PortableRestore;
 use Core\Maintenance\Remote\RemoteBackupDestination;
 use Core\Maintenance\Remote\RemotePassphrase;
 use Core\Maintenance\RequesterNotice;
+use Core\Maintenance\Restore\InterruptedRestoreAttentionProvider;
+use Core\Maintenance\Restore\RestoreInProgress;
 use Core\Maintenance\Restore\RestoreStateSnapshot;
 use Core\Maintenance\Restore\UploadedBackup;
 use Core\Maintenance\RestoreArchiveCheck;
@@ -93,6 +95,10 @@ class RestoreBackupHandler implements TaskHandlerInterface
 
     private const TYPE_COMPLETED = 'core.restore_completed';
     private const TYPE_FAILED = 'core.restore_failed';
+
+    /** Told to the requester when the next pass rolled back a restore that died (issue #2139). */
+    public const INTERRUPTED_SENTENCE = 'La restauration a été interrompue avant la fin et a été annulée : le site '
+        . 'est revenu à son état d\'avant la restauration.';
 
     /** The journal's `scope` of a restore that brought back the configuration alone. */
     public const CONFIGURATION_SCOPE = 'configuration';
@@ -342,8 +348,13 @@ class RestoreBackupHandler implements TaskHandlerInterface
             $safetyBackupId = $safety['id'];
             $safetyDbDump = $safety['dbDump'];
             $safetyZip = $safety['zip'];
+            $inProgress = null;
 
             try {
+                // On the disk before the first write (issue #2139): a
+                // process killed from here on is rolled back by the next
+                // pass.
+                $inProgress = $this->beginWrites($context, $safety, $requestedBy, $payload);
                 // Steps 2-5: restore DB, restore files, migrate schema (the
                 // restored DB may be older than the current code).
                 $restoredFrom = $this->restoredFrom($payload, $backupRepository);
@@ -361,10 +372,12 @@ class RestoreBackupHandler implements TaskHandlerInterface
                     // database that holds them is replaced (#832) — put back
                     // on the pass that finishes the migration.
                     $bindingsHold = $this->holdStorageBindingsAside($context);
+                    $inProgress->remember(['bindings_hold' => $bindingsHold]);
                     // And today's list of backups, journal and off-site
                     // settings, the same way (#847, part 3) — after the
                     // safety copy, so its row is part of them.
                     $stateHold = RestoreStateSnapshot::holdAside($pdo, $context->storagePath);
+                    $inProgress->remember(['state_hold' => $stateHold]);
                     $todaysTasks = $this->oneShotTasks($pdo);
 
                     // Another database from here (issue #1440): no task of
@@ -418,15 +431,24 @@ class RestoreBackupHandler implements TaskHandlerInterface
                         'configuration' => $configOnly,
                     ]
                 );
+                $inProgress->handOver();
 
                 return;
             } catch (\Throwable $restoreError) {
+                if ($inProgress === null) {
+                    // The record could not be written: nothing else was
+                    // either, and nothing is to be rolled back.
+                    $this->refuseBeforeAnyWrite($context, $requestedBy, $restoreError);
+
+                    return;
+                }
                 // The rollback puts back the database the bindings were
                 // read from: there is nothing left to reconcile.
                 if ($bindingsHold !== null) {
                     @unlink($bindingsHold);
                 }
-                $this->rollbackToSafetyBackup(
+                $inProgress->enter(RestoreInProgress::PHASE_ROLLING_BACK);
+                $rolledBack = $this->rollbackToSafetyBackup(
                     $context,
                     $backupService,
                     (string) $safetyDbDump,
@@ -436,6 +458,7 @@ class RestoreBackupHandler implements TaskHandlerInterface
                     $restoreError,
                     $stateHold
                 );
+                $this->endRollback($inProgress, $rolledBack);
                 if ($stateHold !== null) {
                     @unlink($stateHold);
                 }
@@ -749,13 +772,25 @@ class RestoreBackupHandler implements TaskHandlerInterface
         $secretsHold = $restore->holdSecretsAside($secretsBefore);
         $bindingsHold = null;
         $stateHold = null;
+        try {
+            $inProgress = $this->beginWrites($context, $safety, $requestedBy, $payload, $secretsHold);
+        } catch (\Throwable $recordError) {
+            // Nothing written yet: nothing to roll back.
+            $archive->close();
+            @unlink($secretsHold);
+            $this->refuseBeforeAnyWrite($context, $requestedBy, $recordError);
+
+            return;
+        }
 
         try {
             // As on the ordinary path (#832) — and matched by id only when
             // the archive is this installation's own: another
             // installation's location 2 is not this one's.
             $bindingsHold = $this->holdStorageBindingsAside($context);
+            $inProgress->remember(['bindings_hold' => $bindingsHold]);
             $stateHold = RestoreStateSnapshot::holdAside($pdo, $context->storagePath);
+            $inProgress->remember(['state_hold' => $stateHold]);
             $todaysTasks = $this->oneShotTasks($pdo);
             $ownIdentity = $context->settings->get(InstallationIdentityService::INSTALLATION_ID_SETTING);
             $sameInstallation = is_string($ownIdentity) && $ownIdentity !== ''
@@ -798,6 +833,7 @@ class RestoreBackupHandler implements TaskHandlerInterface
                     'restored_journal_max_id' => $restoredJournalMaxId,
                 ]
             );
+            $inProgress->handOver();
         } catch (\Throwable $restoreError) {
             if ($bindingsHold !== null) {
                 @unlink($bindingsHold);
@@ -806,10 +842,10 @@ class RestoreBackupHandler implements TaskHandlerInterface
             // extracts the safety archive over the file tree, and the
             // installation it hands back must be the one that was here —
             // keys included, or it cannot read what it just recovered.
+            $inProgress->enter(RestoreInProgress::PHASE_ROLLING_BACK);
             $restore->restoreSecretsSnapshot($secretsBefore);
-            @unlink($secretsHold);
 
-            $this->rollbackToSafetyBackup(
+            $rolledBack = $this->rollbackToSafetyBackup(
                 $context,
                 $backupService,
                 $safety['dbDump'],
@@ -819,6 +855,12 @@ class RestoreBackupHandler implements TaskHandlerInterface
                 $restoreError,
                 $stateHold
             );
+            $this->endRollback($inProgress, $rolledBack);
+            // Only now: a rollback interrupted before this point is started
+            // again by the next pass, which needs the keys held here.
+            if ($rolledBack) {
+                @unlink($secretsHold);
+            }
             if ($stateHold !== null) {
                 @unlink($stateHold);
             }
@@ -1555,6 +1597,8 @@ class RestoreBackupHandler implements TaskHandlerInterface
             if (($payload['portable'] ?? false) === true && is_string($payload['portable_secrets_hold'] ?? null)) {
                 @unlink((string) $payload['portable_secrets_hold']);
             }
+            // The restore is over (issue #2139): nothing is left to undo.
+            (new RestoreInProgress($context->storagePath))->finish();
         } catch (\Throwable $migrationError) {
             if (is_string($payload['storage_bindings_hold'] ?? null)) {
                 @unlink((string) $payload['storage_bindings_hold']);
@@ -1593,15 +1637,31 @@ class RestoreBackupHandler implements TaskHandlerInterface
                 return;
             }
 
+            $stateHold = is_string($payload['restore_state_hold'] ?? null)
+                ? (string) $payload['restore_state_hold']
+                : null;
+            $secretsHold = is_string($payload['portable_secrets_hold'] ?? null)
+                ? (string) $payload['portable_secrets_hold']
+                : null;
+            // A rollback this process dies in is started again by the next
+            // pass, as on the first attempt (issue #2139).
+            $inProgress = $this->beginRollbackRecord(
+                $context,
+                ['id' => $safetyBackupId, 'dbDump' => $safetyDbDumpPath, 'zip' => $safetyZipPath],
+                $requestedBy,
+                $payload,
+                $secretsHold,
+                $stateHold
+            );
+
             // Before the rollback, exactly as on the synchronous path and
             // for the same reason: the safety archive structurally cannot
             // carry storage/keys/ or storage/config/, so an installation
             // handed its own database back with the ARCHIVE's key would be
             // unable to read a single encrypted column — while the journal
             // reported a clean recovery.
-            if (is_string($payload['portable_secrets_hold'] ?? null)) {
-                (new PortableRestore($basePath, $context->storagePath))
-                    ->restoreSecretsHeldAside((string) $payload['portable_secrets_hold']);
+            if ($secretsHold !== null) {
+                (new PortableRestore($basePath, $context->storagePath))->restoreSecretsFromHold($secretsHold);
             }
 
             $backupService = new BackupService(
@@ -1615,10 +1675,7 @@ class RestoreBackupHandler implements TaskHandlerInterface
                     $context->storagePath
                 )
             );
-            $stateHold = is_string($payload['restore_state_hold'] ?? null)
-                ? (string) $payload['restore_state_hold']
-                : null;
-            $this->rollbackToSafetyBackup(
+            $rolledBack = $this->rollbackToSafetyBackup(
                 $context,
                 $backupService,
                 $safetyDbDumpPath,
@@ -1628,6 +1685,12 @@ class RestoreBackupHandler implements TaskHandlerInterface
                 $migrationError,
                 $stateHold
             );
+            if ($inProgress !== null) {
+                $this->endRollback($inProgress, $rolledBack);
+            }
+            if ($rolledBack && $secretsHold !== null) {
+                @unlink($secretsHold);
+            }
             if ($stateKeepFailed) {
                 // After the rollback, which puts back a journal older than
                 // this line. No path and no name.
@@ -1643,6 +1706,291 @@ class RestoreBackupHandler implements TaskHandlerInterface
             if ($stateHold !== null) {
                 @unlink($stateHold);
             }
+        }
+    }
+
+    /**
+     * {@see recoverInterrupted()} from `public/cron.php`, before its
+     * bootstrap: a context built here from the connection alone — the
+     * entry points never build their own (PrivacyCompositionParityTest).
+     * Its mailer is local and never used: the rollback of an interrupted
+     * restore sends nothing, and reads no setting nor privacy provider.
+     */
+    public static function recoverInterruptedAtStartup(
+        \Core\Database\Connection $connection,
+        EncryptionService $encryption,
+        string $storagePath
+    ): bool {
+        $pdo = $connection->getPdo();
+
+        return (new self())->recoverInterrupted(new TaskContext(
+            $connection,
+            $encryption,
+            new \Core\Mail\MailService('local', '', '', '', new \Core\Mail\DkimManager($storagePath), ''),
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($pdo)),
+            new \Core\Config\SettingService(new \Core\Config\SettingRepository($pdo)),
+            new \Core\Security\UserAccountRepository($pdo, $encryption),
+            $storagePath
+        ));
+    }
+
+    /**
+     * The next scheduler pass's half of issue #2139: a restore whose
+     * process died after its first write — its record on the disk, its
+     * lock free — is rolled back to the safety copy it took, at once and
+     * without reading `backups` nor its own task, both possibly replaced.
+     * A restore still running holds the lock and is left alone.
+     *
+     * Called by `public/cron.php` right after the single-flight lock, with
+     * a context built from the connection alone: the database it repairs
+     * may lack the very tables the rest of the bootstrap reads (`settings`,
+     * `scheduled_actions`). The requester is told by the pass after, on
+     * the whole database this one put back ({@see announceRecovery()}).
+     *
+     * Returns whether it replaced the database, in which case the pass
+     * ends there.
+     */
+    public function recoverInterrupted(TaskContext $context): bool
+    {
+        $inProgress = new RestoreInProgress($context->storagePath);
+        try {
+            $record = $inProgress->takeOverIfAbandoned();
+        } catch (\Throwable $lockError) {
+            // A lock that cannot even be opened must not stop every pass:
+            // the record stays, for a pass that can.
+            error_log('ScoutMagic: resuming an interrupted restore is not possible: '
+                . $lockError->getMessage());
+
+            return false;
+        }
+        if ($record === null) {
+            return false;
+        }
+
+        $requestedBy = is_int($record['requested_by'] ?? null) ? $record['requested_by'] : null;
+        $stateHold = is_string($record['state_hold'] ?? null) ? $record['state_hold'] : null;
+        $secretsHold = is_string($record['secrets_hold'] ?? null) ? $record['secrets_hold'] : null;
+        $inProgress->enter(RestoreInProgress::PHASE_ROLLING_BACK);
+
+        $basePath = dirname($context->storagePath);
+        $rolledBack = false;
+        try {
+            if ($secretsHold !== null) {
+                (new PortableRestore($basePath, $context->storagePath))->restoreSecretsFromHold($secretsHold);
+            }
+            // As on the resume pass's rollback: the locations of whatever
+            // database is there, none when its table is missing.
+            $backupService = new BackupService(
+                $context->connection,
+                $context->storagePath,
+                $basePath,
+                new DiskBudget($context->storagePath, $context->settings),
+                DeclaredStorageDirectories::fromDatabase(
+                    $context->connection->getPdo(),
+                    $context->encryption,
+                    $context->storagePath
+                )
+            );
+            $rolledBack = $this->rollbackToSafetyBackup(
+                $context,
+                $backupService,
+                (string) ($record['safety_db_dump'] ?? ''),
+                (string) ($record['safety_zip'] ?? ''),
+                (int) ($record['safety_backup_id'] ?? 0),
+                $requestedBy,
+                new BackupException('Restauration interrompue avant la fin.'),
+                $stateHold,
+                interrupted: true
+            );
+        } catch (\Throwable) {
+            $rolledBack = false;
+        }
+
+        // The task that ran the restore is in the copy, still marked as
+        // running: without this, it would be reclaimed and run again hours
+        // later — and, after a failed rollback, overwrite the record that
+        // says where the copy is. Best effort on a database that may be
+        // broken.
+        $taskId = (int) ($record['scheduled_action_id'] ?? 0);
+        if ($taskId > 0) {
+            try {
+                (new SchedulerRepository($context->connection->getPdo()))->markFailed(
+                    $taskId,
+                    $rolledBack ? 'Restauration interrompue puis annulée.' : 'Restauration interrompue, retour échoué.'
+                );
+            } catch (\Throwable) {
+            }
+        }
+        $bindingsHold = is_string($record['bindings_hold'] ?? null) ? $record['bindings_hold'] : null;
+        if ($rolledBack) {
+            foreach ([$stateHold, $secretsHold, $bindingsHold] as $hold) {
+                if ($hold !== null) {
+                    @unlink($hold);
+                }
+            }
+            $inProgress->markRecovered();
+            $inProgress->release();
+        } else {
+            $inProgress->keepAfterFailedRollback();
+            // The one channel that needs no database: the site's pages may
+            // be down with it. Paths from the site root, no password.
+            error_log(
+                'ScoutMagic: an interrupted restore could not be rolled back. Safety copy: '
+                . InterruptedRestoreAttentionProvider::copyLocation($record, $context->storagePath)
+            );
+        }
+        $context->endPass(PassEnd::AbandonRemaining);
+
+        return true;
+    }
+
+    /**
+     * The pass after a recovery, on the whole database it put back: the
+     * requester is told the restore was interrupted and cancelled, and the
+     * record goes.
+     */
+    public function announceRecovery(TaskContext $context): void
+    {
+        $inProgress = new RestoreInProgress($context->storagePath);
+        try {
+            $record = $inProgress->takeRecovered();
+        } catch (\Throwable) {
+            // Best effort: the pass goes on; a later one tells the requester.
+            return;
+        }
+        if ($record === null) {
+            return;
+        }
+        try {
+            RequesterNotice::sendAboutRestore(
+                $context,
+                is_int($record['requested_by'] ?? null) ? $record['requested_by'] : null,
+                self::TYPE_FAILED,
+                'Restauration interrompue',
+                self::INTERRUPTED_SENTENCE
+            );
+        } catch (\Throwable) {
+            // Best effort, as every other notice of this recovery: losing
+            // it must not cost the whole pass.
+        } finally {
+            $inProgress->finish();
+        }
+    }
+
+    /**
+     * Before anything reads the site's secrets (`public/cron.php`): a
+     * portable restore killed while it wrote `master.key` and
+     * `secrets.enc` leaves a pair that does not open, and no pass could
+     * start to roll it back. The pair held aside before the restore is put
+     * back — nothing else, the rest waits for {@see recoverInterrupted()}.
+     */
+    public static function recoverHeldSecrets(string $storagePath): void
+    {
+        $inProgress = new RestoreInProgress($storagePath);
+        try {
+            $record = $inProgress->takeOverIfAbandoned();
+            if ($record !== null && is_string($record['secrets_hold'] ?? null)) {
+                (new PortableRestore(dirname($storagePath), $storagePath))
+                    ->restoreSecretsFromHold($record['secrets_hold']);
+            }
+        } catch (\Throwable) {
+            // Best effort: the pass goes on to fail or recover as before.
+        } finally {
+            $inProgress->release();
+        }
+    }
+
+    /**
+     * The record of the writes about to begin (issue #2139).
+     *
+     * @param array{id: int, dbDump: string, zip: string} $safety
+     * @param array<string, mixed> $payload
+     */
+    private function beginWrites(
+        TaskContext $context,
+        array $safety,
+        ?int $requestedBy,
+        array $payload,
+        ?string $secretsHold = null
+    ): RestoreInProgress {
+        $inProgress = new RestoreInProgress($context->storagePath);
+        $inProgress->begin([
+            'safety_backup_id' => $safety['id'],
+            'safety_db_dump' => $safety['dbDump'],
+            'safety_zip' => $safety['zip'],
+            'requested_by' => $requestedBy,
+            'scheduled_action_id' => (int) ($payload['scheduled_action_id'] ?? 0),
+            'secrets_hold' => $secretsHold,
+        ]);
+
+        return $inProgress;
+    }
+
+    /**
+     * The record of a rollback on the resume pass, or null when it cannot
+     * be written — the rollback is attempted all the same.
+     *
+     * @param array{id: int, dbDump: string, zip: string} $safety
+     * @param array<string, mixed> $payload
+     */
+    private function beginRollbackRecord(
+        TaskContext $context,
+        array $safety,
+        ?int $requestedBy,
+        array $payload,
+        ?string $secretsHold,
+        ?string $stateHold
+    ): ?RestoreInProgress {
+        try {
+            $inProgress = new RestoreInProgress($context->storagePath);
+            // The task that ran the restore, from the record it handed over:
+            // this pass's own id is a row of the restored database, which
+            // the rollback is about to replace (review of #2174).
+            $handedOver = $inProgress->read();
+            $originalTask = (int) ($handedOver['scheduled_action_id'] ?? 0);
+            $inProgress->begin([
+                'safety_backup_id' => $safety['id'],
+                'safety_db_dump' => $safety['dbDump'],
+                'safety_zip' => $safety['zip'],
+                'requested_by' => $requestedBy,
+                'scheduled_action_id' => $originalTask,
+                'secrets_hold' => $secretsHold,
+                'state_hold' => $stateHold,
+            ], RestoreInProgress::PHASE_ROLLING_BACK);
+
+            return $inProgress;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** A restore stopped before its first write: said as such, nothing to undo. */
+    private function refuseBeforeAnyWrite(TaskContext $context, ?int $requestedBy, \Throwable $error): void
+    {
+        $context->journal->log(
+            'core',
+            'backup_restore_failed',
+            'warning',
+            'Restauration abandonnée avant toute écriture',
+            ['error' => $error->getMessage()],
+            $requestedBy
+        );
+        RequesterNotice::sendAboutRestore(
+            $context,
+            $requestedBy,
+            self::TYPE_FAILED,
+            'Échec de la restauration',
+            'La restauration n\'a pas pu commencer — aucune modification n\'a été effectuée.'
+        );
+    }
+
+    /** A rollback that succeeded leaves nothing; one that failed leaves its record. */
+    private function endRollback(RestoreInProgress $inProgress, bool $rolledBack): void
+    {
+        if ($rolledBack) {
+            $inProgress->finish();
+        } else {
+            $inProgress->keepAfterFailedRollback();
         }
     }
 
@@ -1866,16 +2214,22 @@ class RestoreBackupHandler implements TaskHandlerInterface
         int $safetyBackupId,
         ?int $requestedBy,
         \Throwable $error,
-        ?string $stateHold = null
-    ): void {
-        $context->journal->log(
-            'core',
-            'backup_restore_failed',
-            'warning',
-            'Échec de la restauration',
-            ['error' => $error->getMessage()],
-            $requestedBy
-        );
+        ?string $stateHold = null,
+        bool $interrupted = false
+    ): bool {
+        // Not for a restore that was interrupted: the database is half
+        // replaced, its journal may be missing, and nothing failed in this
+        // process — the line written after the rollback says what happened.
+        if (!$interrupted) {
+            $context->journal->log(
+                'core',
+                'backup_restore_failed',
+                'warning',
+                'Échec de la restauration',
+                ['error' => $error->getMessage()],
+                $requestedBy
+            );
+        }
 
         try {
             // By the safety copy's id, never its row: the row may be gone
@@ -1902,37 +2256,68 @@ class RestoreBackupHandler implements TaskHandlerInterface
                 $context->storagePath,
                 self::SAFETY_TYPE
             );
-            $context->journal->log(
-                'core',
-                'backup_restore_rolled_back',
-                'warning',
-                'Restauration automatique de l\'état précédent effectuée après échec de restauration',
-                // The cause, written here and not only above (issue #1229):
-                // the `backup_restore_failed` line is in the database this
-                // rollback has just replaced by one that predates it, so a
-                // rollback that succeeds would otherwise erase why it was
-                // needed. This entry is written after.
-                ['error' => $error->getMessage()],
-                $requestedBy
-            );
-            $notifyTitle = 'Échec de la restauration';
-            $notifyBody = 'Échec de la restauration : le site est revenu à son état d\'avant, '
-                . 'rien n\'a été perdu.';
+            // Done whether or not its journal line can be written: never
+            // reported as a failed rollback for that.
+            $rolledBack = true;
+            try {
+                $context->journal->log(
+                    'core',
+                    $interrupted ? 'backup_restore_interrupted' : 'backup_restore_rolled_back',
+                    'warning',
+                    $interrupted
+                        ? 'Restauration interrompue avant la fin : retour automatique à l\'état précédent effectué'
+                        : 'Restauration automatique de l\'état précédent effectuée après échec de restauration',
+                    // The cause, written here and not only above (issue #1229):
+                    // the `backup_restore_failed` line is in the database this
+                    // rollback has just replaced by one that predates it, so a
+                    // rollback that succeeds would otherwise erase why it was
+                    // needed. This entry is written after.
+                    ['error' => $error->getMessage()],
+                    $requestedBy
+                );
+            } catch (\Throwable) {
+            }
+            $notifyTitle = $interrupted ? 'Restauration interrompue' : 'Échec de la restauration';
+            $notifyBody = $interrupted
+                ? self::INTERRUPTED_SENTENCE
+                : 'Échec de la restauration : le site est revenu à son état d\'avant, rien n\'a été perdu.';
         } catch (\Throwable $rollbackError) {
-            $context->journal->log(
-                'core',
-                'backup_restore_rollback_failed',
-                'error',
-                'La restauration automatique après échec a elle-même échoué',
-                ['error' => $rollbackError->getMessage()],
-                $requestedBy
-            );
+            $rolledBack = false;
+            // Best effort: after an interruption, the database the journal
+            // lives in may be the half-replaced one.
+            try {
+                $context->journal->log(
+                    'core',
+                    'backup_restore_rollback_failed',
+                    'error',
+                    'La restauration automatique après échec a elle-même échoué',
+                    ['error' => $rollbackError->getMessage(), 'interrupted' => $interrupted],
+                    $requestedBy
+                );
+            } catch (\Throwable) {
+            }
             $notifyTitle = 'Échec critique de la restauration';
-            $notifyBody = 'La restauration a échoué et la restauration automatique de l\'état précédent a également '
-                . 'échoué. Une intervention manuelle est nécessaire.';
+            $notifyBody = $interrupted
+                ? 'La restauration a été interrompue avant la fin et le retour automatique à l\'état précédent a '
+                    . 'échoué : le site est peut-être incomplet. Une intervention manuelle est nécessaire ; '
+                    . 'l\'emplacement de la copie de sécurité est indiqué dans les points d\'attention.'
+                : 'La restauration a échoué et la restauration automatique de l\'état précédent a également '
+                    . 'échoué. Une intervention manuelle est nécessaire.';
         }
 
-        RequesterNotice::sendAboutRestore($context, $requestedBy, self::TYPE_FAILED, $notifyTitle, $notifyBody);
+        if ($interrupted && $rolledBack) {
+            // Told by the next pass, on the whole database this one put
+            // back (announceRecovery()), not from this minimal one.
+            return true;
+        }
+        try {
+            RequesterNotice::sendAboutRestore($context, $requestedBy, self::TYPE_FAILED, $notifyTitle, $notifyBody);
+        } catch (\Throwable) {
+            // The rollback's outcome does not depend on its notice, and the
+            // record on the disk keeps what a failed one has to say.
+        }
+
+        return $rolledBack;
     }
 
     /**
