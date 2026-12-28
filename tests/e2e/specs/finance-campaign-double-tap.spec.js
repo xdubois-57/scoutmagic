@@ -27,10 +27,26 @@ const FIXTURE = path.resolve(
 const STAMP = Date.now();
 const ACCOUNT_NAME = `Compte double appui E2E ${STAMP}`;
 
-// Deactivated whatever happened: an active account sorted before another
-// spec's becomes the one that spec finds selected (see the same hook in
+/** @type {string[]} the campaigns created, for the hook below */
+let campaigns = [];
+
+// Both undone whatever happened. A campaign left open keeps « Reste à
+// payer » on the administrator's home page, which public-home-page.spec.js
+// expects to clear; an active account sorted before another spec's becomes
+// the one that spec finds selected (see the same hook in
 // finance-payment-labels.spec.js). Never throws over a real failure.
 test.afterEach(async ({ page }) => {
+    for (const campaign of campaigns) {
+        try {
+            await page.goto(campaign, { waitUntil: 'load' });
+            await page.getByRole('button', { name: 'Clôturer', exact: true }).click({ timeout: scaled(5_000) });
+            await expect(page.getByRole('button', { name: 'Rouvrir', exact: true }))
+                .toBeVisible({ timeout: scaled(15_000) });
+        } catch {
+            // Deliberately swallowed — see above.
+        }
+    }
+    campaigns = [];
     try {
         await page.goto('/config/finance/accounts', { waitUntil: 'domcontentloaded' });
         const row = page.getByRole('row', { name: new RegExp(ACCOUNT_NAME) });
@@ -99,6 +115,7 @@ test('a double tap on « Créer la campagne » creates one campaign', async ({ p
         setTimeout(() => button.click(), 60);
     });
     await page.waitForURL(/\/finance\/campaigns\/\d+$/, { waitUntil: 'load', timeout: scaled(20_000) });
+    campaigns.push(new URL(page.url()).pathname);
     expect(posts, 'the second tap sent nothing').toBe(1);
     expect(await campaignsNamed(page, tapped)).toBe(1);
 
@@ -113,6 +130,7 @@ test('a double tap on « Créer la campagne » creates one campaign', async ({ p
 
         return Promise.all([send(), send()]);
     });
+    campaigns.push(...new Set(landed.map((url) => new URL(url).pathname)));
     expect(landed[0]).toMatch(/\/finance\/campaigns\/\d+$/);
     expect(landed[1], 'the second send is led to the campaign of the first').toBe(landed[0]);
     expect(await campaignsNamed(page, sentTwice)).toBe(1);
