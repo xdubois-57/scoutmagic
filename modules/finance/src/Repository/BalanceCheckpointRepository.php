@@ -44,7 +44,9 @@ class BalanceCheckpointRepository
     /** The date of the newest reference balance, whatever its source; null when the account has none. */
     public function latestDate(int $accountId): ?string
     {
-        $stmt = $this->pdo->prepare('SELECT MAX(checkpoint_date) FROM finance_balance_checkpoints WHERE account_id = ?');
+        $stmt = $this->pdo->prepare(
+            'SELECT MAX(checkpoint_date) FROM finance_balance_checkpoints WHERE account_id = ?'
+        );
         $stmt->execute([$accountId]);
         $date = $stmt->fetchColumn();
 
