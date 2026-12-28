@@ -20,21 +20,31 @@ use Modules\Registration\Repository\ReenrollmentAnswer;
  * form live here:
  *
  * - **All or nothing.** One child in error and nothing is written.
- * - **Only what changed is written.** An answer identical to the stored one
- *   is neither rewritten nor journaled again.
+ * - **Only what this family changed is written.** Each card carries the
+ *   fingerprint of the answer it was drawn with (`seen`). A card sent back as
+ *   it was drawn is left alone even when somebody else saved another answer
+ *   since; a card that was edited AND saved elsewhere since is reported
+ *   rather than silently replaced.
  * - **A child left blank is allowed** and stays « Sans réponse »; a child
  *   with something typed but no answer chosen is an error.
  *
  * Who may answer for whom is NOT decided here: the controller checks
  * ReenrollmentFormService::mayAnswerFor() for every child sent.
  *
- * @phpstan-type Entry array{decision: string, preferred: int, comment: string, friends: list<string>}
+ * @phpstan-type Entry array{
+ *   decision: string,
+ *   preferred: int,
+ *   comment: string,
+ *   friends: list<string>,
+ *   seen: string
+ * }
  * @phpstan-type Card array{
  *   member_id: int,
  *   display_name: string,
  *   asks_section: bool,
  *   asks_friends: bool,
  *   friend_wish_limit: int,
+ *   arrival_sections: array<int, array{id: int, label: string}>,
  *   answer: ?ReenrollmentAnswer
  * }
  */
@@ -71,6 +81,7 @@ class ReenrollmentSubmissionService
                 'preferred' => (int) self::text($fields['preferred_section_id'] ?? ''),
                 'comment' => self::text($fields['family_comment'] ?? ''),
                 'friends' => $friends,
+                'seen' => self::text($fields['seen'] ?? ''),
             ];
         }
 
@@ -94,6 +105,10 @@ class ReenrollmentSubmissionService
             }
 
             $messages = [];
+            if (self::conflicts($card, $entry)) {
+                $messages[] = 'Une autre réponse pour ' . $card['display_name'] . ' a été enregistrée pendant que'
+                    . ' vous remplissiez la page. Vérifiez la vôtre, puis enregistrez à nouveau pour la remplacer.';
+            }
             if (!self::hasDecision($entry) && self::hasOtherInput($entry)) {
                 $messages[] = 'Choisissez une réponse pour ' . $card['display_name'] . '.';
             }
@@ -109,6 +124,81 @@ class ReenrollmentSubmissionService
         }
 
         return $errors;
+    }
+
+    /**
+     * The fingerprint of the answer a card is drawn with.
+     *
+     * @param Card $card
+     */
+    public static function fingerprint(array $card): string
+    {
+        $answer = $card['answer'];
+
+        return self::hash($card, [
+            'decision' => $answer->decision ?? '',
+            'preferred' => (int) ($answer->preferredSectionId ?? 0),
+            'comment' => (string) ($answer->familyComment ?? ''),
+            'friends' => $answer === null ? [] : array_values(array_map(
+                static fn(FriendWish $wish): string => $wish->rawName,
+                $answer->friendWishesWithin($card['friend_wish_limit'])
+            )),
+            'seen' => '',
+        ]);
+    }
+
+    /**
+     * Whether a card came back as it was drawn.
+     *
+     * @param Card $card
+     * @param Entry $entry
+     */
+    public static function untouched(array $card, array $entry): bool
+    {
+        return self::hash($card, $entry) === $entry['seen'];
+    }
+
+    /**
+     * Whether a card drawn before another save was edited too.
+     *
+     * @param Card $card
+     * @param Entry $entry
+     */
+    private static function conflicts(array $card, array $entry): bool
+    {
+        if ($entry['seen'] === '' || !self::hasDecision($entry)) {
+            return false;
+        }
+
+        $typed = self::hash($card, $entry);
+        $stored = self::fingerprint($card);
+
+        return $entry['seen'] !== $stored && $typed !== $stored && $typed !== $entry['seen'];
+    }
+
+    /**
+     * One form of an answer, typed or stored, holding only what the card
+     * shows: a field it does not show cannot have been changed there.
+     *
+     * @param Card $card
+     * @param Entry $entry
+     */
+    private static function hash(array $card, array $entry): string
+    {
+        $staying = $entry['decision'] !== ReenrollmentAnswer::DECISION_LEAVING;
+        $offered = array_column($card['arrival_sections'], 'id');
+        $friends = array_values(array_filter(
+            array_map('trim', $entry['friends']),
+            static fn(string $name): bool => $name !== ''
+        ));
+        $keepsSection = $staying && $card['asks_section'] && in_array($entry['preferred'], $offered, true);
+
+        return hash('sha256', (string) json_encode([
+            $entry['decision'],
+            $keepsSection ? $entry['preferred'] : 0,
+            trim(str_replace("\r\n", "\n", $entry['comment'])),
+            $staying && $card['asks_friends'] ? array_slice($friends, 0, $card['friend_wish_limit']) : [],
+        ], JSON_INVALID_UTF8_SUBSTITUTE));
     }
 
     /**
@@ -134,17 +224,20 @@ class ReenrollmentSubmissionService
                 continue;
             }
 
+            $typed = self::hash($card, $entry);
+            // As stored, or as it was drawn: this family changed nothing.
+            if ($card['answer'] !== null && ($typed === self::fingerprint($card) || $typed === $entry['seen'])) {
+                continue;
+            }
+
             // Only a section the card offered this child is kept (#1274): a
             // forged id is no preference, as « Peu importe » is.
-            $preferred = $this->formService->permittedPreference(
+            $changes[] = [$card, $entry, $this->formService->permittedPreference(
                 $card['member_id'],
                 $publicYearId,
                 $publicYearLabel,
                 $entry['preferred']
-            );
-            if (self::differs($card, $entry, $preferred)) {
-                $changes[] = [$card, $entry, $preferred];
-            }
+            )];
         }
 
         if ($changes === []) {
@@ -200,45 +293,5 @@ class ReenrollmentSubmissionService
         return $entry['preferred'] > 0
             || trim($entry['comment']) !== ''
             || array_filter($entry['friends'], static fn(string $name): bool => trim($name) !== '') !== [];
-    }
-
-    /**
-     * Whether the family changed anything they were asked about — a field
-     * the card does not show cannot have been changed by them.
-     *
-     * @param Card $card
-     * @param Entry $entry
-     */
-    private static function differs(array $card, array $entry, ?int $preferred): bool
-    {
-        $answer = $card['answer'];
-        if ($answer === null || $answer->decision !== $entry['decision']) {
-            return true;
-        }
-
-        $comment = static fn(string $value): string => trim(str_replace("\r\n", "\n", $value));
-        if ($comment((string) $answer->familyComment) !== $comment($entry['comment'])) {
-            return true;
-        }
-        if ($entry['decision'] === ReenrollmentAnswer::DECISION_LEAVING) {
-            return false;
-        }
-        if ($card['asks_section'] && $answer->preferredSectionId !== $preferred) {
-            return true;
-        }
-        if (!$card['asks_friends']) {
-            return false;
-        }
-
-        $typed = array_values(array_filter(
-            array_map('trim', $entry['friends']),
-            static fn(string $name): bool => $name !== ''
-        ));
-        $stored = array_values(array_map(
-            static fn(FriendWish $wish): string => $wish->rawName,
-            $answer->friendWishesWithin($card['friend_wish_limit'])
-        ));
-
-        return array_slice($typed, 0, $card['friend_wish_limit']) !== $stored;
     }
 }

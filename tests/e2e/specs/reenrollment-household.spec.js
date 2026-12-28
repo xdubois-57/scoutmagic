@@ -47,9 +47,23 @@ async function setCampaign(page, open) {
 test('one button saves the answers of all three children of a family, on a phone', async ({ page, browser }) => {
     test.setTimeout(scaled(120_000));
 
+    /** @type {string[]} */
+    const failures = [];
+    /** @param {import('@playwright/test').Page} watched */
+    const watch = (watched) => {
+        watched.on('pageerror', (error) => failures.push(error.message));
+        watched.on('response', (response) => {
+            if (response.status() >= 500) {
+                failures.push(`HTTP ${response.status()} on ${response.url()}`);
+            }
+        });
+    };
+    watch(page);
+
     const household = await seedSharedAddressSiblings(newStamp(), true);
     const adminContext = await browser.newContext();
     const admin = await adminContext.newPage();
+    watch(admin);
     await loginAsAdmin(admin);
     await setCampaign(admin, true);
 
@@ -83,8 +97,9 @@ test('one button saves the answers of all three children of a family, on a phone
         await submit.click();
 
         await expect(page.getByText(/Réponses enregistrées pour .*Merci !/)).toBeVisible();
-        await expect(page.getByText('Sans réponse')).toHaveCount(0);
+        await expect(page.locator('main .badge', { hasText: 'Sans réponse' })).toHaveCount(0);
         await expect(cards).toHaveCount(3);
+        expect(failures).toEqual([]);
     } finally {
         await setCampaign(admin, false);
         await adminContext.close();

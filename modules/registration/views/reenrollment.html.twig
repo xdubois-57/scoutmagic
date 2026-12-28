@@ -108,6 +108,7 @@
                 </dl>
             {% else %}
             <div class="reenrollment-child" data-member="{{ card.member_id }}">
+                <input type="hidden" name="{{ field }}[seen]" value="{{ card.seen }}">
                 {% if errors[card.member_id] is defined %}
                     <div class="alert alert-danger" role="alert">{{ errors[card.member_id] }}</div>
                 {% endif %}

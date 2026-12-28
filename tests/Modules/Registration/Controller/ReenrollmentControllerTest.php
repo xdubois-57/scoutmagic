@@ -457,6 +457,76 @@ class ReenrollmentControllerTest extends TestCase
         $this->assertMatchesRegularExpression('/id="decision-out-' . $cleo . '"\s+checked/', $body);
     }
 
+    /** @return array<int, string> the `seen` of each card of the page, by member id */
+    private function drawn(): array
+    {
+        preg_match_all('/name="children\[(\d+)\]\[seen\]" value="([0-9a-f]{64})"/', $this->page(), $found);
+
+        return array_combine(array_map('intval', $found[1]), $found[2]);
+    }
+
+    public function testAnUntouchedChildNeverOverwritesAnotherGuardiansAnswer(): void
+    {
+        [$alix, $bo] = $this->threeChildren();
+        $this->submit([$alix => ['decision' => 'reenrolled'], $bo => ['decision' => 'reenrolled']]);
+        $seen = $this->drawn();
+
+        // The other guardian, meanwhile.
+        $this->submit([$alix => ['decision' => 'leaving', 'seen' => $seen[$alix]]]);
+        $response = $this->submit([
+            $alix => ['decision' => 'reenrolled', 'seen' => $seen[$alix]],
+            $bo => ['decision' => 'leaving', 'seen' => $seen[$bo]],
+        ]);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertFalse($this->repository->findAnswer($alix, $this->targetYearId)?->isReenrolled());
+        $this->assertFalse($this->repository->findAnswer($bo, $this->targetYearId)?->isReenrolled());
+    }
+
+    public function testAChildEditedOnBothSidesIsReportedThenReplacedOnTheSecondPress(): void
+    {
+        [$alix] = $this->threeChildren();
+        $this->submit([$alix => ['decision' => 'reenrolled']]);
+        $seen = $this->drawn();
+        $this->submit([$alix => ['decision' => 'leaving', 'seen' => $seen[$alix]]]);
+
+        $mine = ['decision' => 'reenrolled', 'family_comment' => 'Elle reste', 'seen' => $seen[$alix]];
+        $response = $this->submit([$alix => $mine]);
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString('Une autre réponse pour', $response->getBody());
+        $this->assertFalse($this->repository->findAnswer($alix, $this->targetYearId)?->isReenrolled());
+        preg_match('/name="children\[' . $alix . '\]\[seen\]" value="([0-9a-f]{64})"/', $response->getBody(), $fresh);
+
+        $this->assertSame(302, $this->submit([$alix => ['seen' => $fresh[1]] + $mine])->getStatusCode());
+        $this->assertTrue($this->repository->findAnswer($alix, $this->targetYearId)?->isReenrolled());
+    }
+
+    public function testADepartureInABatchTicksTheBoxOnceTheAnswersAreIn(): void
+    {
+        [$alix, $bo] = $this->threeChildren();
+
+        $this->submit([$alix => ['decision' => 'leaving'], $bo => ['decision' => 'reenrolled']]);
+
+        $leaving = fn(int $id): int => (int) $this->pdo->query(
+            'SELECT leaving FROM member_years WHERE member_id = ' . $id . ' AND scout_year_id = ' . $this->currentYearId
+        )->fetchColumn();
+        $this->assertSame(1, $leaving($alix));
+        $this->assertSame(0, $leaving($bo));
+        $this->assertTrue($this->repository->findAnswer($alix, $this->targetYearId)?->appliedLeaving);
+    }
+
+    public function testAFormWithoutChildrenSavesNothingAndSaysSo(): void
+    {
+        $this->threeChildren();
+
+        $response = $this->controller->save($this->post(['decision' => 'leaving']), []);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame(0, $this->answerCount());
+        $this->assertStringContainsString("Rien n'a été enregistré", \Core\Http\FlashMessage::get()['message'] ?? '');
+    }
+
     public function testOneForeignChildAmongOnesOwnRefusesEverything(): void
     {
         [$alix] = $this->threeChildren();

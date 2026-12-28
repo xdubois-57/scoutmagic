@@ -108,6 +108,13 @@ class ReenrollmentController extends AbstractController
         $email = AuthSession::getEmail() ?? '';
         $publicYearId = (int) $publicYear['id'];
         $entries = ReenrollmentSubmissionService::read($request->getBody('children'));
+        // A form drawn before an update carries no `children`: say so rather
+        // than answer « rien n'a changé » over what was typed.
+        if ($entries === []) {
+            FlashMessage::set('error', "Rien n'a été enregistré. Saisissez à nouveau vos réponses.");
+
+            return $this->redirect(self::PAGE_URL);
+        }
 
         // The one check that matters, and it is a re-derivation rather
         // than a comparison with anything the request supplied. One child
@@ -198,8 +205,22 @@ class ReenrollmentController extends AbstractController
     /**
      * @param array{id: int, label: string} $publicYear
      * @param array{id: int, label: string} $targetYear
-     * @param array<int, array<string, mixed>> $cards
-     * @param array<int, array{decision: string, preferred: int, comment: string, friends: list<string>}> $submitted
+     * @param array<int, array{
+     *   member_id: int,
+     *   display_name: string,
+     *   asks_section: bool,
+     *   asks_friends: bool,
+     *   friend_wish_limit: int,
+     *   arrival_sections: array<int, array{id: int, label: string}>,
+     *   answer: ?ReenrollmentAnswer
+     * }> $cards
+     * @param array<int, array{
+     *   decision: string,
+     *   preferred: int,
+     *   comment: string,
+     *   friends: list<string>,
+     *   seen: string
+     * }> $submitted
      * @param array<int, string> $errors
      */
     private function page(
@@ -209,6 +230,22 @@ class ReenrollmentController extends AbstractController
         array $submitted = [],
         array $errors = []
     ): Response {
+        foreach ($cards as $index => $card) {
+            $stored = ReenrollmentSubmissionService::fingerprint($card);
+            $typed = $submitted[$card['member_id']] ?? null;
+            $cards[$index]['seen'] = $stored;
+            if ($typed === null || $typed['seen'] === '' || isset($errors[$card['member_id']])) {
+                continue;
+            }
+            // An untouched card that somebody else saved meanwhile shows
+            // their answer; any other keeps the fingerprint it was drawn with.
+            if (ReenrollmentSubmissionService::untouched($card, $typed)) {
+                unset($submitted[$card['member_id']]);
+            } else {
+                $cards[$index]['seen'] = $typed['seen'];
+            }
+        }
+
         return $this->render('@registration/reenrollment.html.twig', [
             'target_year_label' => $targetYear['label'],
             'current_year_label' => $publicYear['label'],
