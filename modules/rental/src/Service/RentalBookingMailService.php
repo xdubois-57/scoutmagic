@@ -1323,12 +1323,7 @@ class RentalBookingMailService
         );
     }
 
-    /**
-     * The renter's « Et maintenant ? » as their e-mails say it (#708,
-     * IT-15) — for the tracking page, which says the very same sentence
-     * under the status: the page and the e-mails cannot contradict each
-     * other. Null when it cannot be worked out.
-     */
+    /** What the booking's invoice concludes on, or null when it cannot be worked out. */
     private function invoiceBalance(RentalBooking $booking, RentalAsset $asset): ?InvoiceBalance
     {
         try {
@@ -1339,6 +1334,12 @@ class RentalBookingMailService
         }
     }
 
+    /**
+     * The renter's « Et maintenant ? » as their e-mails say it (#708,
+     * IT-15) — for the tracking page, which says the very same sentence
+     * under the status: the page and the e-mails cannot contradict each
+     * other. Null when it cannot be worked out.
+     */
     public function renterNextStep(RentalBooking $booking, RentalAsset $asset): ?RenterNextStep
     {
         try {

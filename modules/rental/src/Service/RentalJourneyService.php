@@ -207,9 +207,13 @@ class RentalJourneyService
      */
     public function invoiceBalance(RentalBooking $booking, RentalAsset $asset, ?array $payment = null): InvoiceBalance
     {
+        $payment ??= $this->payment($booking, $asset);
+
         return InvoiceBalance::of(
-            $payment ?? $this->payment($booking, $asset),
-            $this->stay?->latestValidatedSettlement($booking->id)
+            $payment,
+            $this->stay?->latestValidatedSettlement($booking->id),
+            // The same vetted refund figure as the invoice's (#2018).
+            $this->payments?->paymentInstructions($booking, $this->payments->settingsFor($asset->id), $payment)
         );
     }
 }

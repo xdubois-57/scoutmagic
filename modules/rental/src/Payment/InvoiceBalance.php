@@ -47,7 +47,8 @@ final class InvoiceBalance
                 (int) ($status['remaining_cents'] ?? 0),
                 max(0, (int) ($status['received_cents'] ?? 0) - (int) ($status['refunded_cents'] ?? 0)),
                 $overpaid,
-                (int) ($instructions['announced_overpaid_cents'] ?? $overpaid)
+                // Unknown means nothing is promised back (#2018).
+                (int) ($instructions['announced_overpaid_cents'] ?? 0)
             );
         }
         if ($settlement !== null) {

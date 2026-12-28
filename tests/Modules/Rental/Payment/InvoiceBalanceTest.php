@@ -31,6 +31,21 @@ class InvoiceBalanceTest extends TestCase
         );
     }
 
+    public function testAnUnvouchedSurplusIsNeverAnnouncedBack(): void
+    {
+        $status = $this->tracked(['remaining_cents' => 0, 'received_cents' => 56000, 'overpaid_cents' => 20000]);
+
+        foreach ([['announced_overpaid_cents' => 0], null] as $instructions) {
+            $balance = InvoiceBalance::of($status, null, $instructions);
+
+            $this->assertSame(0, $balance->announcedCents);
+            $this->assertSame(
+                'Rien à faire de votre côté : rien ne reste à payer.',
+                RenterNextStep::payInvoice($balance)->sentence
+            );
+        }
+    }
+
     public function testWithoutFinanceTheValidatedSettlementDecides(): void
     {
         $balance = InvoiceBalance::of(['available' => false], $this->settlement(-4000));
