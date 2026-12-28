@@ -330,12 +330,10 @@ final class StandardTemplates
             {{ participants }} participant(s).</p>
 
             <h3>Montant</h3>
-            <p>Total à payer&nbsp;: <strong>{{ prix_total }}</strong></p>
-            <p>Le détail des lignes figure en annexe de la présente facture.</p>
-
-            <h3>Paiement</h3>
-            <p>À verser sur le compte du bailleur avec la communication
-            <strong>{{ communication }}</strong>, dans les trente jours.</p>
+            <p>{{ detail_facture }}</p>
+            <p>Total à payer&nbsp;: <strong>{{ prix_total }}</strong><br>
+            {{ montant_recu }}</p>
+            <p><strong>{{ conclusion_facture }}</strong></p>
             <p>Garantie locative&nbsp;: {{ caution }}. Elle ne fait pas partie du prix de la
             location et est restituée après le séjour.</p>
 

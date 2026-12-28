@@ -1114,16 +1114,23 @@ class RentalStayService
         // one the deposit is held by hand and the version keeps its figures.
         $securityDeposit = $this->securityDepositAtValidation($booking, $settlement);
 
-        if (!$this->stayRepository->validateSettlement(
-            $settlementId,
-            $actorMemberId,
-            $securityDeposit,
-            $settlement->keptCents()
+        if (!$this->stayRepository->withBookingLocked(
+            $booking->id,
+            fn(): bool => $this->stayRepository->validateSettlement(
+                $settlementId,
+                $actorMemberId,
+                $securityDeposit,
+                $settlement->keptCents()
+            )
         )) {
             // Sent back to its assessment since the check above: the write
             // itself refused it.
             if (!$settlement->isValidated && $this->stayRepository->pendingIncidentIds($booking->id) !== []) {
                 throw new RentalException(self::SETTLEMENT_WAITS_FOR_ASSESSMENT);
+            }
+            if ($this->stayRepository->findSettlement($settlementId)?->isValidated !== true) {
+                // Cancelled, refused or expired while this page was open.
+                throw new RentalException('Cette réservation a changé entre-temps. Rechargez la page avant d\'agir.');
             }
             // Already validated: saying so beats silently re-stamping a
             // document somebody may already have acted on.

@@ -736,10 +736,14 @@ final class RentalBookingMailServiceTest extends TestCase
      */
     private function serviceWithNextStep(
         \Modules\Rental\Booking\RenterNextStep $step,
-        ?\Core\Mail\Template\EmailTemplateRenderer $renderer = null
+        ?\Core\Mail\Template\EmailTemplateRenderer $renderer = null,
+        ?\Modules\Rental\Payment\InvoiceBalance $balance = null
     ): RentalBookingMailService {
         $journey = $this->createStub(\Modules\Rental\Service\RentalJourneyService::class);
         $journey->method('renterNextStep')->willReturn($step);
+        if ($balance !== null) {
+            $journey->method('invoiceBalance')->willReturn($balance);
+        }
         $settings = $this->createStub(SettingService::class);
         $settings->method('get')->willReturnCallback(
             static fn (string $key): ?string => match ($key) {
@@ -812,6 +816,29 @@ final class RentalBookingMailServiceTest extends TestCase
         );
 
         $this->assertStringContainsString('À vous : réglez la facture', $this->onlyMail()['text']);
+    }
+
+    /** An invoice with nothing left to pay never asks for money (#2140). */
+    public function testAnInvoicesBlockAsksForNothingOnceNothingIsDue(): void
+    {
+        $this->service = $this->serviceWithNextStep(
+            new \Modules\Rental\Booking\RenterNextStep('Rien à faire.'),
+            balance: \Modules\Rental\Payment\InvoiceBalance::of(['rental_cents' => 0], null)
+        );
+        $this->sent = [];
+        $this->service->sendDocument(
+            $this->booking(),
+            $this->asset(),
+            'Facture v1',
+            '/tmp/invoice.pdf',
+            'facture.pdf',
+            false,
+            \Modules\Rental\Document\DocumentType::INVOICE
+        );
+
+        $text = $this->onlyMail()['text'];
+        $this->assertStringContainsString('rien ne reste à payer', $text);
+        $this->assertStringNotContainsString('réglez la facture', $text);
     }
 
     /**

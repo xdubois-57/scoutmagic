@@ -1958,7 +1958,8 @@ class RentalManagementController extends AbstractController
             $booking->heldUntil($now),
             $lateSince,
             $booking->holdLapsedSince($now),
-            $booking->holdsFirmly() ? $booking->signedCopyReceivedAt : null
+            $booking->holdsFirmly() ? $booking->signedCopyReceivedAt : null,
+            cancellable: $this->closureService?->whyNotCancellable($booking, $now) === null
         );
     }
 

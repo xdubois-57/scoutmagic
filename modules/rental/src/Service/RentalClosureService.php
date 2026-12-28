@@ -64,6 +64,13 @@ class RentalClosureService
     /** A decision taken since the validation: the version in force no longer says what is owed. */
     public const REFUSED_SETTLEMENT_OUTDATED = 'Le décompte validé ne reflète pas les incidents tels qu\'ils sont '
         . 'tranchés : enregistrez et validez-en un nouveau avant de clôturer.';
+    /** Why a confirmed booking can no longer be cancelled (issue #2140), and what to do instead. */
+    public const REFUSED_CANCEL_ARRIVAL_SIGNED = "L'état des lieux d'entrée est signé : cette réservation ne "
+        . 'peut plus être annulée. Utilisez « Clôturer la location » ou « Clôturer avec un solde non recouvré ».';
+    public const REFUSED_CANCEL_SETTLED = 'Un décompte final est validé : cette réservation ne peut plus être '
+        . 'annulée. Utilisez « Clôturer la location » ou « Clôturer avec un solde non recouvré ».';
+    public const REFUSED_CANCEL_STAY_OVER = 'La date de départ est passée : cette réservation ne peut plus être '
+        . 'annulée. Utilisez « Clôturer la location » ou « Clôturer avec un solde non recouvré ».';
     public const REFUSED_DEPOSIT_BY_HAND = "La restitution de la caution n'est pas enregistrée : notez-la sur la "
         . 'page Finances avant de clôturer la location.';
 
@@ -136,6 +143,29 @@ class RentalClosureService
         }
 
         return new ClosureCheck();
+    }
+
+    /**
+     * Why « Annuler la réservation » is refused right now, or null when it
+     * is not (issue #2140): once the arrival inventory is signed, a
+     * settlement is validated or the departure date is past, cancelling
+     * would wipe what the renter owes. Only a confirmed booking is judged;
+     * the departure day itself still allows it, Belgian time.
+     */
+    public function whyNotCancellable(RentalBooking $booking, \DateTimeImmutable $now): ?string
+    {
+        if ($booking->status !== BookingStatus::CONFIRMED) {
+            return null;
+        }
+        if (isset($this->stayRepository->findInventoryValidations($booking->id)['arrival'])) {
+            return self::REFUSED_CANCEL_ARRIVAL_SIGNED;
+        }
+        if ($this->lastValidatedSettlement($booking->id) !== null) {
+            return self::REFUSED_CANCEL_SETTLED;
+        }
+        $today = $now->setTimezone(new \DateTimeZone('Europe/Brussels'))->format('Y-m-d');
+
+        return $today > substr($booking->departureDate, 0, 10) ? self::REFUSED_CANCEL_STAY_OVER : null;
     }
 
     /**

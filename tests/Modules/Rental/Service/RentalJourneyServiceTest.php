@@ -188,6 +188,42 @@ final class RentalJourneyServiceTest extends TestCase
     }
 
     /**
+     * The checklist may still read a payment as owed while the invoice's
+     * balance says nothing is (#2140): the renter is never asked for money.
+     */
+    public function testNoPaymentIsAskedForWhenTheInvoiceOwesNothing(): void
+    {
+        $booking = $this->booking();
+        $this->bookings->setStatus($booking->id, BookingStatus::CONFIRMED, new \DateTimeImmutable('2027-01-02'));
+        $now = new \DateTimeImmutable('2027-07-10');
+
+        $owing = $this->serviceWithRemaining(36000)->renterNextStep($booking, $this->asset, $now);
+        $this->assertTrue($owing->isPayment);
+
+        $settled = $this->serviceWithRemaining(0)->renterNextStep($booking, $this->asset, $now);
+        $this->assertFalse($settled->isPayment);
+        $this->assertSame('Rien à faire de votre côté : rien ne reste à payer.', $settled->sentence);
+    }
+
+    private function serviceWithRemaining(int $remainingCents): RentalJourneyService
+    {
+        $payments = $this->createStub(\Modules\Rental\Service\RentalPaymentService::class);
+        $payments->method('settingsFor')->willReturn(new \Modules\Rental\Payment\PaymentSettings(enabled: true));
+        $payments->method('statusFor')->willReturn([
+            'tracked' => true,
+            'available' => true,
+            'enabled' => true,
+            'total_cents' => 36000,
+            'received_cents' => 0,
+            'remaining_cents' => $remainingCents,
+            'fully_paid' => false,
+            'security_deposit' => ['amount_cents' => null],
+        ]);
+
+        return new RentalJourneyService($this->bookings, payments: $payments);
+    }
+
+    /**
      * A damage still assessed holds the settlement back (#980): the shared
      * checklist says so on the step, and the renter reads the one sentence.
      */
