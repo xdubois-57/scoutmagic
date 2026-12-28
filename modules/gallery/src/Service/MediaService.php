@@ -273,9 +273,18 @@ class MediaService
         if (!$this->originalAvailable($media)) {
             throw new GalleryException(self::ORIGINAL_MISSING_MESSAGE);
         }
-        if ($this->mediaRepository->requeueFailed($media->id)) {
-            $taskKey = $media->mediaType === Media::TYPE_VIDEO ? 'process_video' : 'process_photo';
+        if (!$this->mediaRepository->requeueFailed($media->id)) {
+            return;
+        }
+        $taskKey = $media->mediaType === Media::TYPE_VIDEO ? 'process_video' : 'process_photo';
+        try {
             $this->schedulerService->scheduleAfter('gallery', $taskKey, 0, ['media_id' => $media->id]);
+        } catch (\Throwable $e) {
+            // Waiting with no task to run it would never move again: the
+            // media goes back to failed, with its reason, and « Réessayer »
+            // stays offered.
+            $this->mediaRepository->markFailed($media->id, $media->processingError);
+            throw $e;
         }
     }
 

@@ -923,4 +923,25 @@ class MediaServiceTest extends TestCase
             $this->assertSame(0, $this->queuedProcessings($media->id));
         }
     }
+
+    /**
+     * The task could not be queued after the media was set waiting: it goes
+     * back to failed with its reason, so « Réessayer » is still offered,
+     * rather than waiting for ever with nothing to run it.
+     */
+    public function testARetryWhoseTaskCannotBeQueuedLeavesTheMediaFailed(): void
+    {
+        $media = $this->failedMediaWithOriginal();
+        $this->pdo->exec('DROP TABLE scheduled_actions');
+
+        try {
+            $this->service->retry($media, $this->albumRepository->findById($this->albumId), Role::CHIEF, 'chief@test.com');
+            $this->fail('the scheduling failure must reach the caller');
+        } catch (\PDOException) {
+        }
+
+        $after = $this->mediaRepository->findById($media->id);
+        $this->assertSame(Media::STATUS_FAILED, $after->processingStatus);
+        $this->assertSame($media->processingError, $after->processingError);
+    }
 }

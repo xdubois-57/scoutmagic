@@ -80,16 +80,21 @@ class MigrateAlbumStorageHandler implements AbandonAwareTaskHandler
         if ($albumId <= 0) {
             return;
         }
-        $albumRepository = new AlbumRepository($context->connection->getPdo(), $context->encryption);
-        $album = $albumRepository->findById($albumId);
-        if ($album === null || $album->migrationStatus !== Album::MIGRATION_IN_PROGRESS) {
+        $pdo = $context->connection->getPdo();
+        // The move handed on to a later pass, or a new move started since:
+        // a live row has it, and this one is not its to fail.
+        $live = (new SchedulerRepository($pdo))->liveIdsInPayload('gallery', ['migrate_album_storage'], 'album_id');
+        if (isset($live[$albumId])) {
             return;
         }
-        $albumRepository->failMigration(
+        $failed = (new AlbumRepository($pdo, $context->encryption))->failMigrationIfInProgress(
             $albumId,
             "Le déplacement de cet album a été interrompu plusieurs fois : l'album reste à son emplacement "
                 . "d'origine, relancez le déplacement."
         );
+        if (!$failed) {
+            return;
+        }
         $context->journal->log(
             'gallery',
             'album_storage_migration_failed',

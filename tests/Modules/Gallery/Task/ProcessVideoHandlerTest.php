@@ -312,6 +312,26 @@ class ProcessVideoHandlerTest extends TestCase
         $this->assertSame(ProcessVideoHandler::GENERIC_FAILURE_MESSAGE, $media->processingError);
     }
 
+    /**
+     * A row that took the video over — a deferral during a move, a retry —
+     * is still live: the row given up on leaves the video to it.
+     */
+    public function testTheAbandonHookLeavesAVideoAnotherLiveTaskHasTakenOver(): void
+    {
+        $mediaId = $this->createPendingVideo();
+        (new \Core\Scheduler\SchedulerRepository($this->pdo))->create(
+            'gallery',
+            'process_video',
+            '2099-01-01 00:00:00',
+            (string) json_encode(['media_id' => $mediaId]),
+            null
+        );
+
+        (new ProcessVideoHandler())->onAbandoned(['media_id' => $mediaId], $this->buildContext());
+
+        $this->assertSame(Media::STATUS_PENDING, $this->mediaRepository->findById($mediaId)->processingStatus);
+    }
+
     private function createPendingVideo(string $name = 'test.mp4'): int
     {
         $relativePath = 'gallery/' . $this->albumId . '/orig/' . $name;

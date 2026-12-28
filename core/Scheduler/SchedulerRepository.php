@@ -733,6 +733,39 @@ class SchedulerRepository
     }
 
     /**
+     * The ids that live rows — queued or running — of these tasks name in
+     * their payload under $payloadKey (#2148): what a task given up on must
+     * leave alone, because another row has taken it over (a deferral, a
+     * move handed to the next pass, a retry).
+     *
+     * @param string[] $taskKeys
+     * @return array<int, true>
+     */
+    public function liveIdsInPayload(string $moduleId, array $taskKeys, string $payloadKey): array
+    {
+        if ($taskKeys === []) {
+            return [];
+        }
+        $placeholders = implode(', ', array_fill(0, count($taskKeys), '?'));
+        $stmt = $this->pdo->prepare(
+            "SELECT payload FROM scheduled_actions WHERE module_id = ? AND task_key IN ({$placeholders})"
+                . " AND status IN ('pending', 'processing')"
+        );
+        $stmt->execute([$moduleId, ...$taskKeys]);
+
+        $ids = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_COLUMN) as $payload) {
+            $decoded = is_string($payload) ? json_decode($payload, true) : null;
+            $id = is_array($decoded) ? (int) ($decoded[$payloadKey] ?? 0) : 0;
+            if ($id > 0) {
+                $ids[$id] = true;
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
      * Hand back the rows that were claimed and never finished — or, past
      * ABANDON_AFTER_ATTEMPTS, give up on them.
      *

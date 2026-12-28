@@ -13,6 +13,7 @@ use Core\Journal\JournalTextRedaction;
 use Core\File\FileRepository;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\AbandonAwareTaskHandler;
+use Core\Scheduler\SchedulerRepository;
 use Modules\Gallery\Api\GalleryException;
 use Modules\Gallery\Repository\AlbumRepository;
 use Modules\Gallery\Repository\MediaRepository;
@@ -54,8 +55,13 @@ class ProcessPhotoHandler implements AbandonAwareTaskHandler
         if ($mediaId <= 0) {
             return;
         }
-        $failed = (new MediaRepository($context->connection->getPdo()))
-            ->failIfUnfinished($mediaId, self::INTERRUPTED_MESSAGE);
+        $pdo = $context->connection->getPdo();
+        // Another row has taken the media over — a deferral during a move,
+        // a retry: it is not this row's to fail.
+        if (isset((new SchedulerRepository($pdo))->liveIdsInPayload('gallery', ['process_photo', 'process_video'], 'media_id')[$mediaId])) {
+            return;
+        }
+        $failed = (new MediaRepository($pdo))->failIfUnfinished($mediaId, self::INTERRUPTED_MESSAGE);
         if ($failed) {
             $context->journal->log(
                 'gallery',

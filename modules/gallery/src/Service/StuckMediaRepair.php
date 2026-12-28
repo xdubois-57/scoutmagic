@@ -9,8 +9,10 @@ declare(strict_types=1);
 namespace Modules\Gallery\Service;
 
 use Core\Config\SettingService;
+use Core\Database\AdvisoryLock;
 use Core\File\UploadHandler;
 use Core\Journal\JournalService;
+use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Modules\Gallery\Repository\Album;
 use Modules\Gallery\Repository\AlbumRepository;
@@ -35,15 +37,21 @@ use Modules\Gallery\Repository\MediaRepository;
  *   again by hand.
  *
  * The shape of `Modules\Rental\Service\InfoRequestedMigration`: run from
- * the composition root behind an internal `settings` flag. A failure is
- * conditional on the state it repairs, so a run interrupted half-way, or two
- * at once, fail each row at most once; two runs at once could queue a media
- * twice, and the second processing finds it done and returns. The journal
- * gives the counts.
+ * the composition root behind an internal `settings` flag. One repair runs
+ * at a time, under an advisory lock, and reads the flag again once it holds
+ * it; every request goes through here before its route, so no move is
+ * started while a repair is deciding which albums are stuck. A failure is
+ * conditional on the state it repairs, so a run interrupted half-way fails
+ * each row at most once. The journal gives the counts.
  */
 final class StuckMediaRepair
 {
     public const SETTING = 'gallery_stuck_media_repaired';
+
+    private const LOCK_NAME = 'gallery_stuck_media_repair';
+
+    /** A repair is a few queries; a request waits this long for one already running. */
+    private const LOCK_WAIT_SECONDS = 10;
 
     public const ALBUM_MESSAGE = "Le déplacement de cet album a été interrompu : l'album reste à son emplacement "
         . "d'origine, relancez le déplacement.";
@@ -78,11 +86,48 @@ final class StuckMediaRepair
             false
         );
         $done = ['requeued' => 0, 'failed' => 0, 'albums' => 0];
-        if ((string) $this->settingService->get(self::SETTING, 'gallery', '0') === '1') {
+        if ($this->alreadyDone()) {
             return $done;
         }
+        // One repair at a time, and the flag read again under the lock: a
+        // request that waited here finds it done, and only THEN goes on to
+        // its route — so no move can be started between this repair's
+        // look at the live tasks and its failing of a stuck album.
+        if (!AdvisoryLock::acquire($this->pdo, self::LOCK_NAME, self::LOCK_WAIT_SECONDS)) {
+            return $done;
+        }
+        try {
+            if ($this->alreadyDone()) {
+                return $done;
+            }
+            $done = $this->repair();
+        } finally {
+            AdvisoryLock::release($this->pdo, self::LOCK_NAME);
+        }
 
-        $liveMedia = $this->liveIds(['process_photo', 'process_video'], 'media_id');
+        return $done;
+    }
+
+    /**
+     * Read from the database every time: another request may have just
+     * finished the repair.
+     *
+     * @phpstan-impure
+     */
+    private function alreadyDone(): bool
+    {
+        $this->settingService->clearCache();
+
+        return (string) $this->settingService->get(self::SETTING, 'gallery', '0') === '1';
+    }
+
+    /** @return array{requeued: int, failed: int, albums: int} */
+    private function repair(): array
+    {
+        $done = ['requeued' => 0, 'failed' => 0, 'albums' => 0];
+        $scheduler = new SchedulerRepository($this->pdo);
+
+        $liveMedia = $scheduler->liveIdsInPayload('gallery', ['process_photo', 'process_video'], 'media_id');
         foreach ($this->mediaRepository->findUnfinished() as $media) {
             if (isset($liveMedia[$media->id])) {
                 continue;
@@ -96,7 +141,7 @@ final class StuckMediaRepair
             }
         }
 
-        $liveAlbums = $this->liveIds(['migrate_album_storage'], 'album_id');
+        $liveAlbums = $scheduler->liveIdsInPayload('gallery', ['migrate_album_storage'], 'album_id');
         foreach ($this->albumRepository->findMigrating() as $album) {
             if (!isset($liveAlbums[$album->id]) && $this->albumRepository->failMigrationIfInProgress(
                 $album->id,
@@ -120,32 +165,5 @@ final class StuckMediaRepair
         }
 
         return $done;
-    }
-
-    /**
-     * The ids a live task — queued or running — names in its payload.
-     *
-     * @param string[] $taskKeys
-     * @return array<int, true>
-     */
-    private function liveIds(array $taskKeys, string $payloadKey): array
-    {
-        $placeholders = implode(', ', array_fill(0, count($taskKeys), '?'));
-        $stmt = $this->pdo->prepare(
-            "SELECT payload FROM scheduled_actions WHERE module_id = ? AND task_key IN ({$placeholders})"
-                . " AND status IN ('pending', 'processing')"
-        );
-        $stmt->execute(['gallery', ...$taskKeys]);
-
-        $ids = [];
-        foreach ($stmt->fetchAll(\PDO::FETCH_COLUMN) as $payload) {
-            $decoded = is_string($payload) ? json_decode($payload, true) : null;
-            $id = is_array($decoded) ? (int) ($decoded[$payloadKey] ?? 0) : 0;
-            if ($id > 0) {
-                $ids[$id] = true;
-            }
-        }
-
-        return $ids;
     }
 }

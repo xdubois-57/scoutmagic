@@ -412,6 +412,24 @@ class MigrateAlbumStorageHandlerTest extends TestCase
         )->fetchColumn());
     }
 
+    /** The move handed on to a later pass is still live: the row given up on leaves the album to it. */
+    public function testTheAbandonHookLeavesAMoveAnotherLiveTaskCarriesOn(): void
+    {
+        $this->createMediaWithFiles();
+        $this->startMigration();
+        (new \Core\Scheduler\SchedulerRepository($this->pdo))->create(
+            'gallery',
+            'migrate_album_storage',
+            '2099-01-01 00:00:00',
+            (string) json_encode(['album_id' => $this->albumId, 'after_media_id' => 1]),
+            null
+        );
+
+        (new MigrateAlbumStorageHandler())->onAbandoned(['album_id' => $this->albumId], $this->buildContext());
+
+        $this->assertSame(Album::MIGRATION_IN_PROGRESS, $this->albumRepository->findById($this->albumId)->migrationStatus);
+    }
+
     private function assertNothingIsLostMovingTo(int $twinId, bool $createMedia = true): void
     {
         $mediaId = $createMedia
