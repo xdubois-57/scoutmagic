@@ -370,6 +370,50 @@ class FullResetHandlerTest extends TestCase
         ))->create(StorageLocationType::Local, $label, new LocalLocationConfig($path), null);
     }
 
+    /**
+     * The archive's own key must open its own secrets: a restore refuses the
+     * pair otherwise, and by then nothing else would be left.
+     */
+    public function testACopyWhoseKeyDoesNotOpenItsSecretsStopsEverything(): void
+    {
+        $this->seedAnAccount();
+        $service = new class (
+            $this->context->connection,
+            $this->storagePath,
+            $this->basePath,
+            $this->fakeBackupService()
+        ) extends BackupService {
+            public function __construct(
+                Connection $connection,
+                private readonly string $storage,
+                string $basePath,
+                private readonly BackupServiceInterface $whole
+            ) {
+                parent::__construct($connection, $storage, $basePath);
+            }
+
+            public function createPortableBackup(
+                string $passphrase,
+                PortableArchiveHints $hints,
+                ?string $installationId
+            ): array {
+                $keyFile = $this->storage . '/keys/master.key';
+                $key = (string) file_get_contents($keyFile);
+                file_put_contents($keyFile, random_bytes(32));
+                try {
+                    return $this->whole->createPortableBackup($passphrase, $hints, $installationId);
+                } finally {
+                    file_put_contents($keyFile, $key);
+                }
+            }
+        };
+
+        $this->handleExpectingTheFailureToReachTheScheduler(new FullResetHandler($service));
+
+        $this->assertNothingWasErased();
+        $this->assertSame('copy_not_usable', $this->journalContext('full_reset_aborted', 'error')['reason']);
+    }
+
     /** A link inside storage/ is another name for the same copy, not another file. */
     public function testALinkToTheCopysFolderDoesNotCostTheCopy(): void
     {

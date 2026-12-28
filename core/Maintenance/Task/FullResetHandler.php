@@ -19,6 +19,7 @@ use Core\Maintenance\VersionFile;
 use Core\Scheduler\PassEnd;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
+use Core\Security\SecretManager;
 use Core\Statistics\InstallationIdentityService;
 use Core\Storage\DiskBudget;
 use Core\Storage\InsufficientDiskSpaceException;
@@ -329,7 +330,13 @@ class FullResetHandler implements TaskHandlerInterface
             if ($archive->restorableEntries() === [] && !$archive->hasStorageMembers()) {
                 throw new BackupException('La copie de sécurité ne contient aucun fichier du site.');
             }
-            $archive->unsealSecrets();
+            // The two files are read one after the other: a pair caught in the
+            // middle of a change opens nothing, and a restore refuses it.
+            $keys = $archive->unsealSecrets();
+            SecretManager::open(
+                $keys['storage/keys/master.key'] ?? '',
+                $keys['storage/config/secrets.enc'] ?? ''
+            );
         } finally {
             $archive->close();
         }
