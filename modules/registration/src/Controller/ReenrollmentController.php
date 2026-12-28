@@ -128,12 +128,36 @@ class ReenrollmentController extends AbstractController
             }
         }
 
-        $cards = $this->formService->cardsFor(
-            $email,
-            $publicYearId,
-            (string) $publicYear['label'],
-            (int) $targetYear['id']
+        // Read, checked and written with no other submission for these
+        // children in between.
+        $response = $this->submissionService->exclusively(
+            $entries,
+            fn(): Response => $this->record($email, $publicYear, $targetYear, $entries)
         );
+
+        return $response ?? $this->page(
+            $publicYear,
+            $targetYear,
+            $this->formService->cardsFor($email, $publicYearId, $publicYear['label'], $targetYear['id']),
+            $entries,
+            busy: true
+        )->setStatusCode(422);
+    }
+
+    /**
+     * @param array{id: int, label: string} $publicYear
+     * @param array{id: int, label: string} $targetYear
+     * @param array<int, array{
+     *   decision: string,
+     *   preferred: int,
+     *   comment: string,
+     *   friends: list<string>,
+     *   seen: string
+     * }> $entries
+     */
+    private function record(string $email, array $publicYear, array $targetYear, array $entries): Response
+    {
+        $cards = $this->formService->cardsFor($email, $publicYear['id'], $publicYear['label'], $targetYear['id']);
 
         $errors = $this->submissionService->errors($entries, $cards);
         if ($errors !== []) {
@@ -144,9 +168,9 @@ class ReenrollmentController extends AbstractController
         $saved = $this->submissionService->save(
             $entries,
             $cards,
-            $publicYearId,
-            (string) $publicYear['label'],
-            (int) $targetYear['id'],
+            $publicYear['id'],
+            $publicYear['label'],
+            $targetYear['id'],
             AuthSession::getUserAccountId()
         );
         $this->confirm($saved, $cards, $entries);
@@ -228,7 +252,8 @@ class ReenrollmentController extends AbstractController
         array $targetYear,
         array $cards,
         array $submitted = [],
-        array $errors = []
+        array $errors = [],
+        bool $busy = false
     ): Response {
         foreach ($cards as $index => $card) {
             $stored = ReenrollmentSubmissionService::fingerprint($card);
@@ -252,6 +277,7 @@ class ReenrollmentController extends AbstractController
             'cards' => $cards,
             'submitted' => $submitted,
             'errors' => $errors,
+            'busy' => $busy,
             // Closed: the page stays, read-only. Making it disappear would
             // tell a family who had answered that their answer went with
             // it (roadmap IT-15).

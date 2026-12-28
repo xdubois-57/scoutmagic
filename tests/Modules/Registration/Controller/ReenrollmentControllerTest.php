@@ -61,6 +61,8 @@ class ReenrollmentControllerTest extends TestCase
     private \PDO $pdo;
     private EncryptionService $encryption;
     private ReenrollmentController $controller;
+    /** @var \Closure(ReenrollmentRepository): ReenrollmentController */
+    private \Closure $buildController;
     private ReenrollmentRepository $repository;
     private SettingService $settingService;
     private ReenrollmentCampaignService $campaign;
@@ -180,15 +182,35 @@ class ReenrollmentControllerTest extends TestCase
         $this->campaign->open();
 
         $this->formService = new ReenrollmentFormService($memberService, $passageService, $reenrollmentService);
-        $this->scoutYearResolver = $scoutYearResolver;
-        $this->controller = new ReenrollmentController(
+        $this->buildController = function (ReenrollmentRepository $repository) use (
             $twig,
-            $this->formService,
-            new \Modules\Registration\Service\ReenrollmentSubmissionService($this->formService, $reenrollmentService),
+            $memberService,
+            $passageService,
             $scoutYearResolver,
             $scoutYearService,
-            $this->campaign
-        );
+            $sectionService
+        ): ReenrollmentController {
+            $service = new ReenrollmentService(
+                $repository,
+                $this->settingService,
+                $memberService,
+                RegistrationTestHelper::departureLink($this->pdo, $this->encryption, $this->settingService),
+                RegistrationTestHelper::projectedPopulation($this->pdo, $this->encryption),
+                $sectionService
+            );
+            $form = new ReenrollmentFormService($memberService, $passageService, $service);
+
+            return new ReenrollmentController(
+                $twig,
+                $form,
+                new \Modules\Registration\Service\ReenrollmentSubmissionService($form, $service),
+                $scoutYearResolver,
+                $scoutYearService,
+                $this->campaign
+            );
+        };
+        $this->scoutYearResolver = $scoutYearResolver;
+        $this->controller = ($this->buildController)($this->repository);
 
         if (session_status() === PHP_SESSION_NONE) {
             @session_start();
@@ -457,6 +479,19 @@ class ReenrollmentControllerTest extends TestCase
         $this->assertMatchesRegularExpression('/id="decision-out-' . $cleo . '"\s+checked/', $body);
     }
 
+    /** The same page over a repository whose answer locks are all taken. */
+    private function useLockedRepository(): void
+    {
+        $this->controller = ($this->buildController)(
+            new class ($this->pdo, $this->encryption) extends ReenrollmentRepository {
+                public function withAnswersLocked(array $memberIds, callable $work): ?object
+                {
+                    return null;
+                }
+            }
+        );
+    }
+
     /** @return array<int, string> the `seen` of each card of the page, by member id */
     private function drawn(): array
     {
@@ -500,6 +535,19 @@ class ReenrollmentControllerTest extends TestCase
 
         $this->assertSame(302, $this->submit([$alix => ['seen' => $fresh[1]] + $mine])->getStatusCode());
         $this->assertTrue($this->repository->findAnswer($alix, $this->targetYearId)?->isReenrolled());
+    }
+
+    public function testASubmissionHeldUpByAnotherKeepsEverythingTypedAndWritesNothing(): void
+    {
+        [$alix] = $this->threeChildren();
+        $this->useLockedRepository();
+
+        $response = $this->submit([$alix => ['decision' => 'reenrolled', 'family_comment' => 'Un mot gardé']]);
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString("en cours d'enregistrement", $response->getBody());
+        $this->assertStringContainsString('Un mot gardé', $response->getBody());
+        $this->assertSame(0, $this->answerCount());
     }
 
     public function testADepartureInABatchTicksTheBoxOnceTheAnswersAreIn(): void

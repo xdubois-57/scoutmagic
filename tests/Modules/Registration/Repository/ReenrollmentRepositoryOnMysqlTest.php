@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Registration\Repository;
 
+use Core\Database\AdvisoryLock;
 use Core\Database\ConstraintViolation;
 use Core\Security\EncryptionService;
 use Modules\Registration\Repository\FriendWish;
@@ -316,6 +317,38 @@ class ReenrollmentRepositoryOnMysqlTest extends TestCase
             ReenrollmentAnswer::DECISION_LEAVING,
             $this->repository->findAnswer($this->friendId, $this->yearId)?->decision
         );
+    }
+
+    /**
+     * The check for a conflict and the write happen under one lock per child:
+     * while another connection holds it, nothing is run at all.
+     */
+    public function testAnotherSubmissionForTheSameChildIsKeptOut(): void
+    {
+        $other = self::productionEngineConnection(
+            (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn()
+        )->getPdo();
+        $name = ReenrollmentRepository::ANSWER_LOCK_PREFIX . $this->memberId;
+        $this->assertTrue(AdvisoryLock::acquire($other, $name));
+        $ran = false;
+        $work = function () use (&$ran): \stdClass {
+            $ran = true;
+
+            return new \stdClass();
+        };
+
+        $this->assertNull($this->repository->withAnswersLocked([$this->friendId, $this->memberId], $work));
+        $this->assertFalse($ran);
+        // The lock it did get was given back.
+        $friend = ReenrollmentRepository::ANSWER_LOCK_PREFIX . $this->friendId;
+        $this->assertTrue(AdvisoryLock::acquire($other, $friend));
+        AdvisoryLock::release($other, $friend);
+
+        AdvisoryLock::release($other, $name);
+        $this->assertNotNull($this->repository->withAnswersLocked([$this->memberId], $work));
+        $this->assertTrue($ran);
+        $this->assertTrue(AdvisoryLock::acquire($other, $name), 'released afterwards');
+        AdvisoryLock::release($other, $name);
     }
 
     private function saveDecision(int $memberId, string $decision): void

@@ -89,6 +89,19 @@ class ReenrollmentSubmissionService
     }
 
     /**
+     * Run a submission's check and write with no other one in between.
+     *
+     * @template T of object
+     * @param array<int, Entry> $entries
+     * @param callable(): T $work
+     * @return T|null null when another submission is being recorded
+     */
+    public function exclusively(array $entries, callable $work): ?object
+    {
+        return $this->reenrollmentService->exclusively(array_keys($entries), $work);
+    }
+
+    /**
      * What stops the whole submission, in French, by member id.
      *
      * @param array<int, Entry> $entries

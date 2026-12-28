@@ -200,6 +200,18 @@ class ReenrollmentService
     }
 
     /**
+     * @see ReenrollmentRepository::withAnswersLocked()
+     * @template T of object
+     * @param list<int> $memberIds
+     * @param callable(): T $work
+     * @return T|null
+     */
+    public function exclusively(array $memberIds, callable $work): ?object
+    {
+        return $this->repository->withAnswersLocked($memberIds, $work);
+    }
+
+    /**
      * Run several recordAnswer() calls as one: a family's whole submission
      * is written or none of it is (#2153).
      *

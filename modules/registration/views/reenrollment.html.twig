@@ -28,6 +28,12 @@
     } only %}
 {% endif %}
 
+{% if busy %}
+    <div class="alert alert-warning" role="alert">
+        Une autre réponse est en cours d'enregistrement. Votre saisie est conservée : enregistrez à nouveau.
+    </div>
+{% endif %}
+
 {% if errors is not empty %}
     <div class="alert alert-danger" role="alert">
         Rien n'a été enregistré. Corrigez la fiche signalée ci-dessous, puis enregistrez à nouveau.
