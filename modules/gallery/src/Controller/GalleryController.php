@@ -29,11 +29,13 @@ use Modules\Gallery\Service\DelegatedAlbumAccessRegistry;
 use Modules\Gallery\Service\DelegatedMediaDelivery;
 use Modules\Gallery\Service\GalleryLocationService;
 use Modules\Gallery\Service\MediaFileName;
+use Modules\Gallery\Service\MediaSpool;
 use Modules\Gallery\Service\MediaService;
 use Modules\Gallery\Service\ZipDownloadLimiter;
 use Core\Storage\Location\Backend\RangeReadableBackend;
 use Core\Storage\Location\Backend\StorageBackendFactory;
 use Core\Storage\Location\Backend\StorageBackendInterface;
+use Core\Storage\Location\FileTransfer;
 use Core\Storage\Location\StorageLocationService;
 use Twig\Environment;
 
@@ -64,6 +66,9 @@ class GalleryController extends AbstractController
      * beats a white page.
      */
     private const MAX_ZIP_BYTES = 512 * 1024 * 1024;
+
+    private const ZIP_TOO_LARGE_MESSAGE = 'Cet album est trop volumineux pour être téléchargé en une seule '
+        . 'archive — ouvrez les médias un par un depuis la galerie.';
 
     /** The text file an incomplete archive carries, ASCII so every unzip tool shows it as written. */
     private const INCOMPLETE_NOTICE_NAME = 'ARCHIVE_INCOMPLETE.txt';
@@ -256,6 +261,23 @@ class GalleryController extends AbstractController
 
         $storage = $this->storageBackendFactory->create($location);
 
+        // The 512 MB limit, from the sizes the storage announces, before a
+        // single file is read (#2148): an album past it used to be read
+        // whole up to the limit, then refused. A size the storage cannot
+        // give counts for nothing here; the bytes read are counted below.
+        $announced = 0;
+        foreach ($media as $m) {
+            $path = $this->bestDownloadPath($m);
+            try {
+                $announced += $path !== null ? (int) $storage->size($path) : 0;
+            } catch (\RuntimeException) {
+                // Read below, or counted missing there.
+            }
+        }
+        if ($announced > self::MAX_ZIP_BYTES) {
+            return new Response(self::ZIP_TOO_LARGE_MESSAGE, 413);
+        }
+
         // Both are allocated INSIDE the try below: the allocation can throw
         // (TemporaryDirectory / TemporaryFile refuse rather than fall back to
         // a shared directory), and the finally must then still remove
@@ -296,22 +318,21 @@ class GalleryController extends AbstractController
                 if ($path === null) {
                     continue;
                 }
+                // Read in slices to its spool file (#2148), never whole in
+                // memory: one film from an object storage was the film.
+                $spoolPath = $spoolDir . '/' . $attempts++;
                 try {
-                    $contents = $storage->get($path);
+                    $totalBytes += FileTransfer::download($storage, $path, $spoolPath);
                 } catch (\RuntimeException) {
                     // Left out, but counted: the archive says how many
                     // below, and the journal line says it too.
+                    @unlink($spoolPath);
                     continue;
                 }
 
-                $totalBytes += strlen($contents);
                 if ($totalBytes > self::MAX_ZIP_BYTES) {
                     $zip->close();
-                    return new Response(
-                        'Cet album est trop volumineux pour être téléchargé en une seule archive — '
-                        . 'ouvrez les médias un par un depuis la galerie.',
-                        413
-                    );
+                    return new Response(self::ZIP_TOO_LARGE_MESSAGE, 413);
                 }
 
                 // The same name this media downloads under on its own
@@ -319,13 +340,7 @@ class GalleryController extends AbstractController
                 // photos a phone both called IMG_1234 stay two entries
                 // here AND two files in the folder somebody saves them
                 // into one at a time.
-                $added = $this->addSpooledEntry(
-                    $zip,
-                    $spoolDir . '/' . $attempts++,
-                    $contents,
-                    MediaFileName::forMedia($m)
-                );
-                unset($contents);
+                $added = $this->addSpooledEntry($zip, $spoolPath, MediaFileName::forMedia($m));
                 // Counted only once the entry is really in the archive: a
                 // full disk must read as a missing media, not as a complete
                 // archive (issue #1503).
@@ -417,18 +432,13 @@ class GalleryController extends AbstractController
     }
 
     /**
-     * Writes one media's bytes to $spoolPath and adds that file to the
-     * archive as $entryName. True only when the whole file was written AND
-     * the archive took it: a short write (full disk) or a refused entry
-     * leaves the media out, and the caller counts it as missing.
+     * Adds the spooled file of one media to the archive as $entryName. A
+     * file that could not be written whole never gets here
+     * (`FileTransfer::download()` throws), and a refused entry leaves the
+     * media out: the caller counts it as missing either way.
      */
-    protected function addSpooledEntry(\ZipArchive $zip, string $spoolPath, string $contents, string $entryName): bool
+    protected function addSpooledEntry(\ZipArchive $zip, string $spoolPath, string $entryName): bool
     {
-        $written = @file_put_contents($spoolPath, $contents);
-        if ($written !== strlen($contents)) {
-            return false;
-        }
-
         return $zip->addFile($spoolPath, $entryName);
     }
 
@@ -529,15 +539,17 @@ class GalleryController extends AbstractController
                 ->setHeader('Cache-Control', 'private, no-store');
         }
 
-        try {
-            $contents = $backend->get($path);
-        } catch (\RuntimeException) {
+        // Elsewhere, through a working file read in slices (#2148), never
+        // the whole video in memory.
+        $spooled = MediaSpool::toTemporaryFile($backend, $path, $this->temporaryDirectory());
+        if ($spooled === null) {
             return new Response('Not Found', 404);
         }
 
-        return (new Response($contents))
+        return (new Response())
+            ->setBodyFile($spooled, true)
             ->setHeader('Content-Type', $mimeType)
-            ->setHeader('Content-Length', (string) strlen($contents))
+            ->setHeader('Content-Length', (string) (filesize($spooled) ?: 0))
             ->setHeader('Content-Disposition', $disposition)
             ->setHeader('Cache-Control', 'private, no-store');
     }
@@ -633,15 +645,17 @@ class GalleryController extends AbstractController
                 ->setHeader('ETag', $etag);
         }
 
-        try {
-            $contents = $backend->get($path);
-        } catch (\RuntimeException) {
+        // Elsewhere, through a working file read in slices (#2148). A
+        // player's `Range` request was answered above, with only its part.
+        $spooled = MediaSpool::toTemporaryFile($backend, $path, $this->temporaryDirectory());
+        if ($spooled === null) {
             return new Response('Not Found', 404);
         }
 
-        return (new Response($contents))
+        return (new Response())
+            ->setBodyFile($spooled, true)
             ->setHeader('Content-Type', $mimeType)
-            ->setHeader('Content-Length', (string) strlen($contents))
+            ->setHeader('Content-Length', (string) (filesize($spooled) ?: 0))
             ->setHeader('Accept-Ranges', 'bytes')
             ->setHeader('Cache-Control', 'private, max-age=31536000')
             ->setHeader('ETag', $etag);
@@ -808,7 +822,11 @@ class GalleryController extends AbstractController
         // The delivery itself — migration, rendition path, the location's
         // public-URL guard, presign or stream, `no-store` — is shared with
         // the owning modules' own routes (issue #1891).
-        return (new DelegatedMediaDelivery($this->galleryLocationService, $this->storageBackendFactory))
+        return (new DelegatedMediaDelivery(
+            $this->galleryLocationService,
+            $this->storageBackendFactory,
+            $this->temporaryDirectory()
+        ))
             ->deliver($album, $media, $size);
     }
 
