@@ -14,6 +14,7 @@ use Core\Mail\MailService;
 use Core\Maintenance\BackupRepository;
 use Core\Maintenance\BackupService;
 use Core\Maintenance\Restore\InterruptedRestoreAttentionProvider;
+use Core\Maintenance\Portable\PortableRestore;
 use Core\Maintenance\Restore\RestoreInProgress;
 use Core\Maintenance\Remote\RemoteBackupDestination;
 use Core\Maintenance\Task\RestoreBackupHandler;
@@ -1912,6 +1913,33 @@ class RestoreBackupRoundTripTest extends TestCase
         $status = $this->pdo()->prepare('SELECT status FROM scheduled_actions WHERE id = ?');
         $status->execute([$taskId]);
         $this->assertSame('failed', $status->fetchColumn());
+    }
+
+    public function testTheKeysOfAKilledPortableRestoreArePutBackBeforeTheyAreRead(): void
+    {
+        $base = dirname($this->storagePath);
+        @mkdir($this->storagePath . '/keys', 0o700, true);
+        @mkdir($this->storagePath . '/config', 0o700, true);
+        file_put_contents($this->storagePath . '/keys/master.key', 'cle-de-ce-site');
+        file_put_contents($this->storagePath . '/config/secrets.enc', 'secrets-de-ce-site');
+        $portable = new PortableRestore($base, $this->storagePath);
+        $hold = $portable->holdSecretsAside($portable->secretsSnapshot());
+        // Killed between the two writes: one key from the archive, one not.
+        file_put_contents($this->storagePath . '/keys/master.key', 'cle-de-l-archive');
+
+        $this->inProgress()->begin(['secrets_hold' => $hold] + $this->record(
+            $this->storagePath . '/backups/auto_restore_absent.sql',
+            $this->storagePath . '/backups/auto_restore_absent.zip'
+        ));
+        $this->inProgress()->release();
+
+        RestoreBackupHandler::recoverHeldSecrets($this->storagePath);
+
+        $this->assertSame('cle-de-ce-site', file_get_contents($this->storagePath . '/keys/master.key'));
+        $this->assertSame('secrets-de-ce-site', file_get_contents($this->storagePath . '/config/secrets.enc'));
+        // Kept for the rollback that follows, which may itself be cut short.
+        $this->assertFileExists($hold);
+        $this->assertSame(RestoreInProgress::PHASE_REPLACING, $this->inProgress()->read()['phase'] ?? null);
     }
 
     public function testALockThatCannotBeOpenedNeverStopsThePass(): void

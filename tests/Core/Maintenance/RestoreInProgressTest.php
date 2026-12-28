@@ -155,6 +155,24 @@ class RestoreInProgressTest extends TestCase
         );
     }
 
+    public function testARecordThatCannotBeDeletedIsLeftFinishedNeverReplacing(): void
+    {
+        $restore = $this->inProgress();
+        $restore->begin($this->copy());
+        chmod($this->storagePath . '/temp', 0o500);
+
+        try {
+            $restore->finish();
+        } finally {
+            chmod($this->storagePath . '/temp', 0o700);
+        }
+
+        // Gone if the process can write anyway (root); finished otherwise.
+        $record = $this->inProgress()->read();
+        $this->assertContains($record['phase'] ?? null, [null, RestoreInProgress::PHASE_FINISHED]);
+        $this->assertNull($this->inProgress()->takeOverIfAbandoned());
+    }
+
     private function inProgress(): RestoreInProgress
     {
         return new RestoreInProgress($this->storagePath);

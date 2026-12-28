@@ -144,7 +144,18 @@ final class RestoreInProgress
     {
         $path = $this->path(self::RECORD);
         if (is_file($path) && !@unlink($path)) {
-            $this->enter(self::PHASE_FINISHED);
+            // Written in place, not through a temporary file and a rename:
+            // a directory that refused the unlink refuses those too, and a
+            // record left `replacing` would have the next pass roll back a
+            // restore that is over.
+            $record = $this->read() ?? [];
+            $handle = @fopen($path, 'c');
+            if ($handle !== false) {
+                $json = json_encode(['phase' => self::PHASE_FINISHED] + $record, JSON_UNESCAPED_SLASHES);
+                @ftruncate($handle, 0);
+                @fwrite($handle, (string) $json);
+                @fclose($handle);
+            }
         }
         $this->release();
     }
