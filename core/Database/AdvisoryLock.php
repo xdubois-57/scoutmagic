@@ -26,8 +26,8 @@ namespace Core\Database;
  * NAME and the docblock explaining what it protects and why. What lives
  * here is the mechanism and its three non-obvious rules:
  *
- * **Timeout 0 by default, and two bounded exceptions.** Every caller here
- * but two wants the loser to find out immediately and stand down. A
+ * **Timeout 0 by default, and three bounded exceptions.** Every caller here
+ * but three wants the loser to find out immediately and stand down. A
  * blocking wait would pile processes up behind the winner — on shared
  * hosting, against an entry-processes ceiling around twenty, that is the
  * failure this is meant to prevent, arriving by another road. The
@@ -37,8 +37,10 @@ namespace Core\Database;
  * queries, and only administrators reach it. The second is
  * `Creation\CreationGuard` (issue #2144), where a second tap waits for the
  * first: it takes a second lock, without waiting, before it waits, so that
- * one process per person waits at most. Any other wait needs the same
- * argument written down.
+ * one process per person waits at most. The third is
+ * `Modules\Registration\Repository\ReenrollmentRepository::withAnswersLocked()`
+ * (issue #2153), which argues it where it takes it. Any other wait needs the
+ * same argument written down.
  *
  * **A driver without `GET_LOCK()` gets `true`, not `false` — and only that
  * driver.** The function is MySQL/MariaDB-only and absent from the SQLite

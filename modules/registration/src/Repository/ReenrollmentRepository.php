@@ -8,7 +8,9 @@ declare(strict_types=1);
 
 namespace Modules\Registration\Repository;
 
+use Core\Database\AdvisoryLock;
 use Core\Database\ConstraintViolation;
+use Core\Database\TransactionScope;
 use Core\Security\EncryptionService;
 use Core\Service\DateInput;
 
@@ -30,6 +32,12 @@ use Core\Service\DateInput;
  */
 class ReenrollmentRepository
 {
+    /** Followed by the member id: one lock per child being answered for. */
+    public const ANSWER_LOCK_PREFIX = 'registration_reenrollment_';
+
+    /** How long a submission waits for another one about the same child. */
+    private const ANSWER_LOCK_WAIT_SECONDS = 5;
+
     public function __construct(
         private \PDO $pdo,
         private EncryptionService $encryption
@@ -99,6 +107,67 @@ class ReenrollmentRepository
         }
 
         return $id;
+    }
+
+    /**
+     * Run `$work` while nobody else reads-then-writes the answers of these
+     * children: two guardians sending at the same instant would otherwise
+     * both check for a conflict before either had written (#2153).
+     *
+     * A bounded wait rather than an immediate refusal (Core\Database\
+     * AdvisoryLock's rule asks for the argument): the two sends this exists
+     * for arrive together, the section is a few queries, and only a signed-in
+     * family reaches it, for its own children. Taken in id order, so two
+     * households sharing children cannot block each other.
+     *
+     * @template T of object
+     * @param list<int> $memberIds
+     * @param callable(): T $work
+     * @return T|null null when another submission still holds one of them
+     */
+    public function withAnswersLocked(array $memberIds, callable $work): ?object
+    {
+        sort($memberIds);
+        $held = [];
+        try {
+            foreach ($memberIds as $memberId) {
+                $name = self::ANSWER_LOCK_PREFIX . $memberId;
+                if (!AdvisoryLock::acquire($this->pdo, $name, self::ANSWER_LOCK_WAIT_SECONDS)) {
+                    return null;
+                }
+                $held[] = $name;
+            }
+
+            return $work();
+        } finally {
+            foreach (array_reverse($held) as $name) {
+                AdvisoryLock::release($this->pdo, $name);
+            }
+        }
+    }
+
+    /**
+     * One transaction around several writes, tried a second time when two
+     * guardians answered for the same children at the same moment.
+     *
+     * Inside this transaction saveAnswer()'s own recovery cannot work: an
+     * earlier read fixed what the transaction can see, so the row that
+     * refused the INSERT stays invisible to it. Starting over sees it. A
+     * deadlock between the two submissions is retried the same way.
+     *
+     * @param callable(): void $work
+     */
+    public function transactionally(callable $work): void
+    {
+        $joined = $this->pdo->inTransaction();
+        try {
+            TransactionScope::run($this->pdo, $work);
+        } catch (\PDOException $e) {
+            if ($joined || !(ConstraintViolation::isDuplicateKey($e) || $e->getCode() === '40001')) {
+                throw $e;
+            }
+            TransactionScope::run($this->pdo, $work);
+        }
     }
 
     /**

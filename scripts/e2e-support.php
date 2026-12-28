@@ -46,7 +46,7 @@ declare(strict_types=1);
  *                              (created if missing) and print its id —
  *                              the one state no page can move backwards;
  *                              see e2eSetPublicYear().
- *   seed-shared-address-siblings <instance> <stamp>
+ *   seed-shared-address-siblings <instance> <stamp> [three]
  *                              Seed two siblings in a section of their
  *                              own, sharing a family address that is also
  *                              an account's login, each with an address
@@ -244,14 +244,15 @@ function e2eSupportMain(array $argv): void
                 || preg_match('/^[0-9a-z]{1,16}$/', $stamp) !== 1) {
                 fwrite(
                     STDERR,
-                    "Usage: e2e-support.php seed-shared-address-siblings <instance-dir> <stamp: [0-9a-z]{1,16}>\n"
+                    'Usage: e2e-support.php seed-shared-address-siblings <instance-dir>'
+                    . " <stamp: [0-9a-z]{1,16}> [three]\n"
                 );
                 exit(1);
             }
             require_once $repoRoot . '/vendor/autoload.php';
             e2eApplyApplicationClock();
             echo json_encode(
-                e2eSeedSharedAddressSiblings($instanceDir, $stamp),
+                e2eSeedSharedAddressSiblings($instanceDir, $stamp, ($argv[4] ?? '') === 'three'),
                 JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE
             ), "\n";
             exit(0);
@@ -2428,9 +2429,9 @@ function e2eSetPublicYear(string $label): int
  *     siblings: list<array{first_name: string, last_name: string, desk_id: string, own_email: string}>
  * }
  */
-function e2eSharedAddressSiblings(string $stamp): array
+function e2eSharedAddressSiblings(string $stamp, bool $withThird = false): array
 {
-    return [
+    $fixture = [
         'section' => ['name' => "Fratrie E2E {$stamp}", 'desk_code' => "E2E-FRAT-{$stamp}"],
         'family_email' => "famille-{$stamp}@example.invalid",
         'siblings' => [
@@ -2448,6 +2449,17 @@ function e2eSharedAddressSiblings(string $stamp): array
             ],
         ],
     ];
+    // A household of three, for the scenarios about several children at once.
+    if ($withThird) {
+        $fixture['siblings'][] = [
+            'first_name' => 'Raksha',
+            'last_name' => 'Jungle',
+            'desk_id' => "E2E-SIB-A-{$stamp}",
+            'own_email' => "raksha-{$stamp}@example.invalid",
+        ];
+    }
+
+    return $fixture;
 }
 
 /**
@@ -2609,11 +2621,11 @@ function e2eInsertActiveMember(
  *     siblings: list<array{first_name: string, desk_id: string, own_email: string, member_year_id: int}>
  * }
  */
-function e2eSeedSharedAddressSiblings(string $instanceDir, string $stamp): array
+function e2eSeedSharedAddressSiblings(string $instanceDir, string $stamp, bool $withThird = false): array
 {
     [$encryption, $pdo] = e2eEncryptionAndDatabase($instanceDir);
 
-    $fixture = e2eSharedAddressSiblings($stamp);
+    $fixture = e2eSharedAddressSiblings($stamp, $withThird);
     $familyEmail = $fixture['family_email'];
     $scoutYear = (new Core\Config\ScoutYearService($pdo))->getCurrentYear();
     $scoutYearId = (int) $scoutYear['id'];

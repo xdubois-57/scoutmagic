@@ -19,7 +19,7 @@ use Core\Security\CsrfGuard;
 use Modules\Registration\Repository\ReenrollmentAnswer;
 use Modules\Registration\Service\ReenrollmentCampaignService;
 use Modules\Registration\Service\ReenrollmentFormService;
-use Modules\Registration\Service\ReenrollmentService;
+use Modules\Registration\Service\ReenrollmentSubmissionService;
 use Twig\Environment;
 
 /**
@@ -49,7 +49,7 @@ class ReenrollmentController extends AbstractController
     public function __construct(
         protected Environment $twig,
         private ReenrollmentFormService $formService,
-        private ReenrollmentService $reenrollmentService,
+        private ReenrollmentSubmissionService $submissionService,
         private ScoutYearResolver $scoutYearResolver,
         private ScoutYearService $scoutYearService,
         private ReenrollmentCampaignService $campaign
@@ -64,33 +64,21 @@ class ReenrollmentController extends AbstractController
         [$publicYear, $targetYear] = $this->resolveYears();
         $email = AuthSession::getEmail() ?? '';
 
-        return $this->render('@registration/reenrollment.html.twig', [
-            'target_year_label' => $targetYear['label'],
-            'current_year_label' => $publicYear['label'],
-            'cards' => $this->formService->cardsFor(
-                $email,
-                (int) $publicYear['id'],
-                (string) $publicYear['label'],
-                (int) $targetYear['id']
-            ),
-            // Closed: the page stays, read-only. Making it disappear would
-            // tell a family who had answered that their answer went with
-            // it (roadmap IT-15).
-            'is_open' => $this->campaign->isOpen(),
-            'campaign_state' => $this->campaign->stateFor(
-                (string) $targetYear['label'],
-                new \DateTimeImmutable()
-            )['state'] ?? null,
-            'csrf_token' => CsrfGuard::generateToken(),
-        ]);
+        $cards = $this->formService->cardsFor(
+            $email,
+            (int) $publicYear['id'],
+            (string) $publicYear['label'],
+            (int) $targetYear['id']
+        );
+
+        return $this->page($publicYear, $targetYear, $cards);
     }
 
     /**
-     * POST /reinscription — one child's answer.
+     * POST /reinscription — every child's answer at once (#2153).
      *
-     * An ordinary form post with a redirect and a flash, not JSON: a
-     * family fills this in once, on a phone, and a page that answered in
-     * place would have to re-render the whole card anyway.
+     * An ordinary form post, not JSON: a redirect and a flash when it is
+     * saved, the page again with everything typed when it is not.
      *
      * @param array<string, string> $params
      */
@@ -120,80 +108,195 @@ class ReenrollmentController extends AbstractController
         }
 
         $email = AuthSession::getEmail() ?? '';
-        $memberId = (int) $request->getBody('member_id', 0);
-
-        // The one check that matters, and it is a re-derivation rather
-        // than a comparison with anything the request supplied.
-        if ($memberId <= 0 || !$this->formService->mayAnswerFor($email, $memberId, (int) $publicYear['id'])) {
-            return (new Response(
-                "Cette réponse ne concerne aucun de vos animés.",
-                403
-            ))->setHeader('Content-Type', 'text/plain; charset=UTF-8');
-        }
-
-        $decision = (string) $request->getBody('decision', '');
-        // Only a section the card offered this child is kept (#1274): a
-        // forged id — a section that does not exist, or one not offered
-        // here — is no preference, as « Peu importe » is, rather than a
-        // skewed passage proposal or a constraint error.
-        $preferred = $this->formService->permittedPreference(
-            $memberId,
-            (int) $publicYear['id'],
-            (string) $publicYear['label'],
-            (int) $request->getBody('preferred_section_id', 0)
-        );
-
-        /** @var array<int, string> $friends */
-        $friends = [];
-        $submitted = $request->getBody('friend_names', []);
-        if (is_array($submitted)) {
-            foreach ($submitted as $friend) {
-                if (is_scalar($friend)) {
-                    $friends[] = (string) $friend;
-                }
-            }
-        }
-
-        $familyComment = $request->getBody('family_comment', '');
-        $familyComment = is_scalar($familyComment) ? (string) $familyComment : '';
-        // The limits are the server's (issue #1544): the form's maxlength is
-        // a convenience a crafted request skips. Refused, never cut.
-        $violations = ReenrollmentService::lengthViolations($familyComment, $friends);
-        if ($violations !== []) {
-            FlashMessage::set('error', implode(' ', $violations) . ' Rien n\'a été enregistré.');
+        $publicYearId = (int) $publicYear['id'];
+        $entries = ReenrollmentSubmissionService::read($request->getBody('children'));
+        // A form drawn before an update carries no `children`: say so rather
+        // than answer « rien n'a changé » over what was typed.
+        if ($entries === []) {
+            FlashMessage::set('error', "Rien n'a été enregistré. Saisissez à nouveau vos réponses.");
 
             return $this->redirect(self::PAGE_URL);
         }
 
-        $this->reenrollmentService->recordAnswer(
-            $memberId,
-            (int) $targetYear['id'],
-            $decision,
-            // null is « Peu importe » — a real answer, and the same "no
-            // section" the field's absence would mean.
-            $preferred,
-            $familyComment,
-            $friends,
-            (int) $publicYear['id'],
-            AuthSession::getUserAccountId(),
-            // IT-17 — the branch this child is heading into, so a typed
-            // « Léo » is looked for among the children they will actually
-            // be placed with rather than among every Léo in the unit.
-            $this->formService->arrivalBranchIdFor(
-                $memberId,
-                (int) $publicYear['id'],
-                (string) $publicYear['label']
-            )
+        // The one check that matters, and it is a re-derivation rather
+        // than a comparison with anything the request supplied. One child
+        // that is not theirs refuses the whole submission.
+        foreach (array_keys($entries) as $memberId) {
+            if ($memberId <= 0 || !$this->formService->mayAnswerFor($email, $memberId, $publicYearId)) {
+                return (new Response(
+                    "Cette réponse ne concerne aucun de vos animés.",
+                    403
+                ))->setHeader('Content-Type', 'text/plain; charset=UTF-8');
+            }
+        }
+
+        // Read, checked and written with no other submission for these
+        // children in between.
+        $response = $this->submissionService->exclusively(
+            $entries,
+            fn(): Response => $this->record($email, $publicYear, $targetYear, $entries)
         );
 
-        FlashMessage::set(
-            'success',
-            $decision === ReenrollmentAnswer::DECISION_LEAVING
-                ? 'Réponse enregistrée. Merci de nous avoir prévenus.'
-                : 'Réponse enregistrée. Merci !'
+        return $response ?? $this->page(
+            $publicYear,
+            $targetYear,
+            $this->formService->cardsFor($email, $publicYearId, $publicYear['label'], $targetYear['id']),
+            $entries,
+            busy: true
+        )->setStatusCode(422);
+    }
+
+    /**
+     * @param array{id: int, label: string} $publicYear
+     * @param array{id: int, label: string} $targetYear
+     * @param array<int, array{
+     *   decision: string,
+     *   preferred: int,
+     *   comment: string,
+     *   friends: list<string>,
+     *   seen: string
+     * }> $entries
+     */
+    private function record(string $email, array $publicYear, array $targetYear, array $entries): Response
+    {
+        $cards = $this->formService->cardsFor($email, $publicYear['id'], $publicYear['label'], $targetYear['id']);
+
+        $errors = $this->submissionService->errors($entries, $cards);
+        if ($errors !== []) {
+            // Rendered, not redirected: everything typed stays on screen.
+            return $this->page($publicYear, $targetYear, $cards, $entries, $errors)->setStatusCode(422);
+        }
+
+        $saved = $this->submissionService->save(
+            $entries,
+            $cards,
+            $publicYear['id'],
+            $publicYear['label'],
+            $targetYear['id'],
+            AuthSession::getUserAccountId()
         );
+        $this->confirm($saved, $cards, $entries);
 
         return $this->redirect(self::PAGE_URL);
+    }
+
+    /**
+     * Who was saved, and who still has no answer.
+     *
+     * @param list<string> $saved
+     * @param array<int, array{member_id: int, display_name: string, answer: ?ReenrollmentAnswer}> $cards
+     * @param array<int, array{decision: string}> $entries
+     */
+    private function confirm(array $saved, array $cards, array $entries): void
+    {
+        $missing = [];
+        foreach ($cards as $card) {
+            $decision = $entries[$card['member_id']]['decision'] ?? '';
+            if ($card['answer'] === null && $decision === '') {
+                $missing[] = $card['display_name'];
+            }
+        }
+
+        if ($saved !== []) {
+            $message = (count($saved) > 1 ? 'Réponses enregistrées pour ' : 'Réponse enregistrée pour ')
+                . self::names($saved) . '.';
+        } elseif (count($missing) === count($cards)) {
+            $message = "Aucune réponse n'a été enregistrée.";
+        } else {
+            $message = "Aucune réponse n'a changé.";
+        }
+
+        if ($missing !== []) {
+            $message .= ' Il manque encore ' . (count($missing) > 1 ? 'les réponses' : 'la réponse') . ' pour '
+                . self::names($missing) . '.';
+        } elseif ($saved !== []) {
+            $message .= ' Merci !';
+        }
+
+        FlashMessage::set($saved === [] && $missing !== [] ? 'warning' : 'success', $message);
+    }
+
+    /**
+     * « Léa », « Léa et Tom », « Léa, Tom et Zoé ».
+     *
+     * @param list<string> $names
+     */
+    private static function names(array $names): string
+    {
+        $last = (string) array_pop($names);
+
+        return $names === [] ? $last : implode(', ', $names) . ' et ' . $last;
+    }
+
+    /**
+     * @param array{id: int, label: string} $publicYear
+     * @param array{id: int, label: string} $targetYear
+     * @param array<int, array{
+     *   member_id: int,
+     *   display_name: string,
+     *   asks_section: bool,
+     *   asks_friends: bool,
+     *   friend_wish_limit: int,
+     *   arrival_sections: array<int, array{id: int, label: string}>,
+     *   answer: ?ReenrollmentAnswer
+     * }> $cards
+     * @param array<int, array{
+     *   decision: string,
+     *   preferred: int,
+     *   comment: string,
+     *   friends: list<string>,
+     *   seen: string
+     * }> $submitted
+     * @param array<int, string> $errors
+     */
+    private function page(
+        array $publicYear,
+        array $targetYear,
+        array $cards,
+        array $submitted = [],
+        array $errors = [],
+        bool $busy = false
+    ): Response {
+        foreach ($cards as $index => $card) {
+            $stored = ReenrollmentSubmissionService::fingerprint($card);
+            $typed = $submitted[$card['member_id']] ?? null;
+            $cards[$index]['seen'] = $stored;
+            if ($typed === null || $typed['seen'] === '') {
+                continue;
+            }
+            // A conflict just reported: the next press replaces the answer
+            // shown to have changed. Any other error reported nothing of the
+            // kind, so the card keeps what it was drawn with.
+            $refused = isset($errors[$card['member_id']]);
+            if ($refused && ReenrollmentSubmissionService::conflicts($card, $typed)) {
+                continue;
+            }
+            // An untouched card that somebody else saved meanwhile shows
+            // their answer; any other keeps the fingerprint it was drawn with.
+            if (!$refused && ReenrollmentSubmissionService::untouched($card, $typed)) {
+                unset($submitted[$card['member_id']]);
+            } else {
+                $cards[$index]['seen'] = $typed['seen'];
+            }
+        }
+
+        return $this->render('@registration/reenrollment.html.twig', [
+            'target_year_label' => $targetYear['label'],
+            'current_year_label' => $publicYear['label'],
+            'cards' => $cards,
+            'submitted' => $submitted,
+            'errors' => $errors,
+            'busy' => $busy,
+            // Closed: the page stays, read-only. Making it disappear would
+            // tell a family who had answered that their answer went with
+            // it (roadmap IT-15).
+            'is_open' => $this->campaign->isOpen(),
+            'campaign_state' => $this->campaign->stateFor(
+                (string) $targetYear['label'],
+                new \DateTimeImmutable()
+            )['state'] ?? null,
+            'csrf_token' => CsrfGuard::generateToken(),
+        ]);
     }
 
     /**

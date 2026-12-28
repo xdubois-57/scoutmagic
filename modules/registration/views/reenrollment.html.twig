@@ -28,9 +28,33 @@
     } only %}
 {% endif %}
 
+{% if busy %}
+    <div class="alert alert-warning" role="alert">
+        Une autre réponse est en cours d'enregistrement. Votre saisie est conservée : enregistrez à nouveau.
+    </div>
+{% endif %}
+
+{% if errors is not empty %}
+    <div class="alert alert-danger" role="alert">
+        Rien n'a été enregistré. Corrigez la fiche signalée ci-dessous, puis enregistrez à nouveau.
+    </div>
+{% endif %}
+
+{# One form for every child (#2153): a family fills all the cards and
+   presses one button, so nothing typed for a brother or sister is lost. #}
+{% if is_open and cards is not empty %}
+<form method="post" action="/reinscription" class="reenrollment-form">
+    {{ csrf_field()|raw }}
+{% endif %}
+
 {% for card in cards %}
     {% set answered = card.answer is not null %}
     {% set leaving = answered and card.answer.decision == 'leaving' %}
+    {# What the family just typed wins over what is stored: after a refusal
+       the page shows it all again. #}
+    {% set typed = submitted[card.member_id] ?? null %}
+    {% set decision = typed ? typed.decision : (answered ? card.answer.decision : '') %}
+    {% set field = 'children[' ~ card.member_id ~ ']' %}
     <div class="card mb-3">
         <div class="card-body">
             <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-1">
@@ -89,24 +113,26 @@
                     {% endif %}
                 </dl>
             {% else %}
-            <form method="post" action="/reinscription" class="reenrollment-form" data-member="{{ card.member_id }}">
-                {{ csrf_field()|raw }}
-                <input type="hidden" name="member_id" value="{{ card.member_id }}">
+            <div class="reenrollment-child" data-member="{{ card.member_id }}">
+                <input type="hidden" name="{{ field }}[seen]" value="{{ card.seen }}">
+                {% if errors[card.member_id] is defined %}
+                    <div class="alert alert-danger" role="alert">{{ errors[card.member_id] }}</div>
+                {% endif %}
 
                 <fieldset class="mb-3">
                     <legend class="form-label">Votre réponse</legend>
                     <div class="form-check">
                         <input class="form-check-input reenrollment-decision" type="radio"
-                               name="decision" value="reenrolled" id="decision-in-{{ card.member_id }}"
-                               {{ answered and not leaving ? 'checked' : '' }} required>
+                               name="{{ field }}[decision]" value="reenrolled" id="decision-in-{{ card.member_id }}"
+                               {{ decision == 'reenrolled' ? 'checked' : '' }}>
                         <label class="form-check-label" for="decision-in-{{ card.member_id }}">
                             Je le/la réinscris
                         </label>
                     </div>
                     <div class="form-check">
                         <input class="form-check-input reenrollment-decision" type="radio"
-                               name="decision" value="leaving" id="decision-out-{{ card.member_id }}"
-                               {{ leaving ? 'checked' : '' }}>
+                               name="{{ field }}[decision]" value="leaving" id="decision-out-{{ card.member_id }}"
+                               {{ decision == 'leaving' ? 'checked' : '' }}>
                         <label class="form-check-label" for="decision-out-{{ card.member_id }}">
                             Il/elle quitte l'unité
                         </label>
@@ -117,15 +143,16 @@
                    toggles it, and the server ignores both fields for a departure
                    anyway, so a browser with no JavaScript cannot post something
                    contradictory. #}
-                <div class="reenrollment-when-staying" {{ leaving ? 'hidden' : '' }}>
+                <div class="reenrollment-when-staying" {{ decision == 'leaving' ? 'hidden' : '' }}>
                     {% if card.asks_section %}
                         <div class="mb-3">
                             <label class="form-label" for="section-{{ card.member_id }}">Section souhaitée</label>
-                            <select class="form-select" id="section-{{ card.member_id }}" name="preferred_section_id">
+                            <select class="form-select" id="section-{{ card.member_id }}" name="{{ field }}[preferred_section_id]">
+                                {% set chosen = typed ? typed.preferred : (answered ? card.answer.preferredSectionId : 0) %}
                                 <option value="0">Peu importe</option>
                                 {% for section in card.arrival_sections %}
                                     <option value="{{ section.id }}"
-                                            {{ answered and card.answer.preferredSectionId == section.id ? 'selected' : '' }}>
+                                            {{ chosen == section.id ? 'selected' : '' }}>
                                         {{ section.label }}
                                     </option>
                                 {% endfor %}
@@ -158,11 +185,11 @@
                                         <label class="visually-hidden" for="friend-{{ card.member_id }}-{{ index }}">
                                             Ami {{ index + 1 }} de {{ card.display_name }}
                                         </label>
-                                        <input type="text" class="form-control" name="friend_names[]"
+                                        <input type="text" class="form-control" name="{{ field }}[friend_names][]"
                                                id="friend-{{ card.member_id }}-{{ index }}"
                                                maxlength="120" autocomplete="off"
                                                placeholder="Prénom et nom"
-                                               value="{{ wishes[index] is defined ? wishes[index].rawName : '' }}">
+                                               value="{{ typed ? (typed.friends[index] ?? '') : (wishes[index] is defined ? wishes[index].rawName : '') }}">
                                     </div>
                                 {% endfor %}
                             </div>
@@ -174,16 +201,21 @@
                     <label class="form-label" for="comment-{{ card.member_id }}">
                         Un mot pour le Staff <span class="text-body-secondary">(facultatif)</span>
                     </label>
-                    <textarea class="form-control" id="comment-{{ card.member_id }}" name="family_comment"
-                              rows="3" maxlength="1000">{{ answered ? card.answer.familyComment : '' }}</textarea>
+                    <textarea class="form-control" id="comment-{{ card.member_id }}" name="{{ field }}[family_comment]"
+                              rows="3" maxlength="1000">{{ typed ? typed.comment : (answered ? card.answer.familyComment : '') }}</textarea>
                 </div>
-
-                <button type="submit" class="btn btn-primary">Enregistrer ma réponse</button>
-            </form>
+            </div>
             {% endif %}
         </div>
     </div>
 {% endfor %}
+
+{% if is_open and cards is not empty %}
+    <button type="submit" class="btn btn-primary mb-3">
+        {{ cards|length > 1 ? 'Enregistrer mes réponses' : 'Enregistrer ma réponse' }}
+    </button>
+</form>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}
