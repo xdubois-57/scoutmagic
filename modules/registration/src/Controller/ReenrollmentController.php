@@ -64,12 +64,14 @@ class ReenrollmentController extends AbstractController
         [$publicYear, $targetYear] = $this->resolveYears();
         $email = AuthSession::getEmail() ?? '';
 
-        return $this->page($publicYear, $targetYear, $this->formService->cardsFor(
+        $cards = $this->formService->cardsFor(
             $email,
             (int) $publicYear['id'],
             (string) $publicYear['label'],
             (int) $targetYear['id']
-        ));
+        );
+
+        return $this->page($publicYear, $targetYear, $cards);
     }
 
     /**

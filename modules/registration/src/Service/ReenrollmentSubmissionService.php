@@ -206,12 +206,14 @@ class ReenrollmentSubmissionService
         ));
         $keepsSection = $staying && $card['asks_section'] && in_array($entry['preferred'], $offered, true);
 
-        return hash('sha256', (string) json_encode([
+        $shown = [
             $entry['decision'],
             $keepsSection ? $entry['preferred'] : 0,
             trim(str_replace("\r\n", "\n", $entry['comment'])),
             $staying && $card['asks_friends'] ? array_slice($friends, 0, $card['friend_wish_limit']) : [],
-        ], JSON_INVALID_UTF8_SUBSTITUTE));
+        ];
+
+        return hash('sha256', (string) json_encode($shown, JSON_INVALID_UTF8_SUBSTITUTE));
     }
 
     /**

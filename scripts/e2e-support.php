@@ -244,7 +244,8 @@ function e2eSupportMain(array $argv): void
                 || preg_match('/^[0-9a-z]{1,16}$/', $stamp) !== 1) {
                 fwrite(
                     STDERR,
-                    "Usage: e2e-support.php seed-shared-address-siblings <instance-dir> <stamp: [0-9a-z]{1,16}> [three]\n"
+                    'Usage: e2e-support.php seed-shared-address-siblings <instance-dir>'
+                    . " <stamp: [0-9a-z]{1,16}> [three]\n"
                 );
                 exit(1);
             }
