@@ -185,6 +185,25 @@ class MediaRepository
     }
 
     /**
+     * Undoes requeueFailed() when its task could not be queued: the media is
+     * failed again with its reason, and the retry it never had is given back.
+     *
+     * @param string|null $error the reason it had before, as markFailed() takes it
+     */
+    public function undoRequeue(int $id, ?string $error): void
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE gallery_media SET processing_status = ?, processing_error = ?, '
+                . 'retry_count = CASE WHEN retry_count > 0 THEN retry_count - 1 ELSE 0 END WHERE id = ?'
+        );
+        $stmt->execute([
+            Media::STATUS_FAILED,
+            $error !== null ? mb_substr($error, 0, self::PROCESSING_ERROR_MAX_LENGTH) : null,
+            $id,
+        ]);
+    }
+
+    /**
      * @param string|null $error why, in French, for the animateur who sees the
      *                           failed media. Shown as written: the CALLER
      *                           gates it (Core\Exception\UserFacingMessage),

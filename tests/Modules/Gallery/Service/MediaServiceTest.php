@@ -973,5 +973,6 @@ class MediaServiceTest extends TestCase
         $after = $this->mediaRepository->findById($media->id);
         $this->assertSame(Media::STATUS_FAILED, $after->processingStatus);
         $this->assertSame($media->processingError, $after->processingError);
+        $this->assertSame($media->retryCount, $after->retryCount, 'a retry never queued is not counted');
     }
 }

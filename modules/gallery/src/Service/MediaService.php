@@ -290,9 +290,9 @@ class MediaService
             $this->schedulerService->scheduleAfter('gallery', $taskKey, 0, ['media_id' => $media->id]);
         } catch (\Throwable $e) {
             // Waiting with no task to run it would never move again: the
-            // media goes back to failed, with its reason, and « Réessayer »
-            // stays offered.
-            $this->mediaRepository->markFailed($media->id, $media->processingError);
+            // media goes back to failed, with its reason, and the retry it
+            // never had is given back, so « Réessayer » stays offered.
+            $this->mediaRepository->undoRequeue($media->id, $media->processingError);
             throw $e;
         }
 
