@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace Tests\Core\Http\Controller;
 
+use Core\Config\SettingRepository;
+use Core\Config\SettingService;
 use Core\Database\Connection;
 use Core\Database\MigrationRunner;
 use Core\Database\SchemaComparator;
@@ -17,11 +19,19 @@ use Core\Database\SqlParser;
 use Core\File\ChunkedUploadStore;
 use Core\Http\Controller\SetupController;
 use Core\Http\Request;
+use Core\Journal\JournalRepository;
+use Core\Journal\JournalService;
 use Core\Mail\DkimManager;
+use Core\Mail\MailService;
+use Core\Maintenance\BackupPasswords;
 use Core\Maintenance\BackupService;
 use Core\Maintenance\Portable\DepositedArchive;
+use Core\Maintenance\Task\FullResetHandler;
+use Core\Scheduler\TaskContext;
+use Core\Security\EncryptionService;
 use Core\Security\SecretManager;
 use Core\Security\SetupTokenAttempts;
+use Core\Security\UserAccountRepository;
 use Core\Statistics\InstallationIdentityService;
 use Core\View\TwigFactory;
 use PHPUnit\Framework\Attributes\Group;
@@ -821,6 +831,104 @@ final class SetupPortableRestoreTest extends TestCase
         $this->assertIsArray($decoded);
         $this->assertFalse($decoded['success'] ?? true);
         $this->assertStringContainsString('Archive introuvable', (string) ($decoded['message'] ?? ''));
+    }
+
+    /**
+     * Issue #2138, the whole way round: a site is reset from Maintenance,
+     * its empty database is taken over by the wizard, and the copy the reset
+     * left is restored with the password that page showed. The old account
+     * then opens, and a member has a name again — which nothing could give
+     * back while the copy lacked the keys the reset erases.
+     */
+    #[Group('database')]
+    public function testTheCopyOfAFullResetBringsTheSiteBackWithItsAccountsAndItsNames(): void
+    {
+        $connection = $this->realDbConnection();
+        $pdo = $connection->getPdo();
+        $this->emptyDatabase($pdo);
+        $this->migrate($connection);
+        $storage = $this->installRoot . '/storage';
+        if (!(new BackupService($connection, $storage, $this->installRoot))->supportsZipEncryption()) {
+            $this->markTestSkipped('This PHP build has no AES zip encryption: a reset leaves no copy there.');
+        }
+
+        // The site as it was.
+        $keys = [random_bytes(32), random_bytes(32)];
+        $this->secretManager->generateMasterKey();
+        $this->secretManager->writeSecrets($this->targetCredentials() + [
+            'encryption_key' => base64_encode($keys[0]),
+            'blind_index_key' => base64_encode($keys[1]),
+        ]);
+        $encryption = new EncryptionService(...$keys);
+        $accounts = new UserAccountRepository($pdo, $encryption);
+        $accounts->create('chef@example.be', true);
+        $pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current)
+                    VALUES ('2026-2027', '2026-09-01', '2027-08-31', 1)");
+        $yearId = $pdo->lastInsertId();
+        $pdo->exec("INSERT INTO members (desk_id) VALUES ('D-1')");
+        $memberId = $pdo->lastInsertId();
+        $pdo->prepare('INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted)
+                       VALUES (?, ?, ?, ?)')->execute([
+            $memberId,
+            $yearId,
+            $encryption->encrypt('Akela', 'member_years.first_name'),
+            $encryption->encrypt('Dupont', 'member_years.last_name'),
+        ]);
+        $settings = new SettingService(new SettingRepository($pdo));
+        $notedPassword = BackupPasswords::forStorage($storage)->fullResetPassword();
+
+        (new FullResetHandler())->handle([], new TaskContext(
+            $connection,
+            $encryption,
+            $this->createStub(MailService::class),
+            new JournalService(new JournalRepository($pdo)),
+            $settings,
+            $accounts,
+            $storage
+        ));
+
+        $this->assertSame('0', (string) $pdo->query('SELECT COUNT(*) FROM user_accounts')->fetchColumn());
+        $this->assertFalse($this->secretManager->isInitialized());
+        $copies = glob($storage . '/maintenance/*') ?: [];
+        $this->assertCount(1, $copies);
+        // Fetched by FTP, as the page says, then given to the wizard.
+        $downloaded = $this->tempDir . '/copie.zip';
+        copy($copies[0], $downloaded);
+
+        $_SESSION['setup_token_verified'] = true;
+        $installed = $this->postToTheWizard('installDatabase', []);
+        $this->assertFalse($installed['has_existing_tables'] ?? true, 'the emptied schema is taken over');
+        $restored = $this->postToTheWizard('restorePortable', [
+            'upload_id' => $this->assembleUpload($downloaded),
+            'passphrase' => $notedPassword,
+        ]);
+        $this->assertTrue($restored['success'] ?? false, (string) ($restored['message'] ?? ''));
+
+        $secrets = (new SecretManager(
+            $storage . '/keys/master.key',
+            $storage . '/config/secrets.enc'
+        ))->readSecrets();
+        $back = EncryptionService::fromEncodedKeys($secrets['encryption_key'], $secrets['blind_index_key']);
+        $account = (new UserAccountRepository($pdo, $back))->findByEmail('chef@example.be');
+        $this->assertNotNull($account, 'the old account no longer opens');
+        $this->assertTrue($account->isSuperAdmin);
+        $this->assertSame('Akela', $back->decrypt(
+            (string) $pdo->query('SELECT first_name_encrypted FROM member_years')->fetchColumn(),
+            'member_years.first_name'
+        ));
+        $this->emptyDatabase($pdo);
+    }
+
+    /**
+     * @param array<string, string> $fields over the database's
+     * @return array<string, mixed>
+     */
+    private function postToTheWizard(string $action, array $fields): array
+    {
+        $body = $fields + $this->targetCredentials() + ['_csrf_token' => $this->issueCsrfToken()];
+        $request = new Request('POST', '/setup', [], $body, [], ['HTTP_HOST' => 'nouveau.example']);
+
+        return (array) json_decode($this->controller()->{$action}($request, [])->getBody(), true);
     }
 
     /** What « Installer la base de données » does: the schema, and no data. */

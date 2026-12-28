@@ -43,15 +43,62 @@ class SecretManager
 
         $dir = dirname($this->masterKeyPath);
         if (!is_dir($dir)) {
-            mkdir($dir, 0700, true);
+            @mkdir($dir, 0700, true);
         }
 
-        $key = random_bytes(self::KEY_LENGTH);
-        file_put_contents($this->masterKeyPath, $key);
+        // A short write leaves a key nothing can use, and which the next
+        // attempt would find already there.
+        if (@file_put_contents($this->masterKeyPath, random_bytes(self::KEY_LENGTH)) !== self::KEY_LENGTH) {
+            @unlink($this->masterKeyPath);
+            throw new MasterKeyException(
+                'la clé de chiffrement du site (storage/keys/master.key) n\'a pas pu être écrite. Vérifiez '
+                . 'l\'espace disque et les droits d\'écriture sur storage/keys/, puis réessayez.'
+            );
+        }
 
         if (PHP_OS_FAMILY !== 'Windows') {
             chmod($this->masterKeyPath, 0600);
         }
+    }
+
+    /**
+     * The key the installation will use: the one already there when it is a
+     * valid one, a new one otherwise. Says whether it was created here.
+     *
+     * A key without a secrets file is what a full reset left behind before
+     * issue #2138. Refusing it made every later installation fail; it opens
+     * nothing any more, and is as good a key as a new one.
+     *
+     * @return bool true when the key was created by this call — the only
+     *         case where a failed installation may delete it
+     * @throws MasterKeyException when the file there is not a key, or when a
+     *         new one cannot be written
+     */
+    public function ensureMasterKey(): bool
+    {
+        if (!file_exists($this->masterKeyPath)) {
+            $this->generateMasterKey();
+
+            return true;
+        }
+
+        $key = @file_get_contents($this->masterKeyPath);
+        if ($key === false) {
+            throw new MasterKeyException(
+                'le fichier storage/keys/master.key existe, mais le site ne peut pas le lire. Vérifiez ses '
+                . 'droits, puis réessayez.'
+            );
+        }
+        if (strlen($key) !== self::KEY_LENGTH) {
+            throw new MasterKeyException(sprintf(
+                'le fichier storage/keys/master.key n\'est pas une clé valide : il fait %d octets au lieu de %d. '
+                . 'Retirez-le de l\'hébergement par FTP, puis relancez l\'installation.',
+                strlen($key),
+                self::KEY_LENGTH
+            ));
+        }
+
+        return false;
     }
 
     /**

@@ -579,11 +579,15 @@
     // safety copy's password must be shown, then confirmed as noted, before
     // the reset can be submitted — the reset erases it.
     var fullResetNoted = /** @type {HTMLInputElement|null} */ (document.getElementById('full-reset-password-noted'));
+    // Present only where it cannot (issue #2138): no copy will be taken, and
+    // the server asks for this answer too.
+    var fullResetNoCopy = /** @type {HTMLInputElement|null} */ (document.getElementById('full-reset-no-copy'));
     var fullResetUpdate = wireKeywordGate('full-reset-keyword', 'EFFACER', function () {
-        return fullResetCheckbox?.checked && fullResetNoted?.checked !== false;
+        return fullResetCheckbox?.checked && fullResetNoted?.checked !== false && fullResetNoCopy?.checked !== false;
     });
     if (fullResetCheckbox && fullResetUpdate) {
         fullResetCheckbox.addEventListener('change', fullResetUpdate);
+        fullResetNoCopy?.addEventListener('change', fullResetUpdate);
     }
     wireFullResetPassword(fullResetNoted, fullResetUpdate);
 
@@ -642,7 +646,8 @@
             void window.ScoutMagicApi.postJson('/config/maintenance/reset/full', {
                 confirm_keyword: /** @type {HTMLInputElement} */ (document.getElementById('full-reset-keyword')).value,
                 confirm_checkbox: true,
-                password_noted: fullResetNoted?.checked === true
+                password_noted: fullResetNoted?.checked === true,
+                no_copy_accepted: fullResetNoCopy?.checked === true
             })
                 .then(function (res) {
                     if (!res.data) {

@@ -8,24 +8,44 @@ declare(strict_types=1);
 
 namespace Core\Maintenance\Task;
 
-use Core\File\TemporaryDirectory;
+use Core\Exception\UserFacingMessage;
 use Core\Maintenance\BackupException;
 use Core\Maintenance\BackupPasswords;
 use Core\Maintenance\BackupService;
 use Core\Maintenance\BackupServiceInterface;
+use Core\Maintenance\Portable\PortableArchive;
+use Core\Maintenance\Portable\PortableArchiveHints;
+use Core\Maintenance\VersionFile;
 use Core\Scheduler\PassEnd;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
+use Core\Statistics\InstallationIdentityService;
 use Core\Storage\DiskBudget;
+use Core\Storage\InsufficientDiskSpaceException;
 use Core\Storage\Location\DeclaredStorageDirectories;
 
 /**
  * Background "Réinitialisation complète" — scheduled by
  * Core\Http\Controller\MaintenanceController::fullReset() after its own
  * server-side double confirmation (keyword + checkbox). Wipes every table's
- * data, deletes secrets.enc, and empties storage/ except
- * storage/keys/master.key — after this runs, the next request hits the
- * setup wizard (ARCHITECTURE.md §9) exactly like a fresh install.
+ * data, deletes secrets.enc and master.key, and empties storage/ — after
+ * this runs, the next request hits the setup wizard (ARCHITECTURE.md §9)
+ * exactly like a fresh install.
+ *
+ * **The safety copy is a portable backup** (issue #2138). The site's keys
+ * go with everything else, and an ordinary archive does not carry them: the
+ * copy taken here used to come back with every name, address and account
+ * unreadable. The portable one is sealed with the password the reset page
+ * reveals, and is restored like any portable backup. Where the host cannot
+ * encrypt an archive there is no such backup: the reset then runs with no
+ * copy at all, only once somebody confirmed knowing it, and leaves no
+ * export in clear.
+ *
+ * **It never leaves its place** (issue #1464): it is written in
+ * storage/maintenance/ and the wipe is told to keep it, so no move can fail
+ * between the copy and the erasing. It is opened again and checked before
+ * anything is erased; whatever fails until then stops the reset with
+ * nothing touched.
  *
  * **Except the storage locations, which survive it.** Since D10 no archive
  * carries a declared location, so the safety copy this handler takes in
@@ -45,45 +65,18 @@ use Core\Storage\Location\DeclaredStorageDirectories;
  */
 class FullResetHandler implements TaskHandlerInterface
 {
+    /** Payload key: somebody confirmed a reset that leaves no copy behind. */
+    public const WITHOUT_COPY_ACCEPTED = 'without_copy_accepted';
+
+    private const NOTHING_ERASED = ' Rien n\'a été effacé.';
+
+    // What the reset was doing when it stopped, for the journal.
+    private const STEP_CONFIRM = 'confirm';
+    private const STEP_COPY = 'copy';
+    private const STEP_CHECK = 'check';
+
     public function __construct(private ?BackupServiceInterface $backupService = null)
     {
-    }
-
-    /**
-     * Moves the database dump into the encrypted safety archive, as
-     * `database.sql`, and deletes its clear copy.
-     *
-     * @throws BackupException
-     */
-    private function sealDumpIntoArchive(string $dumpPath, string $zipPath, string $password): void
-    {
-        // The clear dump goes whether sealing works or not: a failure here
-        // stops the reset before anything is erased, and must not leave the
-        // whole database in clear beside a key that survives. Nor may the
-        // archive: an entry added but not encrypted is written in clear by
-        // close() — or by the destructor — so a failed seal discards every
-        // pending change first, and a failed seal's archive is deleted.
-        try {
-            $zip = new \ZipArchive();
-            if ($zip->open($zipPath) !== true) {
-                throw new BackupException('La copie de sécurité n\'a pas pu être rouverte.');
-            }
-            $sealed = is_file($dumpPath)
-                && $zip->addFile($dumpPath, 'database.sql')
-                && $zip->setEncryptionName('database.sql', \ZipArchive::EM_AES_256, $password);
-            if (!$sealed) {
-                $zip->unchangeAll();
-                $zip->close();
-            }
-            if (!$sealed || !$zip->close()) {
-                throw new BackupException('La base de données n\'a pas pu être ajoutée à la copie de sécurité.');
-            }
-        } catch (\Throwable $e) {
-            @unlink($zipPath);
-            throw $e;
-        } finally {
-            @unlink($dumpPath);
-        }
     }
 
     /**
@@ -97,7 +90,7 @@ class FullResetHandler implements TaskHandlerInterface
         // **Read BEFORE anything is destroyed, and that is the whole
         // subtlety.** Step 2 truncates every table, `storage_locations`
         // among them, so asking afterwards which directories were
-        // declared would answer "none" — and step 4 would then delete
+        // declared would answer "none" — and step 3 would then delete
         // every one of them. Resolved once, here, and used twice: the
         // archive leaves them out (D10), and the wipe leaves them alone.
         $declaredLocations = DeclaredStorageDirectories::fromDatabase(
@@ -114,86 +107,35 @@ class FullResetHandler implements TaskHandlerInterface
             $declaredLocations
         );
 
-        $preserveDir = null;
-        // Whether anything was destroyed yet. A failure before that point
-        // changed nothing and is thrown on, so the scheduler records it
-        // as failed and the screen says so; after it, the tracking row
-        // itself is gone with the tables and there is nobody to tell.
-        $erasing = false;
+        // Step 1: the safety copy, or somebody's word that none can be
+        // made. A failure here changed nothing and is thrown on, so the
+        // scheduler records it as failed and the screen says so.
+        $safetyCopy = $this->takeSafetyCopy($backupService, $payload, $context, $basePath);
+        $safetyCopyBytes = $safetyCopy !== null ? (int) filesize($safetyCopy) : 0;
 
+        // From here on something is destroyed: the tracking row goes with
+        // the tables and there is nobody left to tell, so nothing is thrown.
         try {
-            // Step 1: safety backup. Its two files are moved outside
-            // storage/ first so the storage wipe (step 4) never touches
-            // them — there is no `backups`/`files` row for them once the
-            // DB is wiped (step 2), so they end up as orphaned files under
-            // storage/maintenance/, retrievable only via FTP. That is the
-            // literal, accepted trade-off of "keep the file, not the
-            // bookkeeping" for a reset whose whole point is an empty DB.
-            // Both writes reserved at once, against the reading they are
-            // both sized on. This is the sharpest of the five sites that
-            // take this pair: step 4 wipes `storage/` and step 2 empties
-            // every table, so a safety backup truncated half-way through
-            // is the only copy of a site that no longer exists.
-            $backupService->ensureRoomForDumpAndArchive();
-
-            // Encrypted like every archive (issue #619, IT-03b), with the
-            // password the reset page revealed — and made the operator
-            // confirm they noted — before scheduling this task: step 3
-            // deletes secrets.enc, and the password with it. Checked before
-            // anything is written, let alone erased: no password revealed
-            // means no reset at all, never a copy nobody can open.
-            $password = null;
-            if ($backupService->supportsZipEncryption()) {
-                $password = BackupPasswords::forStorage($context->storagePath)->revealedFullResetPassword();
-                if ($password === null) {
-                    throw new BackupException(
-                        'Le mot de passe de la copie de sécurité n\'a pas été affiché : rien n\'a été effacé.'
-                    );
-                }
-            }
-
-            $dbDumpPath = $backupService->createDatabaseDump();
-            $filesZipPath = $backupService->createFileBackup($password);
-            if ($password !== null) {
-                // The dump goes INSIDE the encrypted archive, and its clear
-                // copy is deleted: master.key survives the reset, so a
-                // readable dump left beside it would be the whole database
-                // in clear on the disk.
-                $this->sealDumpIntoArchive($dbDumpPath, $filesZipPath, $password);
-                $dbDumpPath = null;
-            }
-
-            // Under `storage/temp`, not the system's temporary directory
-            // (issue #1581): this directory holds the safety archive and,
-            // on a host without AES, the database in clear — in a shared
-            // /tmp, with the default mode, for as long as the tables are
-            // being emptied. Mode 0700 here, and NOT swept by step 4 below,
-            // which empties `storage/` but for what it is told to keep.
-            $preserveDir = TemporaryDirectory::createIn($context->storagePath . '/temp', 'reset_preserve_');
-            $preservedDbDump = $dbDumpPath !== null ? $preserveDir . '/' . basename($dbDumpPath) : null;
-            $preservedZip = $preserveDir . '/' . basename($filesZipPath);
-            if ($dbDumpPath !== null) {
-                rename($dbDumpPath, $preservedDbDump);
-            }
-            rename($filesZipPath, $preservedZip);
-
             // Step 2: wipe every table's data. No task of this pass may
             // run after this one on an emptied database, and the rows it
             // claimed are about to be gone (issue #1440).
             $context->endPass(PassEnd::AbandonRemaining);
-            $erasing = true;
             $this->truncateAllTables($pdo);
 
-            // Step 3: delete secrets.enc (forces DB/SMTP reconfiguration at setup).
-            @unlink($context->storagePath . '/config/secrets.enc');
-
-            // Step 4: wipe storage/ except keys/master.key and every
-            // directory declared as a storage location.
+            // Step 3: wipe storage/ — secrets.enc first, since its absence
+            // is what sends the next request to the wizard — except the
+            // safety copy and every directory declared as a storage
+            // location.
             //
-            // **Those directories survive because nothing else would
-            // bring them back.** Until D10 the safety copy taken in step 1
-            // contained them, so wiping them was reversible; it no longer
-            // does — a location has its own lifecycle and no archive
+            // master.key goes too (issue #2138). It was kept so that
+            // earlier backups stayed readable, which it never made
+            // possible: the keys of the personal columns are in
+            // secrets.enc, and the wizard refused to install over it.
+            //
+            // **The declared directories survive because nothing else
+            // would bring them back.** Until D10 the safety copy taken in
+            // step 1 contained them, so wiping them was reversible; it no
+            // longer does — a location has its own lifecycle and no archive
             // carries it — and deleting them here would have made this
             // operation quietly more destructive than it was, without
             // anybody asking for that. Between the two irreversible
@@ -201,40 +143,34 @@ class FullResetHandler implements TaskHandlerInterface
             // disk can still be deleted by hand, and a reset is described
             // to the operator as putting the SITE back to a fresh
             // install (`config/maintenance/reinitialisation.html.twig` says which folders stay).
-            $this->removeTreeExcept(
-                $context->storagePath,
-                [$context->storagePath . '/keys/master.key', $preserveDir, ...$declaredLocations->all()]
-            );
+            @unlink($context->storagePath . '/config/secrets.enc');
+            $preserved = $declaredLocations->all();
+            if ($safetyCopy !== null) {
+                $preserved[] = $safetyCopy;
+            }
+            $this->removeTreeExcept($context->storagePath, $preserved);
 
-            // Step 5: recreate the empty directory structure, and move the
-            // preserved safety backup back under storage/maintenance/.
-            foreach (['keys', 'config', 'temp', 'maintenance'] as $dir) {
+            // Step 4: recreate the empty directory structure.
+            foreach (['keys' => 0700, 'config' => 0700, 'temp' => 0755, 'maintenance' => 0755] as $dir => $mode) {
                 if (!is_dir($context->storagePath . '/' . $dir)) {
-                    mkdir($context->storagePath . '/' . $dir, 0755, true);
+                    mkdir($context->storagePath . '/' . $dir, $mode, true);
                 }
             }
-            if ($preservedDbDump !== null) {
-                rename($preservedDbDump, $context->storagePath . '/maintenance/' . basename($preservedDbDump));
-            }
-            rename($preservedZip, $context->storagePath . '/maintenance/' . basename($preservedZip));
-            rmdir($preserveDir);
-            $preserveDir = null;
 
-            // Step 6: the first journal entry of the "new" installation —
+            // Step 5: the first journal entry of the "new" installation —
             // user_accounts was just wiped, so user_account_id must be null
             // regardless of who originally requested this (the fk_el_user
             // constraint would otherwise reject a now-nonexistent id).
+            clearstatcache();
+            $kept = $safetyCopy !== null && is_file($safetyCopy) && filesize($safetyCopy) === $safetyCopyBytes;
             $context->journal->log(
                 'core',
                 'full_reset_performed',
                 'security',
-                $this->resetSummary($declaredLocations)
+                $this->resetSummary($declaredLocations) . $this->copySummary($safetyCopy, $kept),
+                ['safety_copy_kept' => $kept]
             );
         } catch (\Throwable $e) {
-            if ($preserveDir !== null) {
-                @$this->removeTreeExcept($preserveDir, []);
-                @rmdir($preserveDir);
-            }
             // Best-effort: the journal table itself may already be wiped,
             // or the DB connection broken, depending on which step failed.
             try {
@@ -248,10 +184,174 @@ class FullResetHandler implements TaskHandlerInterface
             } catch (\Throwable) {
                 // Nothing more can be done from here.
             }
-            if (!$erasing) {
-                throw $e;
-            }
         }
+    }
+
+    /**
+     * The portable copy, written and checked, or null when this host can
+     * make none and the person asking for the reset accepted that.
+     *
+     * @param array<string, mixed> $payload
+     * @return string|null the archive's absolute path, under storage/maintenance/
+     * @throws \Throwable whatever stopped it, saying that nothing was erased
+     */
+    private function takeSafetyCopy(
+        BackupServiceInterface $backupService,
+        array $payload,
+        TaskContext $context,
+        string $basePath
+    ): ?string {
+        $step = self::STEP_CONFIRM;
+        $archive = null;
+        try {
+            if (!$backupService->supportsZipEncryption()) {
+                // Asked here too: the host may have changed between the
+                // click and this pass, and nobody then agreed to it.
+                if (($payload[self::WITHOUT_COPY_ACCEPTED] ?? false) !== true) {
+                    throw new BackupException(
+                        'Ce serveur ne sait pas chiffrer les archives : aucune copie de sécurité n\'est possible, '
+                        . 'et personne n\'a confirmé l\'accepter.'
+                    );
+                }
+
+                return null;
+            }
+
+            // The password the reset page revealed — and made the operator
+            // confirm they noted. Checked before anything is written: no
+            // password revealed means no reset at all, never a copy nobody
+            // can open.
+            $password = BackupPasswords::forStorage($context->storagePath)->revealedFullResetPassword();
+            if ($password === null) {
+                throw new BackupException('Le mot de passe de la copie de sécurité n\'a pas été affiché.');
+            }
+
+            $step = self::STEP_COPY;
+            $this->ensureCopyHoldsASiteFile($context->storagePath);
+            $origin = $context->settings->get(InstallationIdentityService::INSTALLATION_ID_SETTING);
+            $result = $backupService->createPortableBackup(
+                $password,
+                PortableArchiveHints::now(
+                    VersionFile::read($basePath),
+                    (string) ($context->settings->get('base_url') ?? ''),
+                    PortableArchiveHints::KIND_MANUAL,
+                    null
+                ),
+                is_string($origin) && $origin !== '' ? $origin : null
+            );
+            $archive = $result['zipPath'];
+
+            $step = self::STEP_CHECK;
+            // The archive holds the database; its export in clear does not
+            // stay behind.
+            if (is_file($result['dbDumpPath']) && !@unlink($result['dbDumpPath'])) {
+                throw new BackupException(
+                    'L\'export de la base de données en clair n\'a pas pu être supprimé — vérifiez les droits sur '
+                    . 'storage/maintenance/.'
+                );
+            }
+            $this->assertCopyCanBeRestored($archive, $password);
+
+            return $archive;
+        } catch (\Throwable $e) {
+            if ($archive !== null) {
+                @unlink($archive);
+            }
+            $this->journalAborted($context, $payload, $step, $e);
+
+            throw new BackupException(
+                rtrim(UserFacingMessage::from($e, 'La copie de sécurité n\'a pas pu être créée.'))
+                    . self::NOTHING_ERASED,
+                0,
+                $e
+            );
+        }
+    }
+
+    /**
+     * A restore refuses an archive holding no file of storage/, and a site
+     * without one document has none once a first reset removed the
+     * placeholders its release came with. The one put back here is theirs.
+     */
+    private function ensureCopyHoldsASiteFile(string $storagePath): void
+    {
+        $placeholder = $storagePath . '/core/.gitkeep';
+        if (!is_file($placeholder)) {
+            @mkdir(dirname($placeholder), 0755, true);
+            @touch($placeholder);
+        }
+    }
+
+    /**
+     * Opens the copy as a restore would: with the noted password, every
+     * declared file compared with its digest, the keys unsealed, and within
+     * the sizes a restore accepts. It is about to be all that is left.
+     *
+     * @throws BackupException
+     */
+    private function assertCopyCanBeRestored(string $path, string $password): void
+    {
+        clearstatcache();
+        if (!is_file($path) || (int) filesize($path) === 0) {
+            throw new BackupException('La copie de sécurité est absente du disque, ou vide.');
+        }
+
+        $archive = PortableArchive::open($path, $password);
+        try {
+            $archive->verifyDeclaredMembers();
+            $archive->databaseDumpSize();
+            if ($archive->restorableEntries() === [] && !$archive->hasStorageMembers()) {
+                throw new BackupException('La copie de sécurité ne contient aucun fichier du site.');
+            }
+            $archive->unsealSecrets();
+        } finally {
+            $archive->close();
+        }
+    }
+
+    /**
+     * A journal that cannot be written costs the line, never the reason:
+     * the caller throws the refusal itself.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function journalAborted(TaskContext $context, array $payload, string $step, \Throwable $e): void
+    {
+        $requestedBy = $payload['requested_by_user_account_id'] ?? null;
+        try {
+            $context->journal->log(
+                'core',
+                'full_reset_aborted',
+                'error',
+                'Réinitialisation complète abandonnée avant le premier effacement : rien n\'a été effacé',
+                [
+                    'step' => $step,
+                    'reason' => match (true) {
+                        $e instanceof InsufficientDiskSpaceException => 'disk_space',
+                        $step === self::STEP_CONFIRM => 'not_confirmed',
+                        $step === self::STEP_COPY => 'copy_not_created',
+                        default => 'copy_not_usable',
+                    },
+                    'exception' => $e::class,
+                ],
+                is_int($requestedBy) ? $requestedBy : null
+            );
+        } catch (\Throwable) {
+            // Nothing more can be done from here.
+        }
+    }
+
+    /** What the journal says of the copy: where it is, or that there is none. */
+    private function copySummary(?string $safetyCopy, bool $kept): string
+    {
+        if ($safetyCopy === null) {
+            return ' Aucune copie de sécurité : ce serveur ne sait pas chiffrer les archives.';
+        }
+        $location = 'storage/' . BackupService::STAGING_SUBDIR . '/' . basename($safetyCopy);
+
+        return $kept
+            ? ' Copie de sécurité : ' . $location . '.'
+            : ' La copie de sécurité attendue dans ' . $location . ' est absente ou incomplète.';
     }
 
     private function truncateAllTables(\PDO $pdo): void
@@ -287,7 +387,7 @@ class FullResetHandler implements TaskHandlerInterface
     {
         $kept = count($declaredLocations->all());
         if ($kept === 0) {
-            return 'Réinitialisation complète effectuée — retour à l\'état d\'installation neuve';
+            return 'Réinitialisation complète effectuée — retour à l\'état d\'installation neuve.';
         }
 
         return sprintf(

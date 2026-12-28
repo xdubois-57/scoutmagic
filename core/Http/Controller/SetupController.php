@@ -10,6 +10,7 @@ namespace Core\Http\Controller;
 
 use Core\Database\Connection;
 use Core\Database\IncompleteMigrationException;
+use Core\Database\InstallationDatabase;
 use Core\Database\MigrationResult;
 use Core\Database\MigrationRunner;
 use Core\Database\SchemaFiles;
@@ -26,6 +27,7 @@ use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\RequestScheme;
 use Core\Http\Response;
+use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Mail\DkimManager;
 use Core\Mail\DnsCheckMemory;
@@ -44,6 +46,7 @@ use Core\Security\BootstrapHandoff;
 use Core\Security\SetupTokenAttempts;
 use Core\Security\CsrfGuard;
 use Core\Security\EncryptionService;
+use Core\Security\MasterKeyException;
 use Core\Security\PasswordPolicy;
 use Core\Security\SecretManager;
 use Core\Security\SessionStore;
@@ -255,6 +258,24 @@ class SetupController extends AbstractController
         $user = (string) $request->getBody('db_user', '');
         $password = (string) $request->getBody('db_password', '');
 
+        // The page says an empty field keeps the password on file, and the
+        // save does: the test, which unlocks « Enregistrer », must agree.
+        if ($password === '' && $this->secretManager->isInitialized()) {
+            try {
+                $stored = $this->secretManager->readSecrets();
+            } catch (\Throwable $e) {
+                error_log('ScoutMagic setup could not read the stored credentials: ' . $e::class);
+                $stored = [];
+            }
+            if (!self::sameDatabaseServer($stored, ['db_host' => $host, 'db_port' => $port, 'db_user' => $user])) {
+                return $this->json([
+                    'success' => false,
+                    'message' => StoredCredentialDestination::PASSWORD_REQUIRED,
+                ]);
+            }
+            $password = (string) ($stored['db_password'] ?? '');
+        }
+
         $connection = new Connection($host, $port, $dbName, $user, $password);
         $result = $connection->testConnection();
 
@@ -266,12 +287,14 @@ class SetupController extends AbstractController
         // untouched) generates a brand-new encryption key against old
         // encrypted rows — a guaranteed DecryptionException down the line.
         // Only relevant for a genuinely first-time setup; an already-
-        // initialized site's own database is never empty.
+        // initialized site's own database is never empty. This site's own
+        // schema with nobody in it holds no such row (issue #2138).
         $hasExistingTables = false;
         $tableCount = 0;
         if (!$this->secretManager->isInitialized()) {
-            $tableCount = count((new SchemaIntrospector($connection->getPdo()))->getTables());
-            $hasExistingTables = $tableCount > 0;
+            $database = new InstallationDatabase($connection->getPdo());
+            $tableCount = count($database->tables());
+            $hasExistingTables = $tableCount > 0 && !$database->isOwnSchemaWithNobodyInIt($this->schemaFileSet());
         }
 
         return $this->json([
@@ -284,7 +307,8 @@ class SetupController extends AbstractController
 
     /**
      * POST /setup/install-database — AJAX: test the connection, refuse (same
-     * warning as testDatabase()) if the database already has tables, and
+     * warning as testDatabase()) if the database already has tables that
+     * are not this application's own schema with nobody in it, and
      * otherwise run the actual schema migration right here — separating
      * the potentially slow first schema creation (35+ CREATE TABLE
      * statements from scratch) from the much lighter final "Installer"
@@ -326,8 +350,12 @@ class SetupController extends AbstractController
             return $this->json(['success' => false, 'message' => $result]);
         }
 
-        $tableCount = count((new SchemaIntrospector($connection->getPdo()))->getTables());
-        if ($tableCount > 0) {
+        // The schema this very step created before the page was reloaded, or
+        // what a full reset emptied, is taken over (issue #2138): the
+        // migration below finds it whole, or finishes it.
+        $database = new InstallationDatabase($connection->getPdo());
+        $tableCount = count($database->tables());
+        if ($tableCount > 0 && !$database->isOwnSchemaWithNobodyInIt($this->schemaFileSet())) {
             return $this->json([
                 'success' => true,
                 'has_existing_tables' => true,
@@ -1618,17 +1646,14 @@ class SetupController extends AbstractController
      */
     private function handleFirstTimeSetup(array $data): Response
     {
-        // Tracks whether THIS run created the master key. generateMasterKey()
-        // refuses to overwrite an existing key and throws before creating
-        // anything, so after a full reset (which preserves master.key while
-        // deleting secrets.enc) this stays false — and cleanupFailedSetup()
-        // must NOT delete that preserved key, or every older encrypted backup
-        // becomes permanently unreadable (audit M11).
+        // Tracks whether THIS run created the master key. A valid key already
+        // there is reused — a full reset used to leave one behind, and
+        // refusing it made every later installation fail (issue #2138) — and
+        // this then stays false: cleanupFailedSetup() must NOT delete a key
+        // it did not create (audit M11).
         $masterKeyCreatedThisRun = false;
         try {
-            // Generate master key
-            $this->secretManager->generateMasterKey();
-            $masterKeyCreatedThisRun = true;
+            $masterKeyCreatedThisRun = $this->secretManager->ensureMasterKey();
 
             // Generate encryption keys
             $encryptionKey = random_bytes(32);
@@ -1666,7 +1691,17 @@ class SetupController extends AbstractController
                 'dmarc_report_email' => $data['dmarc_report_email'],
             ];
 
-            $this->secretManager->writeSecrets($secrets);
+            try {
+                $this->secretManager->writeSecrets($secrets);
+            } catch (\Throwable $e) {
+                // Nothing here has reached the database yet: not its fault.
+                throw new MasterKeyException(
+                    'les clés du site n\'ont pas pu être enregistrées. Vérifiez l\'espace disque et les droits '
+                    . 'd\'écriture sur storage/config/, puis réessayez.',
+                    0,
+                    $e
+                );
+            }
 
             // Test DB connection with actual secrets
             $connection = new Connection(
@@ -1796,40 +1831,80 @@ class SetupController extends AbstractController
     private function handleConfigUpdate(array $data, Request $request): Response
     {
         try {
-            // Merge new values (keep passwords if not provided), under the
-            // lock every change to secrets.enc takes (SecretManager::
-            // updateSecrets()).
-            $currentSecrets = [];
-            $merge = static function (array $current) use ($data, &$currentSecrets): array {
-                $currentSecrets = $current;
-                $currentSecrets['db_host'] = $data['db_host'];
-                $currentSecrets['db_port'] = (int) $data['db_port'];
-                $currentSecrets['db_name'] = $data['db_name'];
-                $currentSecrets['db_user'] = $data['db_user'];
-                if ($data['db_password'] !== '') {
-                    $currentSecrets['db_password'] = $data['db_password'];
-                }
+            // Nothing is written until every check has passed (issue #2138):
+            // validated by save(), then the connection, then the database
+            // itself. Credentials that do not answer, once in secrets.enc,
+            // left every page answering 500 — this one included, so that
+            // nobody could put the right ones back from a browser.
+            $stored = $this->secretManager->readSecrets();
+            $credentials = [
+                'db_host' => $data['db_host'],
+                'db_port' => (int) $data['db_port'],
+                'db_name' => $data['db_name'],
+                'db_user' => $data['db_user'],
+                'db_password' => $data['db_password'] !== ''
+                    ? $data['db_password']
+                    : (string) ($stored['db_password'] ?? ''),
+            ];
+            if ($data['db_password'] === '' && !self::sameDatabaseServer($stored, $credentials)) {
+                return $this->refuseConfigUpdate(
+                    $data,
+                    'password_required',
+                    StoredCredentialDestination::PASSWORD_REQUIRED
+                );
+            }
 
-                return $currentSecrets;
-            };
-            // **The relay is deliberately absent** (issue #336). This path
-            // only ever runs on an installed site, where the send mode and
-            // the SMTP credentials belong to « Courrier sortant ›
-            // Fournisseurs » — which holds the whole provider chain, of
-            // which these four keys are the FIRST ENTRY rather than a copy
-            // (`Core\Mail\Transport\TransportSeeder`: « the same storage,
-            // not a copy of it »).
-            //
-            // Writing them from here did real damage rather than merely
-            // duplicating a field: with the fields gone from the form,
-            // `$data['smtp_host']` is '' and `mail_mode` falls back to
-            // 'smtp', so every save of this page ERASED the relay. Refusing
-            // them here rather than trusting the form is also what stops a
-            // crafted POST doing it on purpose.
-            $this->secretManager->updateSecrets($merge);
+            $connection = new Connection(
+                $credentials['db_host'],
+                $credentials['db_port'],
+                $credentials['db_name'],
+                $credentials['db_user'],
+                $credentials['db_password']
+            );
+            $testResult = $connection->testConnection();
+            if ($testResult !== true) {
+                return $this->refuseConfigUpdate($data, 'unreachable', (string) $testResult);
+            }
+            if (!$this->isThisSitesDatabase($connection, $stored)) {
+                return $this->refuseConfigUpdate(
+                    $data,
+                    'not_this_site',
+                    'Cette base de données est vide, ou n\'est pas celle de ce site : aucun compte ne s\'y ouvre '
+                    . 'avec ses clés. Copiez d\'abord la base actuelle dans la nouvelle chez votre hébergeur, '
+                    . 'puis réessayez.'
+                );
+            }
 
-            // Write non-secret settings to settings table
-            if ($this->settingService !== null) {
+            $databaseChanged = !self::sameDatabaseServer($stored, $credentials, false)
+                || (string) ($stored['db_name'] ?? '') !== $credentials['db_name'];
+            // The services this controller was given speak to the database
+            // the site is leaving.
+            $journal = $databaseChanged && $this->journalService !== null
+                ? new JournalService(new JournalRepository($connection->getPdo()))
+                : $this->journalService;
+            $settings = $databaseChanged && $this->settingService !== null
+                ? new SettingService(new SettingRepository($connection->getPdo()))
+                : $this->settingService;
+
+            // This path only ever runs on an installed site: its journal
+            // exists, and a guarded drop it meets first must be recorded
+            // like anywhere else (#1862). One slice is enough on a site
+            // already running: a remainder is picked up by the boot
+            // sequence's migration-in-progress page (public/index.php).
+            // Before the writes, so that a schema that refuses costs nothing.
+            (new MigrationRunner(
+                $connection,
+                new SchemaIntrospector($connection->getPdo()),
+                new SchemaComparator(),
+                new SqlParser(),
+                journal: $journal
+            ))->migrate($this->schemaFileSet());
+
+            // Write non-secret settings to settings table — before the
+            // secrets, which are one atomic replacement: whatever fails up
+            // to it leaves the site on the credentials it runs with.
+            $previousValues = [];
+            if ($settings !== null) {
                 // The mail identity is deliberately absent: this path
                 // only ever runs on an installed site, where those four
                 // keys belong to « Courrier sortant › Authentification »
@@ -1848,16 +1923,42 @@ class SetupController extends AbstractController
                 //
                 // One batch: setMany() checks all three before writing any,
                 // in one transaction, so a refused short_name does not
-                // leave a new site_name behind. The secrets written above
-                // are not part of that transaction.
+                // leave a new site_name behind.
                 $nonSecretKeys = ['site_name', 'short_name', 'base_url'];
                 $nonSecretValues = [];
                 foreach ($nonSecretKeys as $nsKey) {
                     if (isset($data[$nsKey])) {
                         $nonSecretValues[$nsKey] = $data[$nsKey];
+                        $previousValues[$nsKey] = (string) ($settings->get($nsKey) ?? '');
                     }
                 }
-                $this->settingService->setMany($nonSecretValues);
+                $settings->setMany($nonSecretValues);
+            }
+
+            // **The relay is deliberately absent** (issue #336). This path
+            // only ever runs on an installed site, where the send mode and
+            // the SMTP credentials belong to « Courrier sortant ›
+            // Fournisseurs » — which holds the whole provider chain, of
+            // which these four keys are the FIRST ENTRY rather than a copy
+            // (`Core\Mail\Transport\TransportSeeder`: « the same storage,
+            // not a copy of it »).
+            //
+            // Writing them from here did real damage rather than merely
+            // duplicating a field: with the fields gone from the form,
+            // `$data['smtp_host']` is '' and `mail_mode` falls back to
+            // 'smtp', so every save of this page ERASED the relay. Refusing
+            // them here rather than trusting the form is also what stops a
+            // crafted POST doing it on purpose.
+            //
+            // Under the lock every change to secrets.enc takes, over the
+            // secrets as they are now: only these five keys move.
+            try {
+                $this->secretManager->updateSecrets(
+                    static fn(array $current): array => array_merge($current, $credentials)
+                );
+            } catch (\Throwable $e) {
+                $this->putSettingsBack($settings, $previousValues);
+                throw $e;
             }
 
             // Regenerating the DKIM key moved to « Courrier sortant ›
@@ -1866,34 +1967,6 @@ class SetupController extends AbstractController
             // all any more: two screens for one action is how an operator
             // ends up regenerating a key from the page that does not tell
             // them the DNS record has to follow.
-
-            // Run migration
-            $connection = new Connection(
-                $currentSecrets['db_host'],
-                (int) $currentSecrets['db_port'],
-                $currentSecrets['db_name'],
-                $currentSecrets['db_user'],
-                $currentSecrets['db_password']
-            );
-
-            $testResult = $connection->testConnection();
-            if ($testResult === true) {
-                $introspector = new SchemaIntrospector($connection->getPdo());
-                // This path only ever runs on an installed site: its journal
-                // exists, and a guarded drop it meets first must be recorded
-                // like anywhere else (#1862).
-                $runner = new MigrationRunner(
-                    $connection,
-                    $introspector,
-                    new SchemaComparator(),
-                    new SqlParser(),
-                    journal: $this->journalService
-                );
-                // One slice is enough on a site already running: a
-                // remainder is picked up by the boot sequence's
-                // migration-in-progress page (public/index.php).
-                $runner->migrate($this->schemaFileSet());
-            }
 
             // No account is created or changed from here (issue #336).
             // « Comptes superadmin » (/config/superadmins) is where they
@@ -1904,14 +1977,15 @@ class SetupController extends AbstractController
             // server, and it is not read here any more even when posted by
             // hand.
 
-            $this->journalService?->log(
+            $journal?->log(
                 'core',
                 'setup_completed',
                 'security',
                 'Configuration du site enregistrée',
                 // Already event_log.ip_address — see above.
-                [],
-                AuthSession::getUserAccountId()
+                ['database_changed' => $databaseChanged],
+                // An older copy of the database may not know this account.
+                $databaseChanged ? null : AuthSession::getUserAccountId()
             );
 
             FlashMessage::set('success', 'Configuration enregistrée avec succès.');
@@ -1930,6 +2004,68 @@ class SetupController extends AbstractController
                 )
             );
             return $this->redirect('/setup');
+        }
+    }
+
+    /**
+     * A save the checks refused: nothing was written, the form comes back
+     * with what was typed (never a password) and the reason, and the site
+     * goes on with the credentials it had.
+     *
+     * @param array<string, string> $data
+     */
+    private function refuseConfigUpdate(array $data, string $reason, string $message): Response
+    {
+        $this->journalService?->log(
+            'core',
+            'setup_database_refused',
+            'warning',
+            'Accès à la base de données refusés : la configuration n\'est pas modifiée',
+            ['reason' => $reason],
+            AuthSession::getUserAccountId()
+        );
+        FlashMessage::set('error', rtrim($message) . ' Rien n\'a été modifié.');
+
+        return $this->renderFormWith($data, [], false);
+    }
+
+    /**
+     * Whether the form still names the server, and by default the account,
+     * the stored password was typed for (StoredCredentialDestination).
+     *
+     * @param array<string, mixed> $stored
+     * @param array{db_host: string, db_port: int, db_user: string, ...} $submitted
+     */
+    private static function sameDatabaseServer(array $stored, array $submitted, bool $sameAccount = true): bool
+    {
+        return StoredCredentialDestination::sameHost((string) ($stored['db_host'] ?? ''), $submitted['db_host'])
+            && (int) ($stored['db_port'] ?? 0) === $submitted['db_port']
+            && (!$sameAccount || (string) ($stored['db_user'] ?? '') === $submitted['db_user']);
+    }
+
+    /**
+     * @param array<string, mixed> $secrets
+     */
+    private function isThisSitesDatabase(Connection $connection, array $secrets): bool
+    {
+        return (new InstallationDatabase($connection->getPdo()))->belongsTo(EncryptionService::fromEncodedKeys(
+            (string) ($secrets['encryption_key'] ?? ''),
+            (string) ($secrets['blind_index_key'] ?? '')
+        ));
+    }
+
+    /**
+     * The names as they were, when the secrets could not be written after
+     * them. Best effort: the failure being reported is the other one.
+     *
+     * @param array<string, string> $previousValues
+     */
+    private function putSettingsBack(?SettingService $settings, array $previousValues): void
+    {
+        try {
+            $settings?->setMany($previousValues);
+        } catch (\Throwable $e) {
+            error_log('ScoutMagic setup could not put the site names back: ' . $e::class);
         }
     }
 

@@ -313,7 +313,13 @@
                             }
                         }
                     } else if (json.migrated) {
-                        dbResult.innerHTML = '<span class="text-success">\u2713 Base de donn\u00e9es install\u00e9e (' + json.statements_executed + ' instruction' + (json.statements_executed > 1 ? 's' : '') + ', ' + json.table_count + ' table' + (json.table_count > 1 ? 's' : '') + ').</span>';
+                        if (json.statements_executed === 0) {
+                            // Already there: this same step before the page was
+                            // reloaded, or a full reset (issue #2138).
+                            dbResult.innerHTML = '<span class="text-success">\u2713 Base de donn\u00e9es d\u00e9j\u00e0 install\u00e9e et vide : reprise telle quelle (' + Number(json.table_count) + ' tables).</span>';
+                        } else {
+                            dbResult.innerHTML = '<span class="text-success">\u2713 Base de donn\u00e9es install\u00e9e (' + json.statements_executed + ' instruction' + (json.statements_executed > 1 ? 's' : '') + ', ' + json.table_count + ' table' + (json.table_count > 1 ? 's' : '') + ').</span>';
+                        }
                         dbTestPassed = true;
                         updateSaveState();
                         if (dbNotEmptyWarning) { dbNotEmptyWarning.classList.add('d-none'); }

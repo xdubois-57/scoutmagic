@@ -2551,10 +2551,11 @@ class MaintenanceControllerTest extends TestCase
     }
 
     /**
-     * A host whose libzip cannot encrypt keeps the copy in clear: there is
-     * no password to show, and the reset goes ahead without one.
+     * A host whose libzip cannot encrypt takes no copy at all (issue #2138):
+     * there is no password to show, and the reset goes ahead only once the
+     * operator confirmed knowing it — an answer the task is given too.
      */
-    public function testWhereArchivesCannotBeEncryptedTheResetNeedsNoPassword(): void
+    public function testWhereArchivesCannotBeEncryptedTheMissingCopyMustBeAccepted(): void
     {
         $controller = ($this->rebuildController)(new class (
             $this->connection,
@@ -2571,14 +2572,25 @@ class MaintenanceControllerTest extends TestCase
             $this->jsonRequest(['_csrf_token' => $this->csrfToken()]),
             []
         );
-        $reset = $controller->fullReset($this->jsonRequest([
-            'confirm_keyword' => 'EFFACER', 'confirm_checkbox' => true, '_csrf_token' => $this->csrfToken(),
-        ]), []);
-
         $this->assertSame(409, $reveal->getStatusCode());
         $this->assertArrayNotHasKey('password', json_decode($reveal->getBody(), true));
+
+        $refused = $controller->fullReset($this->jsonRequest([
+            'confirm_keyword' => 'EFFACER', 'confirm_checkbox' => true, '_csrf_token' => $this->csrfToken(),
+        ]), []);
+        $this->assertSame(400, $refused->getStatusCode());
+        $this->assertStringContainsString('copie de s', $refused->getBody());
+        $this->assertSame([], $this->schedulerRepository->findByModuleAndTaskKey('core', 'full_reset'));
+
+        $reset = $controller->fullReset($this->jsonRequest([
+            'confirm_keyword' => 'EFFACER', 'confirm_checkbox' => true, 'no_copy_accepted' => true,
+            '_csrf_token' => $this->csrfToken(),
+        ]), []);
         $this->assertTrue(json_decode($reset->getBody(), true)['success']);
-        $this->assertCount(1, $this->schedulerRepository->findByModuleAndTaskKey('core', 'full_reset'));
+        $payload = $this->pdo->query("SELECT payload FROM scheduled_actions WHERE task_key = 'full_reset'")
+            ->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertCount(1, $payload);
+        $this->assertTrue(json_decode((string) $payload[0], true)['without_copy_accepted']);
     }
 
     /** The same password every time it is shown, journaled without it. */

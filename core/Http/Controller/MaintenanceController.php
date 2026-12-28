@@ -27,6 +27,7 @@ use Core\Maintenance\Health\Security\HostSecurityScreen;
 use Core\Maintenance\Health\Security\HostSecurityStore;
 use Core\Maintenance\Health\Security\WebRuntimeFacts;
 use Core\Maintenance\Task\CheckHostSecurityHandler;
+use Core\Maintenance\Task\FullResetHandler;
 use Core\System\CronExecutionFacts;
 use Core\Maintenance\DevBranchObservation;
 use Core\Maintenance\GitHubWebhookService;
@@ -1529,7 +1530,7 @@ class MaintenanceController extends AbstractController
         if (!$this->backupService->supportsZipEncryption()) {
             return $this->json([
                 'success' => false,
-                'error' => 'Ce serveur ne sait pas chiffrer les archives : la copie de sécurité sera en clair.',
+                'error' => 'Ce serveur ne sait pas chiffrer les archives : aucune copie de sécurité ne sera prise.',
             ], 409);
         }
 
@@ -1845,6 +1846,9 @@ class MaintenanceController extends AbstractController
      * Task\FullResetHandler. Requires typing KEYWORD_FULL_RESET AND
      * checking the explicit "I understand" checkbox — the most destructive
      * action on the site, per module spec double-confirmation requirement.
+     * On a host that cannot encrypt an archive there is no safety copy
+     * (issue #2138): a further box says so, and its answer travels in the
+     * payload, where the handler asks for it again.
      *
      * @param array<string, string> $params
      */
@@ -1860,9 +1864,10 @@ class MaintenanceController extends AbstractController
         if (($data['confirm_checkbox'] ?? false) !== true) {
             return $this->json(['success' => false, 'error' => 'Vous devez cocher la case de confirmation.'], 400);
         }
-        // The safety copy is encrypted, and its password is erased with
-        // secrets.enc (issue #619, IT-03b): it must have been shown, and
-        // noted, before anything is erased. FullResetHandler refuses too.
+        // The safety copy is a portable backup, and its password is erased
+        // with secrets.enc (issue #619, IT-03b): it must have been shown,
+        // and noted, before anything is erased. FullResetHandler refuses too.
+        $payload = [];
         if ($this->backupService->supportsZipEncryption()) {
             // An unreadable secrets file counts as a password never shown:
             // refused in the JSON this endpoint always answers with.
@@ -1883,17 +1888,24 @@ class MaintenanceController extends AbstractController
                     'error' => 'Confirmez avoir noté le mot de passe de la copie de sécurité.',
                 ], 400);
             }
+        } elseif (($data['no_copy_accepted'] ?? false) !== true) {
+            return $this->json([
+                'success' => false,
+                'error' => 'Confirmez avoir compris qu\'aucune copie de sécurité ne sera prise.',
+            ], 400);
+        } else {
+            $payload[FullResetHandler::WITHOUT_COPY_ACCEPTED] = true;
         }
 
         $userId = AuthSession::getUserAccountId();
-        $actionId = $this->schedulerService->scheduleAfter('core', 'full_reset', 0, [], null, $userId);
+        $actionId = $this->schedulerService->scheduleAfter('core', 'full_reset', 0, $payload, null, $userId);
 
         $this->journalService->log(
             'core',
             'full_reset_requested',
             'security',
             'Réinitialisation complète demandée',
-            [],
+            ['safety_copy' => $payload === []],
             $userId
         );
 

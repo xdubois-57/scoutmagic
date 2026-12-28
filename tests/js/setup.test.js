@@ -316,6 +316,18 @@ describe('setup.js: save gating on the DB test', () => {
         expect(/** @type {HTMLButtonElement} */ (document.getElementById('btn-save')).disabled).toBe(false);
     });
 
+    // Issue #2138: this same step before a reload, or a full reset.
+    it('says that an installed and empty database is taken over as it is', async () => {
+        fetch.mockReturnValue(jsonResponse({ success: true, migrated: true, statements_executed: 0, table_count: 17 }));
+        await boot({ installAction: '/setup/install-database' });
+
+        document.getElementById('btn-test-db').click();
+        await settle();
+
+        expect(document.getElementById('db-test-result').textContent).toContain('reprise telle quelle (17 tables)');
+        expect(/** @type {HTMLButtonElement} */ (document.getElementById('btn-save')).disabled).toBe(false);
+    });
+
     it('re-locks Save and shows the failure when the test fails', async () => {
         fetch.mockReturnValue(jsonResponse({ success: false, message: 'Accès refusé.' }));
         await boot();

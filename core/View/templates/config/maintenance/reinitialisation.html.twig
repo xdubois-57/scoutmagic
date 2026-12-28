@@ -11,7 +11,7 @@
             <div class="mt-3" id="maintenance-reset-body">
                 <p class="text-body-secondary small">
                     Ces actions sont irréversibles sans restauration manuelle. Une sauvegarde de sécurité est prise
-                    automatiquement avant chaque action.
+                    automatiquement {{ zip_encryption_supported ? 'avant chaque action' : 'avant de réinitialiser les paramètres' }}.
                 </p>
                 {# Restoring moved to « Sauvegardes récentes » (issue #619,
                    IT-06): it is what a backup is for, not a reset. This
@@ -47,6 +47,11 @@
                             l'assistant d'installation, comme pour un site neuf.
                         </p>
                         <p class="text-body-secondary small">
+                            Les clés de chiffrement du site sont effacées aussi&nbsp;: seule une
+                            <strong>sauvegarde portable</strong>, qui les contient, permet ensuite de retrouver les
+                            données. Les autres sauvegardes, même téléchargées, n'y suffisent plus.
+                        </p>
+                        <p class="text-body-secondary small">
                             Les dossiers déclarés comme
                             <a href="/config/stockage">emplacements de stockage</a> ne sont pas effacés&nbsp;:
                             leur contenu n'est repris dans aucune archive, il serait donc perdu sans retour.
@@ -61,9 +66,11 @@
                             {% if zip_encryption_supported %}
                                 <div class="mb-2" id="full-reset-password-block">
                                     <p class="small mb-1">
-                                        Une copie de sécurité chiffrée est prise avant l'effacement. Son mot de passe
-                                        est effacé avec tout le reste&nbsp;: affichez-le et notez-le maintenant, personne
-                                        ne pourra vous le redire ensuite.
+                                        Une copie de sécurité est prise avant l'effacement&nbsp;: une sauvegarde
+                                        portable, laissée sur le serveur dans <code>storage/maintenance/</code>. Son
+                                        mot de passe — la phrase de passe demandée pour la restaurer — est effacé avec
+                                        tout le reste&nbsp;: affichez-le et notez-le maintenant, personne ne pourra
+                                        vous le redire ensuite.
                                     </p>
                                     <button type="button" class="btn btn-outline-secondary btn-sm" id="full-reset-password-reveal">
                                         <i class="bi bi-key" aria-hidden="true"></i> Afficher le mot de passe de la copie de sécurité
@@ -73,6 +80,22 @@
                                         <input class="form-check-input" type="checkbox" id="full-reset-password-noted" disabled>
                                         <label class="form-check-label small" for="full-reset-password-noted">
                                             J'ai noté le mot de passe de la copie de sécurité
+                                        </label>
+                                    </div>
+                                </div>
+                            {% else %}
+                                {# No portable archive without AES, and no export
+                                   in clear left on the disk (issue #2138). #}
+                                <div class="alert alert-danger small mb-2" id="full-reset-no-copy-block">
+                                    <p class="mb-2">
+                                        Cet hébergement ne sait pas chiffrer les archives&nbsp;: aucune copie de
+                                        sécurité ne sera prise, et <strong>aucun retour en arrière ne sera
+                                        possible</strong>.
+                                    </p>
+                                    <div class="form-check mb-0">
+                                        <input class="form-check-input" type="checkbox" id="full-reset-no-copy">
+                                        <label class="form-check-label" for="full-reset-no-copy">
+                                            J'ai compris qu'aucune copie de sécurité ne sera prise
                                         </label>
                                     </div>
                                 </div>

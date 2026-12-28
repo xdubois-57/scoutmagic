@@ -23,8 +23,8 @@ use Core\Maintenance\BackupService;
  * existing data first.
  *
  * **It is not the application's "Réinitialisation complète".**
- * Core\Maintenance\Task\FullResetHandler deletes `secrets.enc` and wipes
- * `storage/` down to `keys/master.key`, which sends the site back to the setup
+ * Core\Maintenance\Task\FullResetHandler deletes `secrets.enc` and
+ * `master.key` and wipes `storage/`, which sends the site back to the setup
  * wizard — a state the builder cannot run against at all, since it opens the
  * instance through SecretManager (InstanceContext). What is wanted here is
  * narrower and is deliberately named differently: **the data goes, the
@@ -34,8 +34,8 @@ use Core\Maintenance\BackupService;
  *
  * 1. A safety database dump through BackupService::createDatabaseDump() — the
  *    application's own API, no `mysqldump` binary involved, and the same first
- *    step both FullResetHandler and SetupController::backupAndEmptyDatabase()
- *    take before destroying anything. The file lands in
+ *    step SetupController::backupAndEmptyDatabase() takes before destroying
+ *    anything. The file lands in
  *    `storage/maintenance/` and its path is reported to the caller. A
  *    Core\Maintenance\BackupException here aborts the whole reset before a
  *    single row is touched — an unwritable `storage/` is exactly when you want

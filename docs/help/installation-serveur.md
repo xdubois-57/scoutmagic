@@ -14,7 +14,7 @@ related: reglages, sauvegardes, config-notifications
 
 La page « Installation & serveur » regroupe les fondations du site.
 C'est elle qui sert d'assistant à la toute première installation, puis
-reste la page de l'identité du site, de la base de données et de la
+reste celle de l'identité du site, de la base de données et de la
 tâche cron.
 
 Une fois le site installé, elle ne garde que ce qui relève du serveur :
@@ -32,13 +32,15 @@ réinstaller l'application pour voir la nouvelle icône.
 ## La base de données
 
 Les accès à la base se testent avec « Tester la connexion » avant tout
-enregistrement — le bouton « Enregistrer » reste d'ailleurs bloqué
+enregistrement — le bouton « Enregistrer » reste bloqué
 tant qu'un test n'a pas réussi.
 
-> Ne changez les accès à la base que si vous savez exactement
-> pourquoi : une valeur erronée rend le site inaccessible, sans retour
-> en arrière depuis l'interface. De même, changer l'adresse du site
-> casse les liens contenus dans les e-mails déjà envoyés.
+Sur un site installé, si la base ne répond pas ou n'est pas celle de ce
+site, rien n'est modifié. Pour en changer, copiez d'abord l'actuelle
+dans la nouvelle, chez votre hébergeur. Retapez le mot de passe si
+l'hôte, le port ou l'utilisateur change.
+
+> Changer l'adresse du site casse les liens des e-mails déjà envoyés.
 
 ## L'envoi d'e-mails, pendant l'installation seulement
 

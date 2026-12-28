@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Core\Maintenance;
 
+use Core\Maintenance\Portable\PortableArchiveHints;
+
 /**
  * Extracted purely so Task\FullResetHandler (the highest-risk handler in
  * this codebase — it truncates every table) can be unit-tested against a
@@ -38,6 +40,18 @@ interface BackupServiceInterface
      * @return array{zipPath: string, dbDumpPath: string}
      */
     public function createFullBackup(string $scope, ?string $password): array;
+
+    /**
+     * The archive that carries the site's keys — the only one that can be
+     * restored once they are gone. See the implementation's docblock.
+     *
+     * @return array{zipPath: string, dbDumpPath: string}
+     */
+    public function createPortableBackup(
+        string $passphrase,
+        PortableArchiveHints $hints,
+        ?string $installationId
+    ): array;
 
     public function supportsZipEncryption(): bool;
 
