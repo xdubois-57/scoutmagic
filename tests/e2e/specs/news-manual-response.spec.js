@@ -1,6 +1,9 @@
 // End-to-end: « Ajouter une réponse » (issue #2201) — a superadmin takes
 // over a registration the former site had received, with the structured
-// communication the family was given there and the transfer it already made.
+// communication the family was given there and the transfer it made in 2024.
+// What the family still owes, paid later under the same communication, is
+// matched by the bank import alone; and the old site's link to the form
+// leads to the new article.
 //
 // WHY THIS SCENARIO EXISTS
 // ----------------------------------------------------------------------------
@@ -16,8 +19,12 @@
 import { expect, test } from '@playwright/test';
 
 import { loginAsAdmin } from '../support/admin-login.js';
+import { autoConfirm } from '../support/confirm-dialog.js';
+import { answerCookieBanner } from '../support/cookie-banner.js';
 import { openModal } from '../support/modal.js';
 import { saveDraftThenPublish } from '../support/news-publish.js';
+import { ensureScoutYear } from '../support/public-year.js';
+import { waitForServerResponse } from '../support/response.js';
 
 const ARTICLE_TITLE = `Souper repris ${Date.now()}`;
 const FAMILY_EMAIL = 'famille-reprise@example.invalid';
@@ -28,6 +35,8 @@ const COMMUNICATION = '+++220/1000/00164+++';
 // the account that carries it.
 const ACCOUNT_NAME = 'Compte reprises E2E';
 const ACCOUNT_IBAN = 'BE02 0012 2201 0040';
+const OLD_TRANSFER_DATE = '14/11/2024';
+const OLD_PATH = `/v4-reprise-${Date.now()}/nouvelles.php`;
 
 const PIXEL_PNG = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -41,7 +50,27 @@ function today() {
     }).format(new Date());
 }
 
-test('a superadmin adds a response under the communication the family already has, and its transfer pays for it', async ({ page }) => {
+/**
+ * Imports a statement of one transfer from the family.
+ * @param {import('@playwright/test').Page} page
+ * @param {{date: string, amount: string, balance: string, reference: string}} transfer
+ */
+async function importTransfer(page, { date, amount, balance, reference }) {
+    const header = "\ufeffNº de séquence;Date d'exécution;Date valeur;Montant;Devise du compte;Numéro de compte;"
+        + 'Type de transaction;Contrepartie;Nom de la contrepartie;Communication;Détails;Statut;Motif du refus';
+    const line = `${date.slice(-4)}-;${date};${date};${amount};EUR;${ACCOUNT_IBAN.replace(/ /g, '')};Virement en euros;`
+        + `BE00000000000004;Famille Reprise;${COMMUNICATION};VIREMENT EN EUROS FAMILLE REPRISE COMMUNICATION : `
+        + `${COMMUNICATION} REFERENCE BANQUE : ${reference} ;Accepté;`;
+    await page.goto('/finance/import', { waitUntil: 'load' });
+    await page.getByLabel('Fichier du relevé').setInputFiles({
+        name: 'releve-bnp.csv', mimeType: 'text/csv', buffer: Buffer.from([header, line].join('\n'), 'utf8'),
+    });
+    await page.getByLabel('Solde après ce relevé').fill(balance);
+    await page.getByRole('button', { name: 'Importer' }).click();
+    await expect(page.getByRole('heading', { name: "Résultat de l'import" })).toBeVisible();
+}
+
+test('a form of the former site is taken over: its communication, its 2024 transfer, what is paid later, its old link', async ({ page, playwright, baseURL }) => {
     /** @type {string[]} */
     const problems = [];
     page.on('response', (response) => {
@@ -52,6 +81,7 @@ test('a superadmin adds a response under the communication the family already ha
     page.on('pageerror', (error) => problems.push(error.message));
 
     await loginAsAdmin(page);
+    await answerCookieBanner(page);
 
     // The account, and a statement whose line carries the old communication.
     await page.goto('/config/finance/accounts', { waitUntil: 'domcontentloaded' });
@@ -62,19 +92,10 @@ test('a superadmin adds a response under the communication the family already ha
     await page.getByRole('button', { name: 'Enregistrer' }).click();
     await expect(page.getByRole('row', { name: new RegExp(ACCOUNT_NAME) }).getByText('Actif')).toBeVisible();
 
-    const date = today();
-    const header = "\ufeffNº de séquence;Date d'exécution;Date valeur;Montant;Devise du compte;Numéro de compte;"
-        + 'Type de transaction;Contrepartie;Nom de la contrepartie;Communication;Détails;Statut;Motif du refus';
-    const line = `2026-;${date};${date};36,00;EUR;${ACCOUNT_IBAN.replace(/ /g, '')};Virement en euros;BE00000000000004;`
-        + `Famille Reprise;${COMMUNICATION};VIREMENT EN EUROS FAMILLE REPRISE COMMUNICATION : ${COMMUNICATION} `
-        + 'REFERENCE BANQUE : 2026002201 ;Accepté;';
-    await page.goto('/finance/import', { waitUntil: 'load' });
-    await page.getByLabel('Fichier du relevé').setInputFiles({
-        name: 'releve-bnp.csv', mimeType: 'text/csv', buffer: Buffer.from([header, line].join('\n'), 'utf8'),
-    });
-    await page.getByLabel('Solde après ce relevé').fill('36,00');
-    await page.getByRole('button', { name: 'Importer' }).click();
-    await expect(page.getByRole('heading', { name: "Résultat de l'import" })).toBeVisible();
+    // A site that was already running in 2024: the import refuses the dates
+    // of a year it does not have.
+    await ensureScoutYear('2024-2025');
+    await importTransfer(page, { date: OLD_TRANSFER_DATE, amount: '20,00', balance: '20,00', reference: '2024002201' });
 
     // The form, built again on this site.
     await page.goto('/news/manage', { waitUntil: 'domcontentloaded' });
@@ -108,14 +129,14 @@ test('a superadmin adds a response under the communication the family already ha
     await expect(save).toBeDisabled();
     await dialog.getByLabel('Communication structurée', { exact: true }).fill(COMMUNICATION.replace(/\D/g, ''));
     await dialog.getByRole('button', { name: 'Vérifier' }).click();
-    await expect(dialog.getByRole('checkbox', { name: /36,00/ })).toBeChecked();
-    await expect(dialog.getByText('36,00 € rattachés sur 36,00 € dus.')).toBeVisible();
+    await expect(dialog.getByRole('checkbox', { name: /20,00/ })).toBeChecked();
+    await expect(dialog.getByText('20,00 € rattachés sur 36,00 € dus : il restera 16,00 € à payer.')).toBeVisible();
     await expect(dialog.getByLabel('Envoyer un e-mail de confirmation au répondant')).not.toBeChecked();
     await save.click();
 
-    await expect(page.getByText('Réponse ajoutée. 36,00 € rattachés : elle est payée.')).toBeVisible();
+    await expect(page.getByText(/Réponse ajoutée\. 20,00 € rattachés, il reste/)).toBeVisible();
     const added = page.getByRole('table').getByRole('row', { name: new RegExp(`^${FAMILY_EMAIL}`) });
-    await expect(added.getByText('Payé')).toBeVisible();
+    await expect(added.getByText('Partiel', { exact: true })).toBeVisible();
     await expect(added.getByText('Ajoutée à la main')).toBeVisible();
 
     // The site gave it once: a second response cannot have it, and what was
@@ -130,6 +151,46 @@ test('a superadmin adds a response under the communication the family already ha
     await expect(again.getByText(/déjà été attribuée/)).toBeVisible();
     await expect(again.getByRole('button', { name: 'Enregistrer la réponse' })).toBeDisabled();
     await expect(again.getByLabel('Adresse e-mail du répondant')).toHaveValue(SECOND_EMAIL);
+
+    // The balance, transferred today under the same communication: nobody
+    // attaches it.
+    await importTransfer(page, { date: today(), amount: '16,00', balance: '36,00', reference: '2026002202' });
+    await page.goto(responsesUrl, { waitUntil: 'load' });
+    await expect(added.getByText('Payé', { exact: true })).toBeVisible();
+
+    // The former site's link to this form, as it was shared.
+    const articlePath = responsesUrl.replace(/\/form\/responses$/, '');
+    // From here only: publishing answers its own confirmation.
+    await autoConfirm(page);
+    await page.goto('/config/redirections', { waitUntil: 'load' });
+    const redirect = await openModal(page, 'redirect-modal', () =>
+        page.getByRole('button', { name: 'Ajouter une redirection' }).click());
+    const link = redirect.getByLabel('Coller un ancien lien');
+    await link.fill(`${OLD_PATH}?uuid=A1`);
+    await link.blur();
+    await expect(redirect.getByLabel('Valeur du paramètre')).toHaveValue('A1');
+    const destination = redirect.getByLabel('Chemin de la destination');
+    await destination.fill(articlePath);
+    await destination.blur();
+    await expect(redirect.getByText(ARTICLE_TITLE)).toBeVisible();
+    await redirect.getByRole('button', { name: 'Enregistrer' }).click();
+    const rule = page.locator('#redirect-table tbody tr', { hasText: OLD_PATH });
+    await expect(rule).toBeVisible();
+
+    const visitor = await playwright.request.newContext({ baseURL });
+    const followed = await visitor.get(`${OLD_PATH}?xsrf_token=abc&uuid=A1&utm_source=lettre`, { maxRedirects: 0 });
+    expect(followed.status()).toBe(302);
+    expect(new URL(followed.headers().location).pathname).toBe(articlePath);
+    expect(new URL(followed.headers().location).search).toBe('');
+    await visitor.dispose();
+    // Only this form's rule: the other scenarios keep a clean list. A page
+    // read again, whose buttons are wired.
+    await page.goto('/config/redirections', { waitUntil: 'load' });
+    await Promise.all([
+        waitForServerResponse(page, (response) => response.url().endsWith('/config/redirections/suppression')),
+        rule.getByRole('button', { name: /^Supprimer la redirection/ }).click(),
+    ]);
+    await expect(rule).toHaveCount(0);
 
     expect(problems, 'a server error or an uncaught JavaScript error').toEqual([]);
 });
