@@ -21,7 +21,6 @@ use Core\Url\ShortUrlService;
 use Modules\Finance\Api\ExpectedReceivableInterface;
 use Modules\Finance\Api\FinanceException;
 use Modules\Finance\Api\FinanceAccountInterface;
-use Modules\Finance\Api\NewCommunication;
 use Modules\Finance\Api\ReceivableStanding;
 use Modules\Finance\Api\SepaQrCodeInterface;
 use Modules\Finance\Api\StructuredCommunicationInterface;
@@ -1080,8 +1079,7 @@ class ResponseService
         );
         $receivables = $this->expectedReceivable;
         try {
-            return NewCommunication::issue(
-                $this->structuredCommunication,
+            return $this->structuredCommunication->issue(
                 static fn (string $communication): int => $receivables->createReceivable(
                     self::RECEIVABLE_SOURCE,
                     $form->id,

@@ -158,7 +158,9 @@ final class ResponseSubmissionOnMysqlTest extends TestCase
         );
         $twig->addGlobal('site_name', 'Test Unit');
         $structured = $this->createStub(StructuredCommunicationInterface::class);
-        $structured->method('generate')->willReturn('+++100/0000/00034+++');
+        $structured->method('issue')->willReturnCallback(
+            static fn (callable $create): array => ['+++100/0000/00034+++', $create('+++100/0000/00034+++')]
+        );
         $account = $this->createStub(FinanceAccountInterface::class);
         $account->method('getConfiguredAccounts')->willReturn([
             [
