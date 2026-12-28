@@ -78,7 +78,7 @@ et les tâches planifiées repartent de zéro.
 ## Avant de confirmer
 
 Le site prend d'abord une copie « Avant restauration », et revient seul
-en arrière si la restauration échoue. Pour annuler une restauration
+en arrière si la restauration échoue ou s'interrompt. Pour annuler une restauration
 réussie, cliquez sur « Annuler cette restauration » sous cette copie.
 Tout ce qui a été fait **après** la date choisie sera perdu :
 inscriptions, messages, contenus. Vérifiez la date.

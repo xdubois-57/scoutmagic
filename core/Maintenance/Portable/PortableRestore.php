@@ -218,8 +218,18 @@ final class PortableRestore
      */
     public function restoreSecretsHeldAside(string $path): void
     {
-        $raw = is_file($path) ? @file_get_contents($path) : false;
+        $this->restoreSecretsFromHold($path);
         @unlink($path);
+    }
+
+    /**
+     * The same, keeping the file: a rollback that may be interrupted and
+     * started again needs it until it has succeeded (issue #2139), and
+     * deletes it then.
+     */
+    public function restoreSecretsFromHold(string $path): void
+    {
+        $raw = is_file($path) ? @file_get_contents($path) : false;
         if ($raw === false) {
             return;
         }
