@@ -698,7 +698,9 @@ class ImportServiceTest extends TestCase
         $label = ScoutYearService::labelForDate(new \DateTimeImmutable('-5 years'));
         $start = substr($label, 0, 4) . '-09-01';
         FinanceTestHelper::createScoutYear($this->pdo, $label, $start, substr($label, -4) . '-08-31');
-        $this->checkpointRepository->create($this->account->id, $start, 1000.0, 'manual');
+        // Where a purge leaves its reference: the day before the oldest year kept.
+        $purged = (new \DateTimeImmutable($start))->modify('-1 day')->format('Y-m-d');
+        $this->checkpointRepository->create($this->account->id, $purged, 1000.0, 'manual');
         $this->parserFactory->ibans = ['BE00000000000001'];
         $this->parserFactory->lines = [$this->line('K1', $start, 12.0, 'Cotisation')];
 
@@ -1472,10 +1474,127 @@ class ImportServiceTest extends TestCase
 
         $this->parserFactory->lines[] = $this->line('R2', '2026-10-05', 95.0, 'Cotisation');
         $this->parserFactory->unimported = [];
-        $this->assertSame(1, $this->import(null)->linesNew());
+        // Back with its reference on the day of the typed balance, the line is
+        // new: whether that balance counted it is for whoever typed it (#2147).
+        $this->assertLateLinesRefused(1, '05/10/2026');
+        $this->assertSame(1, $this->import(1000.0)->linesNew());
 
-        $balance = new BalanceService($this->checkpointRepository, $this->transactionRepository);
-        $this->assertSame(1000.0, $balance->getBalanceAt($this->account, new \DateTimeImmutable('2026-10-31')));
+        $this->assertSame(1000.0, $this->balanceAt('2026-10-31'));
+    }
+
+    // --- A late line needs a balance (issue #2147) -----------------------
+
+    /**
+     * A balance is typed on the day of the statement's last line, then the
+     * next export carries another operation of that same day: left out of the
+     * balance, whichever way, unless the balance is typed again.
+     */
+    public function testANewLineOnTheDayOfTheTypedBalanceNeedsTheBalanceAgain(): void
+    {
+        $this->importedThroughFifthOfOctober();
+        $this->parserFactory->lines[] = $this->line('R2', '2026-10-05', -30.0, 'Achat tardif');
+
+        $this->assertLateLinesRefused(1, '05/10/2026');
+        $this->assertCount(1, $this->transactionRepository->findByAccountId($this->account->id), 'nothing written');
+        $this->assertCount(1, $this->checkpointRepository->findByAccountId($this->account->id));
+        $this->assertSame(1, $this->countStatementImports());
+        $refusal = $this->journalLines('statement_import_refused')[0];
+        $this->assertSame('balance_required_for_late_lines', $refusal['context']['reason']);
+        $this->assertCarriesNoBankData($refusal['raw']);
+
+        $result = $this->import(970.0);
+
+        $this->assertSame(1, $result->linesNew());
+        $this->assertSame(-30.0, $result->accounts[0]->balanceDiscrepancy);
+        $this->assertSame(970.0, $this->balanceAt('2026-10-31'));
+        $this->assertCount(2, $this->transactionRepository->findByAccountId($this->account->id));
+    }
+
+    public function testNewLinesBeforeTheReferenceBalanceAreCountedInTheRefusal(): void
+    {
+        $this->importedThroughFifthOfOctober();
+        $this->parserFactory->lines[] = $this->line('R2', '2026-10-03', -30.0, 'Achat');
+        $this->parserFactory->lines[] = $this->line('R3', '2026-10-06', -5.0, 'Timbres');
+        $this->parserFactory->lines[] = $this->line('R4', '2026-10-04', 12.0, 'Cotisation');
+        // A reference twice in one file is one operation.
+        $this->parserFactory->lines[] = $this->line('R4', '2026-10-04', 12.0, 'Cotisation');
+
+        $message = $this->assertLateLinesRefused(2, '05/10/2026');
+
+        $this->assertStringContainsString('2 nouvelles opérations datées du 05/10/2026 ou d\'avant', $message);
+        $this->assertStringContainsString('du compte « Compte »', $message);
+        $this->assertStringContainsString('si ce solde les comptait déjà', $message);
+        $this->import(970.0);
+        $this->assertSame(970.0, $this->balanceAt('2026-10-31'));
+    }
+
+    /** The day the file reaches counts the lines it left out, as a typed balance's day does. */
+    public function testAFileReachingTheReferenceDayThroughALineLeftOutNeedsTheBalance(): void
+    {
+        $this->importedThroughFifthOfOctober();
+        $this->parserFactory->lines = [$this->line('R2', '2026-10-03', -30.0, 'Achat')];
+        $this->parserFactory->unimported = [$this->lineWithoutReference(3, '2026-10-05', 95.0)];
+
+        $this->assertLateLinesRefused(1, '05/10/2026');
+    }
+
+    /** An older statement completes the past; lines after the reference day are simply added. */
+    public function testAFileThatLeavesTheReferenceBalanceAloneNeedsNone(): void
+    {
+        $this->importedThroughFifthOfOctober();
+
+        $this->parserFactory->lines = [$this->line('R0', '2026-10-01', -7.0, 'Ancien achat')];
+        $this->assertSame(1, $this->import(null)->linesNew(), 'ends before the reference day');
+        $this->assertSame(1000.0, $this->balanceAt('2026-10-31'));
+
+        $this->parserFactory->lines = [$this->line('R2', '2026-10-06', -30.0, 'Achat')];
+        $this->assertSame(1, $this->import(null)->linesNew(), 'every new line is after the reference day');
+        $this->assertSame(970.0, $this->balanceAt('2026-10-31'));
+
+        $this->parserFactory->lines = [
+            $this->line('R1', '2026-10-05', -10.0, 'Achat'),
+            $this->line('R2', '2026-10-06', -30.0, 'Achat'),
+        ];
+        $this->assertSame(0, $this->import(null)->linesNew(), 'the same lines again');
+    }
+
+    /** The reference balance may come from a file: the rule is the same, and a file stating one is not concerned. */
+    public function testAReferenceStatedByAFileRequiresTheBalanceTooAndSuchFilesStayFree(): void
+    {
+        $closing = new ClosingBalance(new \DateTimeImmutable('2026-10-05'), 1000.0);
+        $this->parserFactory->balances = [$this->account->iban => $closing];
+        $this->importedThroughFifthOfOctober(null);
+        $this->parserFactory->lines = [$this->line('R2', '2026-10-05', -30.0, 'Achat')];
+        $this->assertSame(1, $this->import(null)->linesNew(), 'a file stating its balance');
+
+        $this->parserFactory->balances = [];
+        $this->parserFactory->lines = [$this->line('R3', '2026-10-05', -5.0, 'Timbres')];
+
+        $this->assertLateLinesRefused(1, '05/10/2026');
+    }
+
+    private function importedThroughFifthOfOctober(?float $balance = 1000.0): void
+    {
+        $this->parserFactory->ibans = [$this->account->iban];
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-05', -10.0, 'Achat')];
+        $this->import($balance);
+    }
+
+    private function assertLateLinesRefused(int $count, string $day): string
+    {
+        try {
+            $this->import(null);
+        } catch (StatementImportRefused $e) {
+            $this->assertSame(StatementImportRefused::REASON_BALANCE_REQUIRED_FOR_LATE_LINES, $e->reason);
+            $this->assertStringContainsString(
+                "Ce relevé contient {$count} nouvelle" . ($count > 1 ? 's' : ''),
+                $e->getMessage()
+            );
+            $this->assertStringContainsString($day, $e->getMessage());
+
+            return $e->getMessage();
+        }
+        $this->fail('A late line imported without a balance must refuse the file.');
     }
 
     /** Its date may be the one the balance is anchored to: it is checked too. */

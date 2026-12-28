@@ -621,7 +621,7 @@ test.describe('Rentals — one booking from the request to the deposit back', ()
         // counts in full even beyond what is due (Q1).
         await importStatement(page, [
             statementLine('2026000103', 0, '250,00', INSURER, `Sinistre ${DAMAGE_REFERENCE}`),
-        ]);
+        ], '700,00');
 
         await page.goto(`${dashboard}/finances`, { waitUntil: 'load' });
         const movements = page.locator('[data-finance-movements]');
@@ -681,7 +681,7 @@ test.describe('Rentals — one booking from the request to the deposit back', ()
         // ── 15. The refund leaves the bank with the communication ─────────
         await importStatement(page, [
             statementLine('2026000102', 0, '-150,00', 'Claire ou Marc', communication),
-        ]);
+        ], '550,00');
 
         await page.goto(`${dashboard}/finances`, { waitUntil: 'load' });
         await expect(page.locator('[data-finance-refund]')).toHaveCount(0);
@@ -1035,7 +1035,9 @@ function statementLine(bankReference, daysAgo, amount, counterpart, communicatio
  *
  * @param {import('@playwright/test').Page} page
  * @param {string[]} lines
- * @param {string} [closingBalance] asked on the account's first import only
+ * @param {string} closingBalance asked on the account's first import, and again
+ *        for each new line dated on the day of the last balance (issue #2147):
+ *        every statement of this journey is dated today
  */
 async function importStatement(page, lines, closingBalance) {
     const header = "﻿Nº de séquence;Date d'exécution;Date valeur;Montant;Devise du compte;Numéro de compte;"
@@ -1047,9 +1049,7 @@ async function importStatement(page, lines, closingBalance) {
         mimeType: 'text/csv',
         buffer: Buffer.from([header, ...lines].join('\n'), 'utf8'),
     });
-    if (closingBalance !== undefined) {
-        await page.getByLabel('Solde après ce relevé').fill(closingBalance);
-    }
+    await page.getByLabel('Solde après ce relevé').fill(closingBalance);
     await page.getByRole('button', { name: 'Importer' }).click();
 
     // The report names the account each part of the file went to: ours, and
