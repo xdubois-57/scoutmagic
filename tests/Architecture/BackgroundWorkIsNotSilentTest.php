@@ -53,6 +53,8 @@ class BackgroundWorkIsNotSilentTest extends TestCase
         // journaled when they happen; the row's removal tells nobody more.
         'core/Security/Task/PurgeExpiredMagicLinksHandler.php' => 'expired single-use login links, not events',
         'core/Security/Task/PurgeExpiredPasswordResetTokensHandler.php' => 'spent single-use reset links, not events',
+        // What a form created is journaled when it is created (#2144).
+        'core/Creation/Task/PurgeCreationClaimsHandler.php' => 'spent single-use form tokens, not events',
         'modules/gallery/src/Task/PurgeZipDownloadsHandler.php' => 'rate-limit counters, not events',
         'modules/groups/src/Task/PurgeRateLimitHandler.php' => 'rate-limit counters, not events',
         'modules/registration/src/Task/PurgeConfirmationSendsHandler.php' => 'rate-limit counters, not events',

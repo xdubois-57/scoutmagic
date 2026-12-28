@@ -96,6 +96,11 @@ class ConfigDangerControllerTest extends TestCase
         ]), []);
 
         $this->assertSame(200, $response->getStatusCode());
+        // What the page tells the treasurer was removed (issue #2160).
+        $this->assertSame(
+            ['success' => true, 'deleted_movements' => 2, 'deleted_checkpoints' => 1],
+            json_decode($response->getBody(), true)
+        );
         $this->assertSame([], $this->transactionRepository->findByAccountId($this->accountId));
         $this->assertCount(1, $this->transactionRepository->findByAccountId($this->otherAccountId));
         $this->assertNotNull($this->transactionRepository->findById($keptId));
@@ -159,6 +164,7 @@ class ConfigDangerControllerTest extends TestCase
         ]), []);
 
         $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(['success' => true, 'archived' => 1], json_decode($response->getBody(), true));
         $this->assertSame('archived', $this->attachmentRepository->findById($attachmentId)->status);
         $this->assertSame([], $this->associations->findAttachmentIdsForTransaction($transactionId));
         // Archived, never physically deleted — proof of an expense survives.

@@ -129,7 +129,8 @@ class CalendarEventService
         bool $autoCreateRetro = false,
         ?Role $viewerRole = null,
         array $staffedSectionIds = [],
-        ?PointSubmission $point = null
+        ?PointSubmission $point = null,
+        ?\Closure $onCreated = null
     ): CalendarEvent {
         $event = $this->storeNewEvent(
             $calendarId,
@@ -145,6 +146,11 @@ class CalendarEventService
             $viewerRole,
             $staffedSectionIds
         );
+        // Told as soon as the event exists, before what can still fail and
+        // before anybody is notified (Core\Creation, #2144).
+        if ($onCreated !== null) {
+            $onCreated($event->id);
+        }
         // A point placed before saving is a human's — unless the dialog
         // says it came from the location and nobody touched it. None at
         // all leaves the location to Task\GeocodeEventsHandler (#1894).

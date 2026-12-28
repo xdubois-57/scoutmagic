@@ -148,7 +148,12 @@ class AlbumService
          * Service does not (ARCHITECTURE.md, layering). Null keeps the
          * previous behaviour for a caller that has none.
          */
-        ?int $effectiveScoutYearId = null
+        ?int $effectiveScoutYearId = null,
+        /**
+         * Told the album's id as soon as it exists, before anything that
+         * can still fail and before the notification (Core\Creation, #2144).
+         */
+        ?\Closure $onCreated = null
     ): Album {
         $this->assertValidType($type);
         $this->assertTypeAllowed($type);
@@ -215,6 +220,9 @@ class AlbumService
             $locationId,
             $createdBy
         );
+        if ($onCreated !== null) {
+            $onCreated($id);
+        }
 
         if ($ogTags !== null) {
             $ogImageFileId = $this->cacheOgImage($id, $ogTags['image'], $createdBy);
@@ -609,6 +617,22 @@ class AlbumService
             throw new GalleryException(
                 'Cet album appartient à un autre module et ne peut pas être déplacé vers un '
                 . 'emplacement à URL publique : ses médias doivent rester servis par ScoutMagic.'
+            );
+        }
+
+        // The obvious case of two locations that are one place (#2148): the
+        // same type, the same target, reached with the same account — one
+        // WebDAV address or one S3 endpoint can hold a separate space per
+        // account. The task checks again with the storages themselves, for
+        // what no configuration shows: a symbolic link, two addresses of
+        // one share.
+        if (
+            $target->type === $currentLocation->type
+            && $target->config->target() === $currentLocation->config->target()
+            && StorageLocationService::sameCredentialDestination($currentLocation->config, $target->config)
+        ) {
+            throw new GalleryException(
+                'Ces deux emplacements désignent le même endroit : il n\'y a rien à déplacer.'
             );
         }
 

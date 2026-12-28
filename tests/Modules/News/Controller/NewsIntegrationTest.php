@@ -167,7 +167,8 @@ class NewsIntegrationTest extends TestCase
             $twig, $articleService, $formService, $responseService, new SeoKeywordService(null),
             new PosterPdfService(), $scoutYearService, $settingService, $schedulerService, $userAccountRepository,
             $memberService, $sectionService, $uploadHandler, new FileRepository($this->pdo), sys_get_temp_dir(), $journalService,
-            new \Modules\News\Service\TicketService($this->responseRepository)
+            new \Modules\News\Service\TicketService($this->responseRepository),
+            creations: new \Core\Creation\CreationGuard(new \Core\Creation\CreationClaimRepository($this->pdo))
         );
         $this->formController = new FormController($twig, $articleService, $formService, $responseService, $scoutYearService, $journalService);
 
@@ -4451,5 +4452,63 @@ class NewsIntegrationTest extends TestCase
         );
 
         return $events;
+    }
+
+    /** Issue #2144: a double tap is one article. */
+    public function testTheSameSendTwiceIsOneArticleAndLeadsToIt(): void
+    {
+        AuthSession::login($this->chiefAccountId, 'chief@test.com', 'chief');
+        $token = \Core\Creation\CreationToken::draw();
+
+        $first = $this->sendNewArticle($token);
+        $second = $this->sendNewArticle($token);
+
+        $id = $this->articleRepository->findAll()[0]->id;
+        $this->assertSame('/news/' . $id . '/gerer', $first->getHeaders()['Location'] ?? null);
+        $this->assertSame($first->getHeaders(), $second->getHeaders());
+        $this->assertSame($first->getStatusCode(), $second->getStatusCode());
+        $this->assertCount(1, $this->articleRepository->findAll());
+
+        $this->sendNewArticle(\Core\Creation\CreationToken::draw());
+        $this->assertCount(2, $this->articleRepository->findAll(), 'another page is another article');
+    }
+
+    /**
+     * The form is refused after the article was written — a price with an
+     * account and no category: nothing of it may stay, or the corrected
+     * page would create a second one.
+     */
+    public function testAnArticleWhoseFormIsRefusedLeavesNothingAndIsSentAgain(): void
+    {
+        [, $csrfToken] = $this->controllerWithFinanceAccounts();
+        $token = \Core\Creation\CreationToken::draw();
+        $formService = $this->createMock(FormService::class);
+        $formService->method('save')->willReturnCallback(
+            static fn (): never => throw new \Modules\News\Service\NewsException('Choisissez la catégorie Finances.')
+        );
+        $working = (new \ReflectionProperty(NewsController::class, 'formService'));
+        $real = $working->getValue($this->newsController);
+        $working->setValue($this->newsController, $formService);
+
+        $refused = $this->sendNewArticle($token, $csrfToken);
+        $this->assertSame(422, $refused->getStatusCode());
+        $this->assertCount(0, $this->articleRepository->findAll());
+
+        $working->setValue($this->newsController, $real);
+        $this->assertSame(302, $this->sendNewArticle($token, $csrfToken)->getStatusCode());
+        $this->assertCount(1, $this->articleRepository->findAll());
+    }
+
+    private function sendNewArticle(string $creationToken, ?string $csrfToken = null): \Core\Http\Response
+    {
+        $_FILES['image'] = $this->fakeUploadedImage();
+
+        return $this->newsController->store(new Request('POST', '/news', [], [
+            '_csrf_token' => $csrfToken ?? CsrfGuard::generateToken(),
+            'creation_token' => $creationToken,
+            'title' => 'Camp de Pâques',
+            'summary' => 'Un résumé en une phrase.',
+            'visibility' => 'public',
+        ], [], []), []);
     }
 }

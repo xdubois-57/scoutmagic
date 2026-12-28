@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Http\Controller;
 
+use Core\Creation\CreationGuard;
 use Core\Exception\UserFacingMessage;
 use Core\Http\FlashMessage;
 use Core\Http\Request;
@@ -137,6 +138,19 @@ abstract class AbstractController
     protected function redirect(string $url, int $statusCode = 302): Response
     {
         return (new Response())->setStatusCode($statusCode)->setHeader('Location', $url);
+    }
+
+    /**
+     * The answer to a second send whose first has not finished within
+     * {@see CreationGuard::WAIT_SECONDS}: nothing was created twice, and
+     * nothing went wrong — the page to send the person to is the one where
+     * the object will appear.
+     */
+    protected function creationStillRunning(string $redirectTo): Response
+    {
+        FlashMessage::set('warning', CreationGuard::STILL_RUNNING_MESSAGE);
+
+        return $this->redirect($redirectTo);
     }
 
     protected function json(mixed $data, int $statusCode = 200): Response

@@ -664,6 +664,11 @@ HTML);
 
 $pdo = $connection->getPdo();
 
+// One send, one object: the single-use token of the creation forms
+// (Core\Creation\CreationGuard, issue #2144), shared by every module that
+// creates something from a form.
+$creationGuard = new \Core\Creation\CreationGuard(new \Core\Creation\CreationClaimRepository($pdo));
+
 // Auto-repair admin account if broken (e.g. created with wrong key format)
 if (!empty($secrets['admin_email'])) {
     $userAccountRepo = new UserAccountRepository($connection->getPdo(), $encryptionService);
@@ -4624,6 +4629,15 @@ $schedulerService->seed(
     'core',
     \Core\Mail\Task\PurgeSentEmailClaimsHandler::TASK_KEY,
     \Core\Mail\Task\PurgeSentEmailClaimsHandler::REFERENCE,
+    new DateTimeImmutable()
+);
+
+// Same bootstrap for the purge of the creation forms' single-use tokens
+// (Core\Creation\Task\PurgeCreationClaimsHandler, issue #2144).
+$schedulerService->seed(
+    'core',
+    \Core\Creation\Task\PurgeCreationClaimsHandler::TASK_KEY,
+    \Core\Creation\Task\PurgeCreationClaimsHandler::REFERENCE,
     new DateTimeImmutable()
 );
 
@@ -8891,7 +8905,8 @@ if ($isEnabled('calendar')) {
                     $pdo,
                     new \Core\Geo\GeocodingService((string) ($settingService->get('base_url') ?? ''))
                 )
-                : null
+                : null,
+            creations: $creationGuard
         )
     );
     $frontController->registerController(
@@ -10840,7 +10855,8 @@ if ($isEnabled('finance')) {
                 $twig
             ),
             $scoutYearService,
-            $financeJournal
+            $financeJournal,
+            creations: $creationGuard
         );
 
     // The family side (ARCHITECTURE.md §8.85): the payment block on a
@@ -11099,7 +11115,8 @@ if ($isEnabled('mass_mail')) {
             $uploadHandler,
             $fileRepository,
             $massMailAudienceImportService,
-            $massMailListBlockService
+            $massMailListBlockService,
+            creations: $creationGuard
         )
     );
 
@@ -11415,7 +11432,8 @@ if ($isEnabled('news')) {
                 $attachedFileRemover,
                 $imageVariantService,
                 $financeAccountForOthers
-            )
+            ),
+            creations: $creationGuard
         )
     );
     $newsShareSourceForOthers = new \Modules\News\Service\ArticleShareSourceService(
@@ -11736,7 +11754,8 @@ if ($isEnabled('gallery')) {
             $scoutYearService,
             $scoutYearResolver,
             $galleryAlbumActions,
-            $journalService
+            $journalService,
+            creations: $creationGuard
         )
     );
     // The data migration's « Galeries photo » import (Api\ExternalAlbumWriter):
@@ -13440,7 +13459,8 @@ if ($isEnabled('retro')) {
             $retroBoardService,
             $settingService,
             $scoutYearResolver,
-            $moduleManager
+            $moduleManager,
+            creations: $creationGuard
         )
     );
     $frontController->registerController(
@@ -14020,7 +14040,8 @@ if ($isEnabled('registration')) {
                 new \Modules\Registration\Repository\ExistingMemberRefusalRepository($pdo),
                 $encryptionService,
                 $journalService
-            )
+            ),
+            creations: $creationGuard
         )
     );
 
@@ -14301,7 +14322,8 @@ if ($isEnabled('registration')) {
                     $journalService,
                     $massMailAccessService
                 ),
-                $massMailListBlockService
+                $massMailListBlockService,
+                creations: $creationGuard
             )
         );
         $frontController->registerController(

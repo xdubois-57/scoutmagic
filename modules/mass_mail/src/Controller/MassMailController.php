@@ -10,6 +10,10 @@ namespace Modules\MassMail\Controller;
 
 use Core\Config\ScoutYearService;
 use Core\Config\SettingService;
+use Core\Creation\CreationClaim;
+use Core\Creation\CreationGuard;
+use Core\Creation\CreationOwner;
+use Core\Creation\CreationToken;
 use Core\Exception\UserFacingMessage;
 use Core\File\FileRepository;
 use Core\File\UploadException;
@@ -63,7 +67,8 @@ class MassMailController extends AbstractController
         private UploadHandler $uploadHandler,
         private FileRepository $fileRepository,
         private AudienceImportService $audienceImportService,
-        private ListBlockService $listBlockService
+        private ListBlockService $listBlockService,
+        private CreationGuard $creations = new CreationGuard()
     ) {
     }
 
@@ -351,6 +356,28 @@ class MassMailController extends AbstractController
             return $guard;
         }
 
+        $created = function (int $emailId): Response {
+            FlashMessage::set('success', 'Brouillon créé.');
+
+            return $this->redirect('/mass-mail/' . $emailId);
+        };
+
+        // A double tap is one draft (#2144).
+        return $this->creations->once(
+            'mass_mail.email',
+            CreationOwner::account(AuthSession::getUserAccountId()),
+            $request->getBody(CreationToken::FIELD),
+            fn (CreationClaim $claim): Response => $this->createEmail($request, $claim, $created),
+            $created,
+            fn (): Response => $this->creationStillRunning('/mass-mail')
+        );
+    }
+
+    /**
+     * @param callable(int): Response $created
+     */
+    private function createEmail(Request $request, CreationClaim $claim, callable $created): Response
+    {
         $form = $this->formFromRequest($request);
         [$listType, $listId, $listSectionId] = self::parseListSelection((string) $form['list']);
 
@@ -365,7 +392,8 @@ class MassMailController extends AbstractController
                 $listType === Email::LIST_TYPE_MAIL_MERGE ? [] : $this->toIntArray($form['scout_year_ids']),
                 AuthSession::getUserAccountId(),
                 $this->buildAuthorization(),
-                $form['audience_id'] !== null ? (int) $form['audience_id'] : null
+                $form['audience_id'] !== null ? (int) $form['audience_id'] : null,
+                $claim->created(...)
             );
         } catch (MassMailException $e) {
             return $this->render(
@@ -374,9 +402,7 @@ class MassMailController extends AbstractController
             )->setStatusCode(422);
         }
 
-        FlashMessage::set('success', 'Brouillon créé.');
-
-        return $this->redirect('/mass-mail/' . $email->id);
+        return $created($email->id);
     }
 
     /**

@@ -9,6 +9,10 @@ declare(strict_types=1);
 namespace Modules\Calendar\Controller;
 
 use Core\Config\SettingService;
+use Core\Creation\CreationClaim;
+use Core\Creation\CreationGuard;
+use Core\Creation\CreationOwner;
+use Core\Creation\CreationToken;
 use Core\Geo\AddressLocator;
 use Core\Geo\AddressLookup;
 use Core\Geo\GeoPointException;
@@ -52,7 +56,8 @@ class CalendarChiefController extends AbstractController
         private ModuleManager $moduleManager,
         private SectionStaffAuthorizationService $sectionStaffAuthorizationService,
         /** The map's live lookup (#1894); null when geocoding is switched off. */
-        private ?AddressLocator $locator = null
+        private ?AddressLocator $locator = null,
+        private CreationGuard $creations = new CreationGuard()
     ) {
     }
 
@@ -228,6 +233,28 @@ class CalendarChiefController extends AbstractController
             return $data;
         }
 
+        $created = fn (int $eventId): Response => $this->json(['success' => true, 'event_id' => $eventId]);
+
+        // A double tap is one event, announced once (#2144).
+        return $this->creations->once(
+            'calendar.event',
+            CreationOwner::account(AuthSession::getUserAccountId()),
+            $data[CreationToken::FIELD] ?? null,
+            fn (CreationClaim $claim): Response => $this->createEventFrom($data, $claim, $created),
+            $created,
+            fn (): Response => $this->json(
+                ['success' => false, 'error' => CreationGuard::STILL_RUNNING_MESSAGE],
+                409
+            )
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @param callable(int): Response $created
+     */
+    private function createEventFrom(array $data, CreationClaim $claim, callable $created): Response
+    {
         $calendarId = IntegerInput::id($data['calendar_id'] ?? null);
         if ($calendarId === null) {
             return $this->json(['success' => false, 'error' => 'Identifiant invalide.'], 400);
@@ -249,7 +276,8 @@ class CalendarChiefController extends AbstractController
                 ($data['auto_create_retro'] ?? false) === true,
                 $role,
                 $this->staffedSectionIds($role),
-                $this->pointOf($data)
+                $this->pointOf($data),
+                $claim->created(...)
             );
         } catch (CalendarException | GeoPointException $e) {
             return $this->json(['success' => false, 'error' => $e->getMessage()], 400);
@@ -264,7 +292,7 @@ class CalendarChiefController extends AbstractController
             AuthSession::getUserAccountId()
         );
 
-        return $this->json(['success' => true, 'event_id' => $event->id]);
+        return $created($event->id);
     }
 
     /**

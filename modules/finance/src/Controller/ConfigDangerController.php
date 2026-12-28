@@ -75,7 +75,11 @@ class ConfigDangerController extends AbstractController
                     ],
                     AuthSession::getUserAccountId()
                 );
-                return $this->json(['success' => true]);
+                return $this->json([
+                    'success' => true,
+                    'deleted_movements' => $deletedMovements,
+                    'deleted_checkpoints' => $deletedCheckpoints,
+                ]);
 
             case 'delete_receipts':
                 $archived = $this->attachmentRepository->archiveAll();
@@ -87,7 +91,7 @@ class ConfigDangerController extends AbstractController
                     ['archived' => $archived],
                     AuthSession::getUserAccountId()
                 );
-                return $this->json(['success' => true]);
+                return $this->json(['success' => true, 'archived' => $archived]);
 
             default:
                 return $this->json(['success' => false, 'error' => 'Action inconnue.'], 400);

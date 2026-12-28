@@ -15,8 +15,10 @@ use Modules\Gallery\Repository\AlbumRepository;
 use Modules\Gallery\Repository\Media;
 use Modules\Gallery\Repository\MediaRepository;
 use Modules\Gallery\Service\AlbumReadme;
+use Core\Storage\Location\StorageLocation;
 use Core\Storage\Location\StorageLocationRepository;
 use Core\Storage\Location\Backend\StorageBackendFactory;
+use Core\Storage\Location\Backend\StorageBackendInterface;
 
 /**
  * Background storage migration (module spec: "the gallery is not available
@@ -106,6 +108,20 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
 
         $sourceBackend = $storageBackendFactory->create($sourceLocation);
         $targetBackend = $storageBackendFactory->create($targetLocation);
+
+        $sourceAlbumDirectory = $this->localAlbumDirectory($storageBackendFactory, $sourceLocation, $albumId);
+        if (
+            !$this->targetIsSomewhereElse(
+                $context,
+                $albumRepository,
+                $albumId,
+                $sourceBackend,
+                $targetBackend,
+                $sourceAlbumDirectory
+            )
+        ) {
+            return;
+        }
 
         foreach ($mediaRepository->findByAlbumId($albumId) as $media) {
             foreach ($this->pathsOf($media) as $path) {
@@ -221,6 +237,160 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
                 ]
             );
         }
+    }
+
+    /**
+     * Whether the target really is another place than the source (#2148).
+     *
+     * **Two locations can be one folder.** Comparing location ids, or even
+     * configurations, misses a symbolic link, two addresses of the same
+     * share, a bucket reached through two endpoints. A move between them
+     * « copies » each file onto itself, then the cleanup deletes the album
+     * from the source — which is the target. So before anything is copied,
+     * a small marker with a random name is written at the target and looked
+     * for at the source: found there, the two are one place, the move is
+     * refused and nothing is deleted. It asks the storages themselves, so
+     * it holds for every type, whatever the configuration says.
+     *
+     * **Inside the album's own folder counts too.** A target whose root is
+     * the source's album folder, or below it, is emptied by the cleanup
+     * just as surely: the cleanup deletes that folder. The marker is
+     * looked for one level down as well, and for two folders on this
+     * server their resolved paths settle it at any depth.
+     *
+     * The marker is always removed again. A failure to write it, or to look
+     * for it, fails the move the way a file that cannot be copied does.
+     */
+    private function targetIsSomewhereElse(
+        TaskContext $context,
+        AlbumRepository $albumRepository,
+        int $albumId,
+        StorageBackendInterface $sourceBackend,
+        StorageBackendInterface $targetBackend,
+        ?string $sourceAlbumDirectory
+    ): bool {
+        $marker = $albumId . '/.same-place-check-' . bin2hex(random_bytes(8));
+
+        try {
+            $targetBackend->put($marker, 'ScoutMagic', 'text/plain');
+        } catch (\Throwable $e) {
+            // A write that failed can still have left a file behind.
+            $this->removeMarker($targetBackend, $marker);
+            $this->failBeforeAnyCopy(
+                $context,
+                $albumRepository,
+                $albumId,
+                "L'emplacement cible n'accepte pas l'écriture : la migration n'a pas pu commencer, "
+                    . "l'album reste sur son emplacement d'origine.",
+                'target',
+                $e
+            );
+
+            return false;
+        }
+
+        try {
+            $samePlace = $sourceBackend->exists($marker)
+                || $sourceBackend->exists($albumId . '/' . $marker)
+                || $this->isWithin($targetBackend->localPath($marker), $sourceAlbumDirectory);
+        } catch (\Throwable $e) {
+            $this->removeMarker($targetBackend, $marker);
+            $this->failBeforeAnyCopy(
+                $context,
+                $albumRepository,
+                $albumId,
+                "L'emplacement d'origine n'a pas pu être lu : la migration n'a pas pu commencer, "
+                    . "l'album reste sur son emplacement d'origine.",
+                'source',
+                $e
+            );
+
+            return false;
+        }
+
+        $this->removeMarker($targetBackend, $marker);
+        if (!$samePlace) {
+            return true;
+        }
+
+        $albumRepository->failMigration(
+            $albumId,
+            "Ces deux emplacements désignent le même endroit : il n'y a rien à déplacer, "
+                . "l'album reste où il est."
+        );
+        $context->journal->log(
+            'gallery',
+            'album_storage_migration_failed',
+            'warning',
+            "Migration de l'album #{$albumId} refusée : l'emplacement cible est le même endroit que "
+                . "l'emplacement d'origine.",
+            ['album_id' => $albumId, 'side' => 'same_place']
+        );
+
+        return false;
+    }
+
+    /**
+     * The resolved folder of the album at a local source, or null when the
+     * source is not a folder on this server or the album has none yet.
+     */
+    private function localAlbumDirectory(
+        StorageBackendFactory $factory,
+        StorageLocation $location,
+        int $albumId
+    ): ?string {
+        try {
+            $root = $factory->localDirectoryFor($location);
+        } catch (\Throwable) {
+            return null;
+        }
+        if ($root === null) {
+            return null;
+        }
+        $directory = realpath($root . '/' . $albumId);
+
+        return $directory === false ? null : $directory;
+    }
+
+    /** Whether the file at $path, resolved, lies inside $directory. */
+    private function isWithin(?string $path, ?string $directory): bool
+    {
+        if ($path === null || $directory === null) {
+            return false;
+        }
+        $resolved = realpath($path);
+
+        return $resolved !== false && str_starts_with($resolved, rtrim($directory, '/') . '/');
+    }
+
+    /** Best effort: a marker left behind is a few bytes, never a reason to fail. */
+    private function removeMarker(StorageBackendInterface $backend, string $marker): void
+    {
+        try {
+            $backend->delete($marker);
+        } catch (\Throwable) {
+            // Nothing else to do: the next check writes another name.
+        }
+    }
+
+    /** As {@see failOnAFile()}, before any media file was touched. */
+    private function failBeforeAnyCopy(
+        TaskContext $context,
+        AlbumRepository $albumRepository,
+        int $albumId,
+        string $sentence,
+        string $side,
+        \Throwable $e
+    ): void {
+        $albumRepository->failMigration($albumId, $sentence);
+        $context->journal->log(
+            'gallery',
+            'album_storage_migration_failed',
+            'warning',
+            "Migration de l'album #{$albumId} interrompue avant toute copie : l'emplacement "
+                . ($side === 'source' ? "d'origine n'a pas pu être lu." : "cible n'accepte pas l'écriture."),
+            ['album_id' => $albumId, 'side' => $side, 'error' => $e::class]
+        );
     }
 
     /**

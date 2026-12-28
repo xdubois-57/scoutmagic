@@ -981,3 +981,152 @@ describe('ScoutMagicConfirm.inform()', () => {
         opener.remove();
     });
 });
+
+// A stand-in for Bootstrap's Modal that keeps the two rules this file's
+// sequencing rests on (bootstrap.bundle: Modal.show/hide): a transition ends
+// later, and hide() during a transition is ignored without a word.
+function installTransitioningModal() {
+    /** @type {Array<() => void>} */
+    const pending = [];
+    /** @type {FakeModal[]} */
+    const instances = [];
+
+    class FakeModal {
+        /** @param {HTMLElement} element */
+        constructor(element) {
+            this.element = element;
+            this.shown = false;
+            this.transitioning = false;
+            instances.push(this);
+        }
+
+        show() {
+            this.shown = true;
+            this.transition('shown.bs.modal');
+        }
+
+        hide() {
+            if (!this.shown || this.transitioning) {
+                return;
+            }
+            this.shown = false;
+            this.transition('hidden.bs.modal');
+        }
+
+        /** @param {string} event */
+        transition(event) {
+            this.transitioning = true;
+            pending.push(() => {
+                this.transitioning = false;
+                this.element.dispatchEvent(new window.Event(event));
+            });
+        }
+    }
+
+    window.bootstrap = { Modal: FakeModal };
+
+    return {
+        instances,
+        /** Ends the transitions under way, and the ones they start. */
+        finish() {
+            while (pending.length > 0) {
+                /** @type {() => void} */ (pending.shift())();
+            }
+        },
+    };
+}
+
+describe('two dialogs in a row, with Bootstrap\'s transitions (#2160)', () => {
+    it('the first dialog\'s late close leaves the second one open and alive', async () => {
+        const transitions = installTransitioningModal();
+        const smConfirm = await loadConfirm();
+
+        const first = smConfirm.ask('Supprimer ?');
+        transitions.finish();
+        buttonLabelled('Confirmer').click();
+        await expect(first).resolves.toBe(true);
+        const typed = smConfirm.prompt('Tapez SUPPRIMER');
+        transitions.finish();
+
+        const field = /** @type {HTMLInputElement} */ (document.getElementById('sm-confirm-modal-input'));
+        expect(field).not.toBeNull();
+        expect(document.activeElement).toBe(field);
+        field.value = 'SUPPRIMER';
+        buttonLabelled('Valider').click();
+        await expect(typed).resolves.toBe('SUPPRIMER');
+        transitions.finish();
+        expect(document.querySelectorAll('.modal')).toHaveLength(0);
+    });
+
+    it('shows the second only once the first has left', async () => {
+        const transitions = installTransitioningModal();
+        const smConfirm = await loadConfirm();
+
+        smConfirm.ask('Première ?');
+        transitions.finish();
+        smConfirm.ask('Deuxième ?');
+
+        expect(transitions.instances[1].shown).toBe(false);
+        transitions.finish();
+        expect(transitions.instances[1].shown).toBe(true);
+        expect(document.querySelectorAll('.modal')).toHaveLength(1);
+    });
+
+    it('a dialog on its way out cannot answer the question that replaced it', async () => {
+        installTransitioningModal();
+        const smConfirm = await loadConfirm();
+
+        smConfirm.ask('Première ?');
+        const dying = buttonLabelled('Confirmer');
+        let answered = false;
+        void smConfirm.ask('Deuxième ?').then(() => { answered = true; });
+
+        dying.click();
+        await Promise.resolve();
+
+        expect(answered).toBe(false);
+    });
+
+    it('closes a dialog answered before it finished opening', async () => {
+        const transitions = installTransitioningModal();
+        const smConfirm = await loadConfirm();
+
+        const answer = smConfirm.ask('Supprimer ?');
+        buttonLabelled('Annuler').click();
+        await expect(answer).resolves.toBe(false);
+        transitions.finish();
+
+        expect(document.querySelectorAll('.modal')).toHaveLength(0);
+    });
+
+    it('drops a dialog replaced before it was ever shown', async () => {
+        const transitions = installTransitioningModal();
+        const smConfirm = await loadConfirm();
+
+        smConfirm.ask('Première ?');
+        transitions.finish();
+        const skipped = smConfirm.ask('Deuxième ?');
+        smConfirm.ask('Troisième ?');
+        await expect(skipped).resolves.toBe(false);
+        transitions.finish();
+
+        expect(transitions.instances[1].shown).toBe(false);
+        expect(transitions.instances[2].shown).toBe(true);
+        expect(document.querySelectorAll('.modal')).toHaveLength(1);
+    });
+
+    it('a dialog Bootstrap closed itself (backdrop) answers and leaves', async () => {
+        const transitions = installTransitioningModal();
+        const smConfirm = await loadConfirm();
+
+        const answer = smConfirm.ask('Supprimer ?');
+        transitions.finish();
+        transitions.instances[0].hide();
+        transitions.finish();
+        await expect(answer).resolves.toBe(false);
+        expect(document.querySelectorAll('.modal')).toHaveLength(0);
+
+        smConfirm.ask('Encore ?');
+        expect(transitions.instances[1].shown).toBe(true);
+    });
+});

@@ -8009,6 +8009,31 @@ Why, the thresholds and the limits are SECURITY.md §42. This is how it is wired
 
 **Adding a public route.** `MachineRoutesAreExemptFromTheFirewallTest` turns red until it is classified: a page, a browser's own request, or a program's — then `FirewallExemptions::MACHINE_PATTERNS`.
 
+### 8.134 One send, one object (`Core\Creation`, issue #2144)
+
+A double tap on a creation form sends two requests; each used to create its object. **Every new form that creates something uses this mechanism** — today the payment campaign, the article, the public registration request, the retro board, the mass e-mail, the album and the calendar event.
+
+**Three things to write.** The page carries `{{ creation_field()|raw }}` beside its CSRF field and `data-submit-lock` on the form (`form-submit-lock.js`; a creation sent with `fetch` draws the token itself and holds its button with `api.withDisabled`, see `calendar-chief.js`). The controller takes a `CreationGuard` — optional, and a guard without storage protects nothing, so `public/index.php` always passes `$creationGuard` — and wraps the whole gesture, checks included, after the CSRF token and the role:
+
+```php
+$created = fn (int $id): Response => $this->redirect('/things/' . $id);
+
+return $this->creations->once(
+    'module.thing',
+    CreationOwner::account(AuthSession::getUserAccountId()),   // CreationOwner::session() for a form open to everybody
+    $request->getBody(CreationToken::FIELD),
+    fn (CreationClaim $claim): Response => $this->createThing($request, $claim, $created),
+    $created,
+    fn (): Response => $this->creationStillRunning('/things')
+);
+```
+
+And the creation calls `$claim->created($id)` **as soon as the object exists**: inside its transaction when it has one, and in any case before an e-mail, a notification or anything else that can fail. From then on a retry leads to the object; returning, or throwing, without having called it is a refusal, and gives the token back. `Tests\Architecture\CreationFormsAreGuardedTest` holds the list.
+
+**Who creates is decided by `UNIQUE (owner_key, action, token)`** on `creation_claims`: the row is inserted before anything is created. An advisory lock on the same three values makes the second request wait for the first — 20 seconds at most — so that it can answer with the object; it also tells a request still running from one whose process died, whose row, still without an object, is then taken over. **One send per person waits at most**, held by a second lock taken without waiting: the public registration form is open to everybody and this runs before its human check, so an open wait would let one visitor hold many PHP processes. A further send, or one past the wait, creates nothing and the page says the first send is still running. A missing or malformed token creates as before. The token is not an authorisation and answers only its owner. An article and its form are written in one transaction for this (`ArticleService::atomically()`): a refused form used to leave its article behind.
+
+**After the back button**, a page sent once keeps its token as long as nothing on it changes; the first change draws another (`form-submit-lock.js`), so the brother registered from the same page is a request of his own. `Core\Creation\Task\PurgeCreationClaimsHandler` drops the rows after 24 hours, every hour. The Discussions keep their own token, stored with the message (§8.40): it has to survive a draft, and to outlive a day.
+
 ## 9. Installation / bootstrap
 
 ### 9.1 First install: bootstrap.php

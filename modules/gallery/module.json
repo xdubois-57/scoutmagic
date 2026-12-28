@@ -2,7 +2,7 @@
   "id": "gallery",
   "name": "Photos et vidéos",
   "description": "Albums par section.",
-  "version": "1.13.0",
+  "version": "1.13.1",
   "privacy": {
     "declarations": "Modules\\Gallery\\Privacy\\GalleryProcessingDeclarations",
     "data_provider": "Modules\\Gallery\\Privacy\\GalleryPersonalDataProvider"

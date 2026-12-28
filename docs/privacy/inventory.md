@@ -354,6 +354,7 @@ Base : IL (protéger le site). Rien de lisible : des index aveugles et des empre
 | `mail_bounce_states` | C, T · adresse chiffrée + index, état de rebond | effacée par un envoi réussi au moins 2 jours après le premier envoi qui suit le rebond (`core/Mail/Feedback/Bounce/BounceStateRepository.php:308-326`, `BounceState.php:28`) ; jamais pour une adresse bloquée, qu'un envoi ne débloque pas ; sinon **non appliquée** | supprimée par l'index |
 | `mail_send_receipts` | index d'adresse, date du dernier envoi | **non appliquée** | supprimée par l'index |
 | `sent_email_claims` | ids de membre ou de réponse, jamais d'adresse | 180 jours (`core/Mail/Task/PurgeSentEmailClaimsHandler.php:41`) | laissée à sa purge |
+| `creation_claims` | id du compte, ou empreinte de la session pour l'inscription publique ; ce qui a été créé et quand | un jour (tâche `purge_creation_claims`, `core/Creation/Task/PurgeCreationClaimsHandler.php`) | laissée à sa purge |
 | `mail_probes`, `mail_return_probes`, `mail_seed_copies`, `mail_domain_providers` | adresses saisies par un administrateur (boîtes de test), domaines | sondes : **non appliquée** ; témoins : 90 jours (`core/Mail/Feedback/Seed/Task/PurgeSeedCopiesHandler.php:68`) ; domaines : 180 jours après le dernier envoi (rgpd_default, non vérifié) | hors périmètre d'un membre |
 | `mail_dmarc_reports`, `mail_dmarc_sources` | aucune personne (serveurs) | 90 jours (`core/Mail/Feedback/Dmarc/Task/PurgeDmarcReportsHandler.php:42`) | — |
 

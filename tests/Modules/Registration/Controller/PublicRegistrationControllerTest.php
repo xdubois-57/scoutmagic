@@ -67,6 +67,8 @@ class PublicRegistrationControllerTest extends TestCase
     private EncryptionService $encryption;
     /** How many e-mails the submissions sent — none, after a refusal. */
     private int $sentMails = 0;
+    /** Breaks the first message in a way nothing expects: not a MailException. */
+    private bool $mailBreaks = false;
 
     protected function setUp(): void
     {
@@ -135,6 +137,9 @@ class PublicRegistrationControllerTest extends TestCase
         $journalService = new JournalService(new JournalRepository($this->pdo));
         $mailService = $this->createStub(MailService::class);
         $mailService->method('send')->willReturnCallback(function (): void {
+            if ($this->mailBreaks) {
+                throw new \LogicException('unexpected');
+            }
             $this->sentMails++;
         });
 
@@ -174,7 +179,8 @@ class PublicRegistrationControllerTest extends TestCase
         $this->controller = new PublicRegistrationController(
             $twig, $registrationService, $slotService, $sectionService, $ageBracketRepository,
             $scoutYearResolver, $memberService, $this->settingService, $humanCheck,
-            probeLimiter: $probeLimiter
+            probeLimiter: $probeLimiter,
+            creations: new \Core\Creation\CreationGuard(new \Core\Creation\CreationClaimRepository($this->pdo))
         );
         $this->withFriendWishes = new PublicRegistrationController(
             $twig, $registrationService, $slotService, $sectionService, $ageBracketRepository,
@@ -564,10 +570,14 @@ class PublicRegistrationControllerTest extends TestCase
         );
     }
 
-    /** The page minus what differs between any two renders of it: the CSRF and HumanCheck tokens. */
+    /** The page minus what differs between any two renders of it: the CSRF, HumanCheck and creation tokens. */
     private function withoutFormTokens(string $body): string
     {
-        return (string) preg_replace('/(name="(?:_csrf_token|human_check_token)" value=")[^"]*"/', '$1"', $body);
+        return (string) preg_replace(
+            '/(name="(?:_csrf_token|human_check_token|creation_token)" value=")[^"]*"/',
+            '$1"',
+            $body
+        );
     }
 
     /**
@@ -1433,5 +1443,83 @@ class PublicRegistrationControllerTest extends TestCase
             $this->assertStringNotContainsString($text, $body);
         }
         $this->assertStringNotContainsString('recommandation', mb_strtolower($body));
+    }
+
+    /**
+     * Issue #2144: a double tap is one request, one receipt and one alert.
+     * The second send carries the same human-check token, which the first
+     * has already used: it must not be judged again.
+     */
+    public function testTheSameSendTwiceIsOneRequestAndOneReceipt(): void
+    {
+        $body = $this->baseFields(['creation_token' => \Core\Creation\CreationToken::draw()]);
+        $body += $this->humanCheckFields();
+        sleep(2);
+
+        $this->assertSubmissionAccepted($this->send($body));
+        $mails = $this->sentMails;
+        $this->assertGreaterThan(0, $mails);
+        \Modules\Registration\Service\RegistrationSubmissionReceipt::forget();
+        $this->assertSubmissionAccepted($this->send($body));
+
+        $this->assertSame(1, $this->requestCount());
+        $this->assertSame($mails, $this->sentMails, 'the family is written to once');
+        $confirmation = $this->controller->submitted(new Request('GET', '/inscriptions/envoyee', [], [], [], []), []);
+        $this->assertStringContainsString('Léa', $confirmation->getBody());
+    }
+
+    public function testARefusedRequestIsCorrectedAndSentAgainWithTheSameToken(): void
+    {
+        AuthSession::login(1, 'parent@example.com', 'identified');
+        $token = \Core\Creation\CreationToken::draw();
+
+        $refused = $this->send($this->baseFields(['creation_token' => $token, 'child_first_name' => '']));
+        $this->assertSame(422, $refused->getStatusCode());
+
+        $this->assertSubmissionAccepted($this->send($this->baseFields(['creation_token' => $token])));
+        $this->assertSame(1, $this->requestCount());
+    }
+
+    /**
+     * The request is filed, then its e-mail breaks the page: the family that
+     * tries again is led to its request, never given a second one.
+     */
+    public function testAFailureAfterTheRequestIsFiledNeverMakesASecondOne(): void
+    {
+        AuthSession::login(1, 'parent@example.com', 'identified');
+        $body = $this->baseFields(['creation_token' => \Core\Creation\CreationToken::draw()]);
+        $this->mailBreaks = true;
+        try {
+            $this->send($body);
+            $this->fail('the failure must reach the caller');
+        } catch (\LogicException) {
+        }
+
+        $this->mailBreaks = false;
+        $this->assertSubmissionAccepted($this->send($body));
+        $this->assertSame(1, $this->requestCount());
+    }
+
+    /** The token belongs to the browser session: another family's is another request. */
+    public function testTheSameTokenFromAnotherSessionIsAnotherRequest(): void
+    {
+        AuthSession::login(1, 'parent@example.com', 'identified');
+        $token = \Core\Creation\CreationToken::draw();
+        $this->assertSubmissionAccepted($this->send($this->baseFields(['creation_token' => $token])));
+
+        $_SESSION['_csrf_token'] = bin2hex(random_bytes(32));
+        $this->assertSubmissionAccepted($this->send($this->baseFields(['creation_token' => $token])));
+        $this->assertSame(2, $this->requestCount());
+    }
+
+    /** @param array<string, mixed> $body */
+    private function send(array $body): \Core\Http\Response
+    {
+        return $this->controller->submit(new Request('POST', '/inscriptions', [], $body, [], []), []);
+    }
+
+    private function requestCount(): int
+    {
+        return (int) $this->pdo->query('SELECT COUNT(*) FROM registration_requests')->fetchColumn();
     }
 }

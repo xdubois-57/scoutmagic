@@ -365,6 +365,10 @@ de se connecter » côté téléphone, impossible à distinguer d'un mot de pass
 erroné (ARCHITECTURE.md §8.118).
 
 
+### Creating something once
+
+Tapping « Créer » or « Envoyer » twice creates one object (issue #2144): a payment campaign, an article, a registration request, a retrospective, a mass e-mail, an album or a calendar event. The button is blocked on the first tap and says that it is working; if a second request leaves anyway, the site answers it with the object the first one created, and no e-mail, notification or receivable leaves twice. A refused form is corrected and sent again as usual, and the button comes back after an error or when returning to the page. Creating two identical objects on purpose stays possible, by opening the form again.
+
 ## 5. Cookie consent
 
 ### 5.1 Banner

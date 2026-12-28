@@ -18,6 +18,9 @@
 // requires, where confirm()/prompt() showed the origin above the sentence
 // and labelled their buttons in the browser's language.
 //
+// What happens next is written on the page (#danger-status) rather than in a
+// toast: a deletion can outlast one.
+//
 // The fetch rides the site-wide ScoutMagicApi envelope, which also carries
 // the CSRF token the file-local csrf() reader used to fetch. HTTP success
 // (`res.ok`) and business success (`data.success`) stay strictly apart: a
@@ -34,12 +37,62 @@
     }
 
     var api = window.ScoutMagicApi;
+    var status = document.getElementById('danger-status');
+    var accountSelect = /** @type {HTMLSelectElement|null} */ (document.getElementById('danger-movements-account'));
+    var busy = false;
+
+    /**
+     * What the danger zone is doing, kept on the page: a toast would be gone
+     * before a slow deletion answers.
+     *
+     * @param {string} message plain text
+     * @param {'info'|'success'|'warning'|'danger'} tone
+     * @param {boolean} [spinning]
+     * @returns {void}
+     */
+    function report(message, tone, spinning) {
+        if (!status) {
+            return;
+        }
+        status.className = 'd-block alert alert-' + tone + ' mt-3 mb-0';
+        status.textContent = message;
+        if (spinning) {
+            var spinner = document.createElement('span');
+            spinner.className = 'spinner-border spinner-border-sm me-2';
+            spinner.setAttribute('aria-hidden', 'true');
+            status.prepend(spinner);
+        }
+    }
+
+    // A result left on screen would read as the newly picked account's.
+    accountSelect?.addEventListener('change', function () {
+        if (status) {
+            status.className = '';
+            status.textContent = '';
+        }
+    });
+
+    /**
+     * Greys the controls out for the time of the request only: disabling the
+     * clicked button any earlier drops the keyboard focus before the dialog
+     * can remember where to give it back.
+     *
+     * @param {boolean} value
+     * @returns {void}
+     */
+    function setDisabled(value) {
+        [movementsBtn, receiptsBtn, accountSelect].forEach(function (control) {
+            if (control) {
+                /** @type {HTMLButtonElement} */ (control).disabled = value;
+            }
+        });
+    }
 
     /**
      * The failure line for one envelope: the server's own message when it
-     * answered JSON, a distinct one when it did not answer JSON at all
-     * (postJson folds a network error or an HTML error page into
-     * data:null).
+     * answered JSON. Without one (network lost, time limit, HTML error
+     * page) nobody knows whether the deletion happened, and saying « erreur »
+     * alone would invite a blind second try.
      *
      * @param {{ok: boolean, status: number, data: any}} res
      * @returns {string}
@@ -48,13 +101,34 @@
         if (res.data) {
             return res.data.error || 'Erreur.';
         }
-        return 'Erreur : réponse serveur invalide.';
+        return 'La réponse du serveur n’est pas arrivée : la suppression a peut-être eu lieu. '
+            + 'Rechargez la page et vérifiez les données avant de recommencer.';
+    }
+
+    /**
+     * What the server says it removed.
+     *
+     * @param {string} action
+     * @param {any} data
+     * @returns {string}
+     */
+    function successMessage(action, data) {
+        // A count the server did not send is not a count of zero.
+        if (action === 'delete_receipts') {
+            return data.archived === undefined
+                ? 'Suppression terminée.'
+                : 'Suppression terminée : ' + data.archived + ' reçu(s) archivé(s).';
+        }
+        return data.deleted_movements === undefined || data.deleted_checkpoints === undefined
+            ? 'Suppression terminée.'
+            : 'Suppression terminée : ' + data.deleted_movements + ' mouvement(s) et '
+                + data.deleted_checkpoints + ' solde(s) de référence supprimé(s).';
     }
 
     /**
      * Runs one danger-zone action, behind the typed confirmation the server
-     * re-checks. An answer that is not exactly « SUPPRIMER » — including a
-     * dismissed dialog, which resolves to null — sends nothing at all.
+     * re-checks. An answer that is not exactly « SUPPRIMER » sends nothing:
+     * a dismissed dialog (null) says nothing, a wrong word says so.
      *
      * @param {string} action
      * @param {Object} extra
@@ -66,10 +140,16 @@
             confirmLabel: 'Supprimer',
             variant: 'danger'
         });
+        if (confirmationText === null) {
+            return;
+        }
         if (confirmationText !== 'SUPPRIMER') {
+            report('Rien n’a été supprimé : tapez exactement SUPPRIMER, en majuscules.', 'warning');
             return;
         }
 
+        setDisabled(true);
+        report('Suppression en cours…', 'info', true);
         var res = await api.postJson('/config/finance/danger', {
             action: action,
             confirmation_text: confirmationText,
@@ -77,32 +157,62 @@
         });
 
         if (res.data?.success) {
-            window.location.reload();
+            report(successMessage(action, res.data), 'success');
         } else {
-            window.ScoutMagicToast.show(errorMessage(res), { variant: 'error' });
+            report(errorMessage(res), 'danger');
         }
     }
 
-    movementsBtn?.addEventListener('click', async function () {
-        var accountId = Number.parseInt(/** @type {HTMLSelectElement} */ (document.getElementById('danger-movements-account')).value, 10);
-        var confirmed = await window.ScoutMagicConfirm.ask({
-            message: 'Supprimer tous les mouvements de ce compte ? Cette action est irréversible.',
-            confirmLabel: 'Supprimer'
-        });
-        if (!confirmed) {
+    /**
+     * One action at a time, from the first question to the server's answer.
+     *
+     * @param {HTMLElement} trigger the button clicked
+     * @param {string} question
+     * @param {string} action
+     * @param {() => Object} extra
+     * @returns {Promise<void>}
+     */
+    async function confirmAndRun(trigger, question, action, extra) {
+        if (busy) {
             return;
         }
-        await executeDangerAction('delete_movements', { account_id: accountId });
+        // Read before the dialogs open: the account named by the question is
+        // the one deleted.
+        var target = extra();
+        busy = true;
+        try {
+            var confirmed = await window.ScoutMagicConfirm.ask({
+                message: question,
+                confirmLabel: 'Supprimer'
+            });
+            if (confirmed) {
+                await executeDangerAction(action, target);
+            }
+        } finally {
+            busy = false;
+            setDisabled(false);
+            // Disabling the button took the focus from it.
+            if (document.activeElement === document.body) {
+                trigger.focus({ preventScroll: true });
+            }
+        }
+    }
+
+    movementsBtn?.addEventListener('click', function () {
+        void confirmAndRun(
+            movementsBtn,
+            'Supprimer tous les mouvements de ce compte ? Cette action est irréversible.',
+            'delete_movements',
+            function () { return { account_id: Number.parseInt(accountSelect?.value || '', 10) }; }
+        );
     });
 
-    receiptsBtn?.addEventListener('click', async function () {
-        var confirmed = await window.ScoutMagicConfirm.ask({
-            message: 'Supprimer (archiver) tous les reçus ? Cette action est irréversible.',
-            confirmLabel: 'Supprimer'
-        });
-        if (!confirmed) {
-            return;
-        }
-        await executeDangerAction('delete_receipts', {});
+    receiptsBtn?.addEventListener('click', function () {
+        void confirmAndRun(
+            receiptsBtn,
+            'Supprimer (archiver) tous les reçus ? Cette action est irréversible.',
+            'delete_receipts',
+            function () { return {}; }
+        );
     });
 })();
