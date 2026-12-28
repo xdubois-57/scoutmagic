@@ -119,7 +119,13 @@ final class ImposedCommunicationService implements ImposedCommunicationInterface
             // Moved between the check above and the movement's lock.
             throw self::changed($e);
         }
-        $this->journal->allocationChanged(FinanceJournal::ACTION_ALLOCATE, $transactionId, $receivableId, $cents, $actor);
+        $this->journal->allocationChanged(
+            FinanceJournal::ACTION_ALLOCATE,
+            $transactionId,
+            $receivableId,
+            $cents,
+            $actor
+        );
     }
 
     private static function changed(?\Throwable $previous = null): ImposedCommunicationRefused
