@@ -986,10 +986,14 @@ class SetupControllerTest extends TestCase
             $this->tempDir . '/schema/core.sql'
         );
 
-        $response = $this->postConfigUpdate($controller, 'Mon Unité renommée');
+        // As many times as it takes the runner to give up, and once more:
+        // giving up caches the schema hash, which must not let it through.
+        for ($attempt = 0; $attempt <= \Core\Database\MigrationRunner::CONVERGENCE_ATTEMPTS; $attempt++) {
+            $response = $this->postConfigUpdate($controller, 'Mon Unité renommée');
 
-        $this->assertSame(200, $response->getStatusCode());
-        $this->assertStringContainsString('refuse la mise à jour de sa structure', $response->getBody());
+            $this->assertSame(200, $response->getStatusCode(), 'attempt ' . $attempt);
+            $this->assertStringContainsString('refuse la mise à jour de sa structure', $response->getBody());
+        }
         $this->assertSame($before, file_get_contents($this->tempDir . '/config/secrets.enc'));
     }
 

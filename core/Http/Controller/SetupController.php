@@ -1892,17 +1892,20 @@ class SetupController extends AbstractController
             // already running: a remainder is picked up by the boot
             // sequence's migration-in-progress page (public/index.php).
             // Before the writes, so that a schema that refuses costs nothing.
-            $migration = (new MigrationRunner(
+            $runner = new MigrationRunner(
                 $connection,
                 new SchemaIntrospector($connection->getPdo()),
                 new SchemaComparator(),
                 new SqlParser(),
                 journal: $journal
-            ))->migrate($this->schemaFileSet());
+            );
+            $migration = $runner->migrate($this->schemaFileSet());
             // A slice out of time resumes by itself; a refused statement —
             // an account without the right to ALTER — is not a database to
             // move to. Where the site already runs, it changes nothing.
             if ($databaseChanged && !$migration->converged) {
+                $runner->forgetOutcome($this->schemaFileSet());
+
                 return $this->refuseConfigUpdate(
                     $data,
                     'schema_refused',

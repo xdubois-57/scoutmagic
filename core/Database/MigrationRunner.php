@@ -284,7 +284,7 @@ class MigrationRunner
 
             $progress->remainingStatementCount = count($pending) - $index - 1;
 
-            if (($incomplete = $this->checkpoint($progressKey, $progress, $deadline)) !== null) {
+            if (($incomplete = $this->checkpoint($progressKey, $progress, $deadline, $failures === [])) !== null) {
                 return $incomplete;
             }
         }
@@ -549,9 +549,15 @@ class MigrationRunner
      * one that matters is not: a pass leaving on its budget always writes
      * before it goes, so the row the next pass reads is never stale by
      * more than one skipped interval of purely informational state.
+     *
+     * @param bool $noFailure whether every statement of this pass was accepted
      */
-    private function checkpoint(string $progressKey, MigrationProgress $progress, float $deadline): ?MigrationResult
-    {
+    private function checkpoint(
+        string $progressKey,
+        MigrationProgress $progress,
+        float $deadline,
+        bool $noFailure = true
+    ): ?MigrationResult {
         $now = microtime(true);
         $outOfBudget = $now >= $deadline;
 
@@ -568,6 +574,7 @@ class MigrationRunner
             warnings: $progress->warnings,
             complete: false,
             progressFraction: $this->progressFraction($progress),
+            converged: $noFailure,
             executedStatementCount: $progress->totalExecutedStatements(),
             warningCount: $progress->totalWarnings()
         );
@@ -655,6 +662,20 @@ class MigrationRunner
         $cache?->write(['signature' => $signature, 'hash' => $hash]);
 
         return $hash;
+    }
+
+    /**
+     * Ask this database again next time, even after an abandonment: for a
+     * caller that turned it down (`/setup`), where the hash kept to spare a
+     * running site would make the next attempt pass without one statement.
+     *
+     * @param array<string> $schemaFiles
+     */
+    public function forgetOutcome(array $schemaFiles): void
+    {
+        $this->clearProgress($this->schemaHashSettingKey($schemaFiles));
+        $this->clearProgress($this->progressSettingKey($schemaFiles));
+        $this->clearAbandonedMigration();
     }
 
     /**
