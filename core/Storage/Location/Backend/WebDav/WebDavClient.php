@@ -415,6 +415,12 @@ final class WebDavClient
 
             $headerLines = [];
             foreach ($headers as $name => $value) {
+                // A streamed body's length goes to cURL itself, below:
+                // given only as a header, cURL does not know the size and
+                // sends the body chunked beside it.
+                if (is_resource($body) && strcasecmp($name, 'Content-Length') === 0) {
+                    continue;
+                }
                 $headerLines[] = $name . ': ' . $value;
             }
 
@@ -439,10 +445,12 @@ final class WebDavClient
                 },
             ];
             if (is_resource($body)) {
-                // Read from the file as it is sent (#2148). cURL sends the
-                // `Content-Length` the caller put in the headers.
+                // Read from the file as it is sent (#2148), with its length
+                // known to cURL, which then sends `Content-Length` rather
+                // than chunking the body.
                 $options[CURLOPT_UPLOAD] = true;
                 $options[CURLOPT_INFILE] = $body;
+                $options[CURLOPT_INFILESIZE] = (int) ($headers['Content-Length'] ?? -1);
             } elseif ($body !== null) {
                 $options[CURLOPT_POSTFIELDS] = $body;
             }
