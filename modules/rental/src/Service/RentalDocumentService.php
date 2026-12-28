@@ -1025,7 +1025,7 @@ class RentalDocumentService
         ?array $instructions,
         InvoiceBalance $balance,
         ?string $communication
-    ): ?string {
+    ): string {
         if ($balance->announcedCents > 0) {
             return 'À vous rembourser : ' . Support::euros($balance->announcedCents)
                 . '. Le bailleur vous rembourse ; rien n\'est à payer.';
@@ -1037,7 +1037,8 @@ class RentalDocumentService
             return 'Rien à payer : les paiements reçus couvrent le montant dû.';
         }
         if ($balance->dueCents === null) {
-            return null;
+            // No price was agreed: the invoice still says what comes next.
+            return 'Le montant à payer vous sera communiqué par le bailleur.';
         }
 
         $terms = $this->payments?->contractTerms($booking, $paymentSettings);

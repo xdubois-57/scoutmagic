@@ -18,6 +18,7 @@ use Core\Security\Role;
 use Core\View\EditableContentRepository;
 use Core\View\EditableContentService;
 use Modules\Rental\Booking\RentalBooking;
+use Modules\Rental\Document\DocumentKeywords;
 use Modules\Rental\Document\DocumentType;
 use Modules\Rental\Document\StandardTemplates;
 use Modules\Rental\File\RentalDocumentOwnershipChecker;
@@ -145,7 +146,8 @@ class RentalDocumentServiceTest extends TestCase
         string $renterName = 'Jeanne Martin',
         ?string $organisation = null,
         string $reference = 'LOC-K7Q2M4',
-        ?string $renterAddress = 'Rue Haute 12, 1000 Bruxelles'
+        ?string $renterAddress = 'Rue Haute 12, 1000 Bruxelles',
+        bool $priced = true
     ): RentalBooking {
         $created = $this->bookingRepository->create(
             $this->assetId,
@@ -163,14 +165,14 @@ class RentalDocumentServiceTest extends TestCase
                 'purpose' => null,
                 'comment' => null,
             ],
-            new \Modules\Rental\Pricing\PriceQuote(
+            $priced ? new \Modules\Rental\Pricing\PriceQuote(
                 lines: [new \Modules\Rental\Pricing\PriceLine('Séjour', 3, 12000, 36000, 'base')],
                 totalCents: 36000,
                 nights: 3,
                 persons: 20,
                 quantity: 3,
                 billingUnit: \Modules\Rental\Pricing\BillingUnit::PER_NIGHT
-            ),
+            ) : null,
             null,
             null,
             'v1',
@@ -2869,6 +2871,25 @@ class RentalDocumentServiceTest extends TestCase
         $this->assertNull($values['montant_recu']);
         $this->assertStringStartsWith('Reste à payer : 360,00 €', (string) $values['conclusion_facture']);
         $this->assertStringContainsString('à communiquer par écrit', (string) $values['conclusion_facture']);
+    }
+
+    public function testAnInvoiceForAnUnpricedBookingPrintsNoDashForTheMoney(): void
+    {
+        $document = $this->service->generate(
+            $this->createBooking(priced: false),
+            $this->asset(),
+            DocumentType::INVOICE,
+            $this->settings(),
+            '+++123/4567/89012+++'
+        );
+
+        $values = $this->documentRepository->findSnapshot($document->id);
+        $this->assertNull($values['detail_facture']);
+        $this->assertSame(
+            'Le montant à payer vous sera communiqué par le bailleur.',
+            $values['conclusion_facture']
+        );
+        $this->assertSame('', DocumentKeywords::substitute('{{ detail_facture }}', ['detail_facture' => null]));
     }
 
     public function testAUnitsOwnTemplatePrintsTheRealTotalOnAnInvoice(): void

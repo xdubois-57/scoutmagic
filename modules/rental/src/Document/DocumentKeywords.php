@@ -137,7 +137,7 @@ final class DocumentKeywords
      * « N° d'entreprise : — » on the contract of every landlord without
      * one, which is most of them (issue #977).
      */
-    private const OMITTED_WHEN_EMPTY = ['mention_bce_bailleur', 'montant_recu'];
+    private const OMITTED_WHEN_EMPTY = ['mention_bce_bailleur', 'detail_facture', 'montant_recu'];
 
     /**
      * The shared engine, on this module's own vocabulary: `{{ mot_cle }}`
