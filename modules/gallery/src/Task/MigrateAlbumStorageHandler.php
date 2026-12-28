@@ -8,6 +8,9 @@ declare(strict_types=1);
 
 namespace Modules\Gallery\Task;
 
+use Core\File\TemporaryDirectory;
+use Core\Scheduler\SchedulerRepository;
+use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
 use Modules\Gallery\Repository\Album;
@@ -15,6 +18,7 @@ use Modules\Gallery\Repository\AlbumRepository;
 use Modules\Gallery\Repository\Media;
 use Modules\Gallery\Repository\MediaRepository;
 use Modules\Gallery\Service\AlbumReadme;
+use Core\Storage\Location\FileTransfer;
 use Core\Storage\Location\StorageLocation;
 use Core\Storage\Location\StorageLocationRepository;
 use Core\Storage\Location\Backend\StorageBackendFactory;
@@ -41,6 +45,13 @@ use Core\Storage\Location\Backend\StorageBackendInterface;
 class MigrateAlbumStorageHandler implements TaskHandlerInterface
 {
     /**
+     * How long one pass copies before handing back (#2148), checked between
+     * media. Twenty seconds, as the storage repatriation does: a pass runs
+     * other tasks too, and a large album simply takes more passes.
+     */
+    public const PASS_BUDGET_SECONDS = 20;
+
+    /**
      * $storageBackendFactory is normally left null (SchedulerRunner
      * instantiates every handler with `new $handlerClass()`, matching every
      * other handler in this module) and built fresh from $context on each
@@ -49,8 +60,10 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
      * LocalStorageBackend can't be made to fail on demand for a single
      * specific file.
      */
-    public function __construct(private ?StorageBackendFactory $storageBackendFactory = null)
-    {
+    public function __construct(
+        private ?StorageBackendFactory $storageBackendFactory = null,
+        private ?float $passBudgetSeconds = null
+    ) {
     }
 
     /**
@@ -123,69 +136,51 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
             return;
         }
 
-        foreach ($mediaRepository->findByAlbumId($albumId) as $media) {
-            foreach ($this->pathsOf($media) as $path) {
-                try {
-                    $sourceBytes = $sourceBackend->get($path);
-                } catch (\Throwable $e) {
-                    $this->failOnAFile(
+        // **Bounded per pass, resumed at the next media** (#2148). An album
+        // of films outlasts any single pass, so after PASS_BUDGET_SECONDS the
+        // task hands back and is queued again, carrying the last media
+        // whose files are all copied and verified. In id order, which a
+        // move does not change: nothing is added to an album while it moves.
+        $afterMediaId = max(0, (int) ($payload['after_media_id'] ?? 0));
+        $deadline = microtime(true) + ($this->passBudgetSeconds ?? self::PASS_BUDGET_SECONDS);
+        $medias = $mediaRepository->findByAlbumId($albumId);
+        usort($medias, static fn(Media $a, Media $b): int => $a->id <=> $b->id);
+
+        $tempDir = null;
+        try {
+            foreach ($medias as $media) {
+                if ($media->id <= $afterMediaId) {
+                    continue;
+                }
+                if ($afterMediaId > 0 && microtime(true) >= $deadline) {
+                    $this->continueLater($context, $albumId, $afterMediaId);
+
+                    return;
+                }
+                foreach ($this->pathsOf($media) as $path) {
+                    $tempDir ??= TemporaryDirectory::createIn(
+                        $context->storagePath . '/temp',
+                        'gallery_migration_' . $albumId . '_'
+                    );
+                    $copied = $this->copyOneFile(
                         $context,
                         $albumRepository,
-                        $albumId,
+                        $album,
                         $media,
                         $path,
-                        'source',
-                        "Un fichier de l'album n'a pas pu être lu sur l'emplacement source.",
-                        $e
+                        $sourceBackend,
+                        $targetBackend,
+                        $tempDir
                     );
-                    return;
+                    if (!$copied) {
+                        return;
+                    }
                 }
-
-                try {
-                    $targetBackend->put($path, $sourceBytes, $this->guessMimeType($path));
-                    $verifyBytes = $targetBackend->get($path);
-                } catch (\Throwable $e) {
-                    $this->failOnAFile(
-                        $context,
-                        $albumRepository,
-                        $albumId,
-                        $media,
-                        $path,
-                        'target',
-                        "Un fichier de l'album n'a pas pu être écrit sur l'emplacement cible.",
-                        $e
-                    );
-                    return;
-                }
-
-                if ($verifyBytes !== $sourceBytes) {
-                    // The third place a migration fails, and it named the
-                    // internal path and the media number on the badge — the
-                    // same screen text #1280 took the other two off (#1242).
-                    // A French sentence and nothing else; the file goes to
-                    // the journal beside it.
-                    $albumRepository->failMigration(
-                        $albumId,
-                        "Un fichier de l'album est différent après copie : la migration a été interrompue, "
-                            . "l'album reste sur son emplacement d'origine."
-                    );
-                    $context->journal->log(
-                        'gallery',
-                        'album_storage_migration_failed',
-                        'warning',
-                        "Migration de l'album #{$albumId} interrompue : la copie d'un fichier ne correspond pas "
-                            . "à l'original.",
-                        [
-                            'album_id' => $albumId,
-                            'media_id' => $media->id,
-                            'path' => $path,
-                            'side' => 'verify',
-                        ]
-                    );
-                    return;
-                }
-
-                unset($sourceBytes, $verifyBytes);
+                $afterMediaId = $media->id;
+            }
+        } finally {
+            if ($tempDir !== null) {
+                $this->removeDirectory($tempDir);
             }
         }
 
@@ -391,6 +386,128 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
                 . ($side === 'source' ? "d'origine n'a pas pu être lu." : "cible n'accepte pas l'écriture."),
             ['album_id' => $albumId, 'side' => $side, 'error' => $e::class]
         );
+    }
+
+    /**
+     * Copies one file and verifies it by size and MD5 (#2148), never holding
+     * it whole: read and written through {@see FileTransfer}, by slices.
+     *
+     * A file on this server's disk is read where it is; one elsewhere is
+     * first brought into $tempDir. A copy that does not match is removed
+     * from the target, so a later attempt never meets it as finished.
+     *
+     * @return bool false when the move failed, the failure already recorded
+     */
+    private function copyOneFile(
+        TaskContext $context,
+        AlbumRepository $albumRepository,
+        Album $album,
+        Media $media,
+        string $path,
+        StorageBackendInterface $sourceBackend,
+        StorageBackendInterface $targetBackend,
+        string $tempDir
+    ): bool {
+        $localCopy = $tempDir . '/file';
+        try {
+            $sourceFile = $sourceBackend->localPath($path);
+            if ($sourceFile === null) {
+                FileTransfer::download($sourceBackend, $path, $localCopy);
+                $sourceFile = $localCopy;
+            }
+            $sourceSize = filesize($sourceFile);
+            $sourceMd5 = md5_file($sourceFile);
+            if ($sourceSize === false || $sourceMd5 === false) {
+                throw new \RuntimeException("Source file could not be read: {$path}");
+            }
+        } catch (\Throwable $e) {
+            @unlink($localCopy);
+            $this->failOnAFile(
+                $context,
+                $albumRepository,
+                $album->id,
+                $media,
+                $path,
+                'source',
+                "Un fichier de l'album n'a pas pu être lu sur l'emplacement source.",
+                $e
+            );
+
+            return false;
+        }
+
+        try {
+            FileTransfer::upload($targetBackend, $path, $sourceFile, $this->guessMimeType($path));
+            $matches = $targetBackend->size($path) === $sourceSize
+                && hash_equals($sourceMd5, FileTransfer::md5($targetBackend, $path));
+        } catch (\Throwable $e) {
+            $this->failOnAFile(
+                $context,
+                $albumRepository,
+                $album->id,
+                $media,
+                $path,
+                'target',
+                "Un fichier de l'album n'a pas pu être écrit sur l'emplacement cible.",
+                $e
+            );
+
+            return false;
+        } finally {
+            @unlink($localCopy);
+        }
+
+        if ($matches) {
+            return true;
+        }
+
+        try {
+            $targetBackend->delete($path);
+        } catch (\Throwable) {
+            // Best effort: the move fails either way, and the next attempt
+            // writes this file again.
+        }
+        // The third place a migration fails, and it named the internal
+        // path and the media number on the badge — the same screen text
+        // #1280 took the other two off (#1242). A French sentence and
+        // nothing else; the file goes to the journal beside it.
+        $albumRepository->failMigration(
+            $album->id,
+            "Un fichier de l'album est différent après copie : la migration a été interrompue, "
+                . "l'album reste sur son emplacement d'origine."
+        );
+        $context->journal->log(
+            'gallery',
+            'album_storage_migration_failed',
+            'warning',
+            "Migration de l'album #{$album->id} interrompue : la copie d'un fichier ne correspond pas "
+                . "à l'original.",
+            ['album_id' => $album->id, 'media_id' => $media->id, 'path' => $path, 'side' => 'verify']
+        );
+
+        return false;
+    }
+
+    /** Queues the rest of the move for the next pass, after $afterMediaId. */
+    private function continueLater(TaskContext $context, int $albumId, int $afterMediaId): void
+    {
+        (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))->scheduleAfter(
+            'gallery',
+            'migrate_album_storage',
+            0,
+            ['album_id' => $albumId, 'after_media_id' => $afterMediaId],
+            'album_migration_' . $albumId
+        );
+    }
+
+    private function removeDirectory(string $dir): void
+    {
+        foreach (glob($dir . '/{,.}*', GLOB_BRACE) ?: [] as $entry) {
+            if (is_file($entry)) {
+                @unlink($entry);
+            }
+        }
+        @rmdir($dir);
     }
 
     /**

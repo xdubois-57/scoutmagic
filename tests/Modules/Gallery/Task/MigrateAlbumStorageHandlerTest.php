@@ -263,6 +263,11 @@ class MigrateAlbumStorageHandlerTest extends TestCase
 
         $sourceBackend = new LocalStorageBackend($this->storagePath . '/source');
         $this->assertSame("thumb-bytes-{$mediaId}", $sourceBackend->get("{$this->albumId}/thumb_{$mediaId}.jpg"));
+        // The copy that did not match is gone (#2148): a later attempt never
+        // meets it as finished.
+        $this->assertFalse(
+            (new LocalStorageBackend($this->storagePath . '/target'))->exists($context['path'])
+        );
     }
 
     /**
@@ -405,6 +410,40 @@ class MigrateAlbumStorageHandlerTest extends TestCase
         $this->assertFalse(
             (bool) $this->pdo->query("SELECT 1 FROM event_log WHERE event_type = 'album_storage_migrated'")->fetch()
         );
+    }
+
+    /**
+     * A move is bounded per pass (#2148): out of time after a media, the
+     * task queues the rest, carrying the last media done, and the album
+     * stays « en cours » at its origin. The next pass resumes there.
+     */
+    public function testAMoveOutOfTimeResumesAtTheNextMediaOnTheNextPass(): void
+    {
+        $first = $this->createMediaWithFiles();
+        $second = $this->createMediaWithFiles();
+        $this->startMigration();
+
+        (new MigrateAlbumStorageHandler(null, 0.0))->handle(['album_id' => $this->albumId], $this->buildContext());
+
+        $album = $this->albumRepository->findById($this->albumId);
+        $this->assertSame(Album::MIGRATION_IN_PROGRESS, $album->migrationStatus);
+        $this->assertSame($this->sourceId, $album->locationId);
+        $target = new LocalStorageBackend($this->storagePath . '/target');
+        $this->assertTrue($target->exists("{$this->albumId}/thumb_{$first}.jpg"));
+        $this->assertFalse($target->exists("{$this->albumId}/thumb_{$second}.jpg"));
+        $queued = $this->pdo
+            ->query("SELECT payload FROM scheduled_actions WHERE task_key = 'migrate_album_storage'")
+            ->fetchColumn();
+        $payload = json_decode((string) $queued, true);
+        $this->assertSame(['album_id' => $this->albumId, 'after_media_id' => $first], $payload);
+
+        (new MigrateAlbumStorageHandler())->handle($payload, $this->buildContext());
+
+        $album = $this->albumRepository->findById($this->albumId);
+        $this->assertSame(Album::MIGRATION_NONE, $album->migrationStatus);
+        $this->assertSame($this->targetId, $album->locationId);
+        $this->assertSame("large-bytes-{$second}", $target->get("{$this->albumId}/lg_{$second}.jpg"));
+        $this->assertSame("large-bytes-{$first}", $target->get("{$this->albumId}/lg_{$first}.jpg"));
     }
 
     public function testIsANoOpWhenMigrationStatusIsNone(): void
