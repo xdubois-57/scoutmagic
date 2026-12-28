@@ -35,9 +35,10 @@ namespace Core\Database;
  * up to 5 seconds: two requests to install the same update arriving
  * together is the very case it exists for, its critical section is a few
  * queries, and only administrators reach it. The second is
- * `Creation\CreationGuard` (issue #2144): the lock is one person's one form,
- * so the only process that can wait is that person's own second tap. Any
- * other wait needs the same argument written down.
+ * `Creation\CreationGuard` (issue #2144), where a second tap waits for the
+ * first: it takes a second lock, without waiting, before it waits, so that
+ * one process per person waits at most. Any other wait needs the same
+ * argument written down.
  *
  * **A driver without `GET_LOCK()` gets `true`, not `false` — and only that
  * driver.** The function is MySQL/MariaDB-only and absent from the SQLite

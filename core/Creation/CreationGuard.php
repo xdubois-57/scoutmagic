@@ -39,10 +39,9 @@ final class CreationGuard
 {
     /**
      * How long a second send waits for the first. The longest creation
-     * reads a spreadsheet or hands two e-mails to a mail server; the wait
-     * is one person's second tap on their own form, which the browser
-     * already holds back, so it does not pile processes up the way a wait
-     * shared by every visitor would (see {@see AdvisoryLock}).
+     * reads a spreadsheet or hands two e-mails to a mail server. Only one
+     * send per person ever waits ({@see acquire()}), so it does not pile
+     * processes up the way an open wait would (see {@see AdvisoryLock}).
      */
     public const WAIT_SECONDS = 20;
 
@@ -80,7 +79,7 @@ final class CreationGuard
         }
 
         $lock = 'creation:' . $owner . ':' . $action . ':' . $token;
-        if (!AdvisoryLock::acquire($claims->pdo(), $lock, $this->waitSeconds)) {
+        if (!$this->acquire($claims->pdo(), $lock, $owner)) {
             return $stillRunning();
         }
 
@@ -103,6 +102,33 @@ final class CreationGuard
             }
         } finally {
             AdvisoryLock::release($claims->pdo(), $lock);
+        }
+    }
+
+    /**
+     * The creation's lock, waited for by one send per person at most.
+     *
+     * The public registration form is open to everybody and this runs before
+     * its human check: without a limit, one visitor sending the same page
+     * many times at once would hold as many PHP processes for the whole wait.
+     * A double tap is two sends, one creating and one waiting; any further
+     * one is answered at once that the first is still running.
+     */
+    private function acquire(\PDO $pdo, string $lock, string $owner): bool
+    {
+        if (AdvisoryLock::acquire($pdo, $lock)) {
+            return true;
+        }
+
+        $waiting = 'creation-waiting:' . $owner;
+        if ($this->waitSeconds <= 0 || !AdvisoryLock::acquire($pdo, $waiting)) {
+            return false;
+        }
+
+        try {
+            return AdvisoryLock::acquire($pdo, $lock, $this->waitSeconds);
+        } finally {
+            AdvisoryLock::release($pdo, $waiting);
         }
     }
 }

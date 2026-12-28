@@ -7,6 +7,7 @@ namespace Tests\Core\Creation;
 use Core\Creation\CreationClaim;
 use Core\Creation\CreationClaimRepository;
 use Core\Creation\CreationGuard;
+use Core\Database\AdvisoryLock;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Tests\UsesProductionEngine;
@@ -23,7 +24,7 @@ final class CreationGuardOnMysqlTest extends TestCase
     private const PROCESSES = 6;
     private const TOKEN = '3f0c1f9e-7f0a-4a56-9a3e-0b1c2d3e4f50';
 
-    public function testSimultaneousSendsCreateOneObjectAndAllLeadToIt(): void
+    public function testSimultaneousSendsCreateOneObjectAndTheOneThatWaitedLeadsToIt(): void
     {
         $pdo = $this->productionEngine();
         // The first one in takes its time, so the others really do arrive
@@ -56,14 +57,57 @@ final class CreationGuardOnMysqlTest extends TestCase
 
         $this->assertSame(1, (int) $pdo->query("SELECT COUNT(*) FROM badges WHERE name = 'Double tap'")->fetchColumn());
         $counts = array_count_values($answers);
-        $this->assertSame(
-            ['CREATED ' . $id => 1, 'EXISTING ' . $id => self::PROCESSES - 1],
-            [
-                'CREATED ' . $id => $counts['CREATED ' . $id] ?? 0,
-                'EXISTING ' . $id => $counts['EXISTING ' . $id] ?? 0,
-            ],
-            implode(' | ', $answers)
-        );
+        $seen = implode(' | ', $answers);
+        $existing = $counts['EXISTING ' . $id] ?? 0;
+        $this->assertSame(1, $counts['CREATED ' . $id] ?? 0, $seen);
+        $this->assertGreaterThanOrEqual(1, $existing, $seen);
+        // The others found somebody already waiting.
+        $this->assertSame(self::PROCESSES - 1, $existing + ($counts['RUNNING'] ?? 0), $seen);
+    }
+
+    /**
+     * One send per person waits, no more: the public form is open to
+     * everybody, and each wait holds a PHP process.
+     */
+    public function testAThirdSendIsAnsweredAtOnceWhileTheSecondWaits(): void
+    {
+        $pdo = $this->productionEngine();
+        $second = self::productionEngineConnection(self::$productionEngineDatabase)->getPdo();
+        $third = self::productionEngineConnection(self::$productionEngineDatabase)->getPdo();
+        $answer = 'not run';
+        $seconds = 0.0;
+
+        $this->send($pdo, function (CreationClaim $claim) use ($second, $third, &$answer, &$seconds): string {
+            // What the second send holds for as long as it waits.
+            $this->assertTrue(AdvisoryLock::acquire($second, 'creation-waiting:account:7'));
+            $start = microtime(true);
+            $answer = $this->send($third, static fn (): string => 'created twice', 10);
+            $seconds = microtime(true) - $start;
+            $claim->created(5);
+
+            return 'created';
+        });
+
+        $this->assertSame('running', $answer);
+        $this->assertLessThan(5.0, $seconds);
+    }
+
+    /** The one that waited gives its place back, whatever it was answered. */
+    public function testAWaitThatRunsOutLeavesThePlaceFree(): void
+    {
+        $pdo = $this->productionEngine();
+        $second = self::productionEngineConnection(self::$productionEngineDatabase)->getPdo();
+        $third = self::productionEngineConnection(self::$productionEngineDatabase)->getPdo();
+        $free = false;
+
+        $this->send($pdo, function (CreationClaim $claim) use ($second, $third, &$free): string {
+            $this->assertSame('running', $this->send($second, static fn (): string => 'created twice', 1));
+            $free = AdvisoryLock::acquire($third, 'creation-waiting:account:7');
+
+            return 'refused';
+        });
+
+        $this->assertTrue($free);
     }
 
     /** Past the wait, the second creates nothing either: it says the first is still running. */
