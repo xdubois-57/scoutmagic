@@ -21,7 +21,7 @@ soldes et les paiements attendus à jour.
 Exportez les extraits depuis l'espace en ligne de la banque, de préférence au
 format **CODA** : toutes les banques belges le proposent, et un seul fichier
 peut couvrir plusieurs comptes. Le CSV de BNP Paribas Fortis est lu aussi, à
-raison d'un fichier par compte.
+raison d'un fichier par compte, exporté en français ou en néerlandais.
 
 N'exportez que la période encore couverte par la durée de conservation des
 mouvements (cinq ans par défaut) : un fichier contenant une ligne plus

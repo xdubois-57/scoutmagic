@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Finance\Parser;
 
+use Modules\Finance\Parser\BankStatementParserFactory;
 use Modules\Finance\Parser\BnpParser;
 use Modules\Finance\Parser\UnimportedLine;
 use Modules\Finance\Api\FinanceException;
@@ -11,6 +12,12 @@ use PHPUnit\Framework\TestCase;
 
 class BnpParserTest extends TestCase
 {
+    private const DUTCH_HEADER = [
+        'Volgnummer', 'Uitvoeringsdatum', 'Valutadatum', 'Bedrag', 'Valuta rekening', 'Rekeningnummer',
+        'Type verrichting', 'Tegenpartij', 'Naam van de tegenpartij', 'Mededeling', 'Details', 'Status',
+        'Reden van weigering',
+    ];
+
     private string $fixturePath;
     private BnpParser $parser;
 
@@ -621,6 +628,97 @@ class BnpParserTest extends TestCase
         $this->assertSame('Date valeur : 3/9/2026 ; Type : Virement', $line->extraDetails);
 
         unlink($path);
+    }
+
+    /** Issue #2197: the export of the Dutch interface, same columns, its own headers and status. */
+    public function testADutchExportIsRecognizedAndReadFieldByField(): void
+    {
+        $path = $this->writeRaw(
+            implode(';', self::DUTCH_HEADER) . "\n"
+            . '2026-00398;25/12/2026;26/12/2026;22,00;EUR;BE00000000000001;Instantoverschrijving in euro;'
+            . 'BE00000000000002;PAYEUR TEST;+++000/0000/00101+++;VIREMENT INSTANTANE EN EUROS COMMUNICATION : '
+            . "000000000101 REFERENCE BANQUE : 2612250000000001 DATE VALEUR : 26/12/2026;Geaccepteerd;\n"
+        );
+
+        $parser = new BnpParser();
+        $this->assertTrue($parser->recognizes($path));
+        $this->assertSame('bnp', (new BankStatementParserFactory())->detect($path));
+        $this->assertSame(['BE00000000000001'], $parser->extractAccountIbans($path));
+        $lines = $parser->parse($path);
+
+        $this->assertSame([], $parser->unimportedLines($path));
+        $this->assertCount(1, $lines);
+        $this->assertSame('2612250000000001', $lines[0]->bankReference);
+        $this->assertSame('2026-12-25', $lines[0]->transactionDate->format('Y-m-d'));
+        $this->assertSame(22.0, $lines[0]->amount);
+        $this->assertSame('+++000/0000/00101+++', $lines[0]->label);
+        $this->assertSame('BE00000000000002', $lines[0]->counterpartyAccount);
+        $this->assertSame('PAYEUR TEST', $lines[0]->counterpartyName);
+        $this->assertSame(
+            'Date valeur : 26/12/2026 ; Type : Instantoverschrijving in euro',
+            $lines[0]->extraDetails
+        );
+        unlink($path);
+    }
+
+    /** A status the parser does not know is never taken for an executed payment. */
+    public function testADutchLineWithAnotherStatusIsReportedAndNotImported(): void
+    {
+        $row = ['2026-1', '25/12/2026', '25/12/2026', '22,00', 'EUR', 'BE00000000000001', 'Overschrijving', '', '',
+            '', 'REFERENCE BANQUE : 1', 'Geweigerd', ''];
+        $path = $this->writeRaw(implode(';', self::DUTCH_HEADER) . "\n" . implode(';', $row) . "\n");
+
+        $this->assertSame([], (new BnpParser())->parse($path));
+        $unimported = (new BnpParser())->unimportedLines($path);
+
+        $this->assertCount(1, $unimported);
+        $this->assertSame(UnimportedLine::REASON_STATUS, $unimported[0]->reason);
+        $this->assertSame('Geweigerd', $unimported[0]->status);
+        unlink($path);
+    }
+
+    /**
+     * The fields are read by position: a header that is neither language's set,
+     * each name in its place, is not read at all.
+     *
+     * @param list<string> $header
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('foreignHeaders')]
+    public function testAHeaderThatIsNeitherBnpSetIsRefused(array $header, string $separator): void
+    {
+        $path = $this->writeRaw(implode($separator, $header) . "\n");
+
+        $this->assertFalse((new BnpParser())->recognizes($path));
+        try {
+            (new BnpParser())->parse($path);
+            $this->fail('A file with foreign columns was read.');
+        } catch (FinanceException $refused) {
+            $this->assertStringContainsString('en français ou en néerlandais', $refused->getMessage());
+        }
+        unlink($path);
+    }
+
+    /** @return iterable<string, array{list<string>, string}> */
+    public static function foreignHeaders(): iterable
+    {
+        $swapped = self::DUTCH_HEADER;
+        [$swapped[5], $swapped[7]] = [$swapped[7], $swapped[5]];
+        yield 'account and counterparty swapped' => [$swapped, ';'];
+
+        $mixed = self::DUTCH_HEADER;
+        $mixed[9] = 'Communication';
+        yield 'the two languages mixed' => [$mixed, ';'];
+
+        yield 'another bank' => [['Rekeningnummer', 'Uitvoeringsdatum', 'Bedrag'], ';'];
+        yield 'tabulated' => [self::DUTCH_HEADER, "\t"];
+    }
+
+    private function writeRaw(string $content): string
+    {
+        $path = tempnam(sys_get_temp_dir(), 'bnp_test_') . '.csv';
+        file_put_contents($path, "\xEF\xBB\xBF" . $content);
+
+        return $path;
     }
 
     /**
