@@ -18,22 +18,22 @@
 // posts a form that is simply longer, never one that says something
 // contradictory.
 (function () {
-    /** @type {NodeListOf<HTMLFormElement>} */
-    var forms = document.querySelectorAll('.reenrollment-form');
+    /** @type {NodeListOf<HTMLElement>} */
+    var children = document.querySelectorAll('.reenrollment-child');
 
     // A no-op on every other page of the site.
-    if (!forms.length) {
+    if (!children.length) {
         return;
     }
 
-    forms.forEach(function (form) {
-        var staying = form.querySelector('.reenrollment-when-staying');
+    children.forEach(function (child) {
+        var staying = child.querySelector('.reenrollment-when-staying');
         if (!staying) {
             return;
         }
 
         /** @type {NodeListOf<HTMLInputElement>} */
-        var radios = form.querySelectorAll('.reenrollment-decision');
+        var radios = child.querySelectorAll('.reenrollment-decision');
 
         function apply() {
             var chosen = Array.prototype.find.call(radios, function (radio) { return radio.checked; });

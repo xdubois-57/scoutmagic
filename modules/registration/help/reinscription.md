@@ -13,7 +13,14 @@ related: suivre-une-demande, page-membre
 
 Chaque année, l'unité demande aux familles si l'enfant revient. La page
 « Réinscription » présente une carte par enfant rattaché à votre adresse
-email, et vous répondez pour chacun séparément.
+email. Remplissez toutes les cartes, puis appuyez **une seule fois** sur
+**« Enregistrer mes réponses »**, en bas de la page (« Enregistrer ma
+réponse » avec un seul enfant).
+
+Vous pouvez laisser un enfant sans réponse et y revenir plus tard : la
+confirmation vous dit pour qui il manque encore la réponse. Si une carte
+est incomplète, par exemple un mot écrit sans réponse choisie, rien n'est
+enregistré : la page signale la carte et garde tout ce que vous avez tapé.
 
 Seuls les animés apparaissent. Si vous êtes vous-même animateur ou
 animatrice, vous ne verrez pas de carte pour vous.
@@ -63,7 +70,7 @@ passent avant.
 
 ## Après votre réponse
 
-Elle est enregistrée immédiatement et la carte affiche « Réinscrit » ou
+Les réponses sont enregistrées immédiatement et chaque carte affiche « Réinscrit » ou
 « Quitte l'unité ». Le Staff peut, de son côté, corriger l'indication de
 départ dans ses propres écrans — votre réponse, elle, reste telle que
 vous l'avez donnée.

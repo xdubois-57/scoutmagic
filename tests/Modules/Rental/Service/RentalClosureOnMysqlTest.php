@@ -15,6 +15,7 @@ use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\ExpectedReceivableRepository;
 use Modules\Finance\Repository\TransactionRepository;
 use Modules\Finance\Service\StructuredCommunicationService;
+use Modules\Rental\Availability\AvailabilityCalculator;
 use Modules\Rental\Booking\BookingStatus;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Payment\PaymentSettings;
@@ -23,14 +24,21 @@ use Modules\Rental\Pricing\PriceLine;
 use Modules\Rental\Pricing\PriceQuote;
 use Modules\Rental\Pricing\RentalPricingEngine;
 use Modules\Rental\Repository\AssetLock;
+use Modules\Rental\Repository\BookingLock;
 use Modules\Rental\Repository\RentalAssetRepository;
+use Modules\Rental\Repository\RentalBlockRepository;
+use Modules\Rental\Repository\RentalBookingCommentRepository;
 use Modules\Rental\Repository\RentalBookingRepository;
+use Modules\Rental\Repository\RentalConstraintsRepository;
 use Modules\Rental\Repository\RentalModificationRepository;
 use Modules\Rental\Repository\RentalPaymentRepository;
 use Modules\Rental\Repository\RentalPricingRepository;
 use Modules\Rental\Repository\RentalStayRepository;
+use Modules\Rental\Service\RentalAvailabilityService;
+use Modules\Rental\Service\RentalBookingService;
 use Modules\Rental\Service\RentalClosureService;
 use Modules\Rental\Service\RentalException;
+use Modules\Rental\Service\RentalOperationsService;
 use Modules\Rental\Service\RentalPaymentService;
 use Modules\Rental\Service\RentalPricingService;
 use Modules\Rental\Service\RentalStayService;
@@ -217,6 +225,83 @@ final class RentalClosureOnMysqlTest extends TestCase
         );
         $this->assertSame(1, $this->unrecoveredVersions());
         $this->assertSame(BookingStatus::CLOSED, $this->booking($this->pdo)->status);
+    }
+
+    /**
+     * A cancellation judges the arrival inventory and the settlement (#2140):
+     * it holds the booking's row, as their validations do.
+     */
+    public function testACancellationWaitsForTheBookingsRow(): void
+    {
+        $other = $this->secondConnection();
+        $cancel = fn() => self::operations($other)->changeStatus(
+            $this->booking($other),
+            BookingStatus::CANCELLED,
+            2,
+            new \DateTimeImmutable('2027-06-01 10:00:00')
+        );
+
+        $whileHeld = null;
+        BookingLock::run($this->pdo, $this->bookingId, function () use ($cancel, &$whileHeld): void {
+            $whileHeld = self::outcome($cancel);
+        });
+
+        $this->assertSame('waited', $whileHeld, 'the cancellation did not wait on the booking\'s row');
+        $this->assertStringStartsWith('refused: ', self::outcome($cancel));
+        $this->assertSame(BookingStatus::CONFIRMED, $this->booking($this->pdo)->status);
+    }
+
+    public function testASettlementValidationWaitsForTheBookingsRow(): void
+    {
+        $this->pdo->prepare('UPDATE rental_settlements SET is_validated = 0 WHERE booking_id = ?')
+            ->execute([$this->bookingId]);
+        $other = $this->secondConnection();
+        $settlementId = (int) (new RentalStayRepository($this->pdo, self::encryption()))
+            ->findSettlements($this->bookingId)[0]->id;
+        $validate = fn() => self::stay($other)->validateSettlement($this->booking($other), $settlementId, 2);
+
+        $whileHeld = null;
+        BookingLock::run($this->pdo, $this->bookingId, function () use ($validate, &$whileHeld): void {
+            $whileHeld = self::outcome($validate);
+        });
+
+        $this->assertSame('waited', $whileHeld, 'the validation did not wait on the booking\'s row');
+        $this->assertSame('landed', self::outcome($validate));
+    }
+
+    /** 'waited', 'landed', or 'refused: <why>'. */
+    private static function outcome(\Closure $gesture): string
+    {
+        try {
+            $gesture();
+
+            return 'landed';
+        } catch (RentalException $e) {
+            return 'refused: ' . $e->getMessage();
+        } catch (\Throwable $e) {
+            return self::isLockTimeout($e) ? 'waited' : 'failed: ' . $e->getMessage();
+        }
+    }
+
+    private static function operations(\PDO $pdo): RentalOperationsService
+    {
+        $journal = new JournalService(new JournalRepository($pdo));
+        $bookings = new RentalBookingRepository($pdo, self::encryption());
+
+        return new RentalOperationsService(
+            $bookings,
+            RentalTestHelper::bookingAudit($pdo, self::encryption()),
+            new RentalBookingCommentRepository($pdo, self::encryption()),
+            new RentalModificationRepository($pdo),
+            new RentalAvailabilityService(
+                new AvailabilityCalculator(),
+                new RentalConstraintsRepository($pdo),
+                [new RentalBookingService($bookings, $journal), new RentalBlockRepository($pdo)]
+            ),
+            new RentalPricingService(new RentalPricingRepository($pdo), new RentalPricingEngine(), $journal),
+            $journal,
+            closureService: self::closure($pdo)
+        );
     }
 
     private function unrecoveredVersions(): int

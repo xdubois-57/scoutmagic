@@ -261,7 +261,7 @@ final class EncryptedCoreColumnsAreAccountedForTest extends TestCase
         // encrypted like any other personal-data field, because an endpoint
         // identifies a device. Section 2.1 lists the subscription, section
         // 5.2 the push services it travels through.
-        'push_subscriptions' => [10, 'section 2.1 « Souscription aux notifications push »'],
+        'push_subscriptions' => [11, 'section 2.1 « Souscription aux notifications push »'],
 
         // **The audit journal, and the only table here the documentation
         // never describes as a feature — which is itself the thing to know.**

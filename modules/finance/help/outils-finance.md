@@ -24,7 +24,7 @@ capture d'écran, ou collez-le dans un courrier, une affiche, un e-mail.
 L'IBAN est réellement vérifié : sa longueur **et** sa clé de contrôle.
 Un chiffre à côté et le QR n'est pas produit — mieux vaut l'apprendre
 ici que par un virement parti au mauvais endroit. Le montant s'écrit
-avec une virgule ou un point, comme vous préférez.
+« 2450 » ou « 2450,50 » ; « 2.450 », qui se lit de deux façons, est refusé.
 
 La communication est libre : « Camp 2026 — Alice » convient très bien.
 Si vous collez une communication structurée, elle sera affichée comme

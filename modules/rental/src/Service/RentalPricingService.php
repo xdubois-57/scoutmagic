@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Rental\Service;
 
 use Core\Journal\JournalService;
+use Core\Money\TypedAmount;
 use Modules\Rental\Pricing\BillingUnit;
 use Modules\Rental\Pricing\PeriodOverlap;
 use Modules\Rental\Pricing\PricePeriod;
@@ -346,29 +347,19 @@ class RentalPricingService
     }
 
     /**
-     * Parses a French amount ("2,50", "2.50", "1 234,56") into cents.
-     *
-     * Deliberately not `(int) round((float) $value * 100)` from a raw string:
-     * a comma decimal separator is what a Belgian operator actually types,
-     * and `(float) "2,50"` is 2.0 — a tariff silently entered at a fifth of
-     * its value, with nothing to notice it by.
+     * An amount an operator typed, in cents: `TypedAmount` reads it, and an
+     * amount with two readings is refused (#2152).
      *
      * @return int|null Null for an empty input, meaning "not set".
-     * @throws RentalException when the input is present but not a number.
+     * @throws RentalException when the input is present but cannot be read.
      */
     public static function parseAmountToCents(?string $value): ?int
     {
-        $value = $value !== null ? trim($value) : '';
+        $value = trim($value ?? '');
         if ($value === '') {
             return null;
         }
 
-        $normalized = str_replace([' ', "\u{202f}", "\u{a0}", ','], ['', '', '', '.'], $value);
-
-        if (!is_numeric($normalized)) {
-            throw new RentalException('Le montant « ' . $value . ' » n\'est pas un nombre valide.');
-        }
-
-        return (int) round(((float) $normalized) * 100);
+        return TypedAmount::cents($value) ?? throw new RentalException(TypedAmount::refusal($value));
     }
 }

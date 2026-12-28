@@ -197,17 +197,107 @@ class PushSubscriptionRepositoryTest extends TestCase
         $this->assertFalse($this->repository->hasAnyForUser($withoutDevice));
     }
 
-    public function testRecordFailureSaysWhetherItWasTheFailureThatRemovedTheDevice(): void
+    /** Issue #2187: a count alone removes nothing, whatever it reaches. */
+    public function testABurstOfFailuresRemovesNoDevice(): void
     {
-        $id = $this->repository->create($this->userId, 'https://example.com/push/tired', 'auth', 'p256dh');
+        $id = $this->device();
+        $start = new \DateTimeImmutable('2026-10-01 10:00:00');
 
-        for ($i = 1; $i < PushSubscriptionRepository::FAILURE_THRESHOLD; $i++) {
-            $this->assertFalse($this->repository->recordFailure($id), "failure {$i} keeps the device");
+        for ($i = 0; $i < 50; $i++) {
+            $this->assertFalse($this->repository->recordFailure($id, $start->modify("+{$i} minutes")));
         }
-        $this->assertNotNull($this->repository->findById($id));
 
-        $this->assertTrue($this->repository->recordFailure($id), 'the threshold failure removes it');
+        $this->assertSame(50, $this->repository->findById($id)?->failureCount);
+    }
+
+    public function testTheTenthFailureRemovesTheDeviceOnceTheFirstIsSevenDaysOld(): void
+    {
+        $id = $this->device();
+        $this->failNineTimes($id);
+
+        $this->assertTrue($this->repository->recordFailure($id, new \DateTimeImmutable('2026-10-08 10:00:00')));
         $this->assertNull($this->repository->findById($id));
+    }
+
+    public function testTenFailuresOverSixDaysKeepTheDevice(): void
+    {
+        $id = $this->device();
+        $this->failNineTimes($id);
+
+        $this->assertFalse($this->repository->recordFailure($id, new \DateTimeImmutable('2026-10-07 10:00:00')));
+        $this->assertNotNull($this->repository->findById($id));
+    }
+
+    public function testNineFailuresOverThirtyDaysKeepTheDevice(): void
+    {
+        $id = $this->device();
+        for ($i = 0; $i < 8; $i++) {
+            $this->repository->recordFailure($id, new \DateTimeImmutable('2026-10-01 10:00:00'));
+        }
+
+        $this->assertFalse($this->repository->recordFailure($id, new \DateTimeImmutable('2026-10-31 10:00:00')));
+        $this->assertNotNull($this->repository->findById($id));
+    }
+
+    public function testASuccessStartsTheStreakOver(): void
+    {
+        $id = $this->device();
+        $this->failNineTimes($id);
+
+        $this->repository->recordSuccess($id);
+
+        $this->assertNull($this->firstFailureAt($id));
+        $this->assertFalse($this->repository->recordFailure($id, new \DateTimeImmutable('2026-10-20 10:00:00')));
+        $this->assertSame(1, $this->repository->findById($id)?->failureCount);
+        $this->assertSame('2026-10-20 10:00:00', $this->firstFailureAt($id));
+    }
+
+    /**
+     * A row written by the previous version has a counter and no date: its
+     * streak begins at the first failure after the update, counted as one.
+     */
+    public function testACounterWithoutADateStartsAgainAtOne(): void
+    {
+        $id = $this->device();
+        $this->pdo->prepare('UPDATE push_subscriptions SET failure_count = 40 WHERE id = ?')->execute([$id]);
+
+        $this->assertFalse($this->repository->recordFailure($id, new \DateTimeImmutable('2026-10-01 10:00:00')));
+
+        $this->assertSame(1, $this->repository->findById($id)?->failureCount);
+        $this->assertSame('2026-10-01 10:00:00', $this->firstFailureAt($id));
+    }
+
+    public function testWithNoDateGivenTheStreakIsDatedOnTheApplicationClock(): void
+    {
+        $id = $this->device();
+        $before = \Core\Config\AppClock::now()->format('Y-m-d H:i:s');
+
+        $this->repository->recordFailure($id);
+
+        $at = $this->firstFailureAt($id);
+        $this->assertGreaterThanOrEqual($before, $at);
+        $this->assertLessThanOrEqual(\Core\Config\AppClock::now()->format('Y-m-d H:i:s'), $at);
+    }
+
+    private function device(): int
+    {
+        return $this->repository->create($this->userId, 'https://example.com/push/tired', 'auth', 'p256dh');
+    }
+
+    private function failNineTimes(int $id): void
+    {
+        for ($i = 0; $i < 9; $i++) {
+            $this->assertFalse($this->repository->recordFailure($id, new \DateTimeImmutable('2026-10-01 10:00:00')));
+        }
+    }
+
+    private function firstFailureAt(int $id): ?string
+    {
+        $stmt = $this->pdo->prepare('SELECT first_failure_at FROM push_subscriptions WHERE id = ?');
+        $stmt->execute([$id]);
+        $value = $stmt->fetchColumn();
+
+        return is_string($value) ? $value : null;
     }
 
     public function testDeleteSaysWhetherItRemovedARow(): void

@@ -32,6 +32,7 @@ use Modules\Rental\Document\RentalDocument;
 use Modules\Rental\Document\StandardTemplates;
 use Modules\Rental\Document\SupplementOffer;
 use Modules\Rental\Document\WithdrawalScale;
+use Modules\Rental\Payment\InvoiceBalance;
 use Modules\Rental\Payment\PaymentSettings;
 use Modules\Rental\Repository\RentalAsset;
 use Modules\Rental\Repository\RentalBookingRepository;
@@ -508,6 +509,12 @@ class RentalDocumentService
         }
 
         $values = $this->valuesFor($booking, $asset, $paymentSettings, $communication);
+        if ($type === DocumentType::INVOICE) {
+            $values = array_merge(
+                $values,
+                $this->invoiceValues($booking, $paymentSettings, $validatedSettlement, $communication)
+            );
+        }
 
         // Sanitize, repair, sanitize, substitute — in that order and no other
         // (§6.25, §22.6). Sanitizing last would run the sanitizer over a
@@ -750,7 +757,7 @@ class RentalDocumentService
         }
 
         try {
-            return RentalPricingService::parseAmountToCents(str_replace('€', '', $printed));
+            return RentalPricingService::parseAmountToCents($printed);
         } catch (RentalException) {
             return null;
         }
@@ -945,6 +952,116 @@ class RentalDocumentService
                 Settlement::balanceDueAfter($validatedAt)
             ),
         ];
+    }
+
+    /**
+     * What an invoice adds to the common keywords (issue #2140): the detail
+     * of what is billed, what has come in, and the single conclusion — still
+     * due (with the account), nothing to pay, or to be given back. Once a
+     * settlement is validated the total and the head count are the real
+     * ones; before, the agreed total stands.
+     *
+     * @return array<string, string|null>
+     */
+    private function invoiceValues(
+        RentalBooking $booking,
+        PaymentSettings $paymentSettings,
+        ?Settlement $settlement,
+        ?string $communication
+    ): array {
+        $status = $this->payments?->statusFor($booking, $paymentSettings)
+            ?? ['rental_cents' => $booking->effectiveTotalCents()];
+        $instructions = $this->payments?->paymentInstructions($booking, $paymentSettings, $status);
+        $balance = InvoiceBalance::of($status, $settlement, $instructions);
+
+        $lines = $settlement !== null ? $settlement->lines : (self::agreedLines($booking) ?? []);
+        $billed = array_map(
+            static fn(SettlementLine $line): string => $line->label . ' : ' . Support::euros($line->amountCents),
+            $lines
+        );
+        $values = [
+            'detail_facture' => $billed === [] ? null : implode(' ; ', $billed) . '.',
+            'montant_recu' => $balance->receivedCents !== null
+                ? 'Déjà reçu : ' . Support::euros($balance->receivedCents) . '.'
+                : null,
+            'conclusion_facture' => $this->invoiceConclusion(
+                $booking,
+                $paymentSettings,
+                $settlement,
+                $status,
+                $instructions,
+                $balance,
+                $communication
+            ),
+        ];
+
+        if ($settlement === null) {
+            return $values;
+        }
+        $values['prix_total'] = Support::euros($settlement->keptCents());
+        if ($settlement->finalPersons !== null) {
+            $values['participants'] = (string) $settlement->finalPersons;
+            $values['nombre_participants'] = Support::plural(
+                $settlement->finalPersons,
+                'participant',
+                'participants'
+            );
+        }
+
+        return $values;
+    }
+
+    /**
+     * The invoice's last word.
+     *
+     * @param array<string, mixed> $status
+     * @param array<string, mixed>|null $instructions
+     */
+    private function invoiceConclusion(
+        RentalBooking $booking,
+        PaymentSettings $paymentSettings,
+        ?Settlement $settlement,
+        array $status,
+        ?array $instructions,
+        InvoiceBalance $balance,
+        ?string $communication
+    ): string {
+        if ($balance->announcedCents > 0) {
+            return 'À vous rembourser : ' . Support::euros($balance->announcedCents)
+                . '. Le bailleur vous rembourse ; rien n\'est à payer.';
+        }
+        if ($balance->overpaidCents > 0) {
+            return 'Rien à payer. Le bailleur vérifie les montants reçus avant tout remboursement.';
+        }
+        if ($balance->hasNothingToPay()) {
+            return 'Rien à payer : les paiements reçus couvrent le montant dû.';
+        }
+        if ($balance->dueCents === null) {
+            // No price was agreed: the invoice still says what comes next.
+            return 'Le montant à payer vous sera communiqué par le bailleur.';
+        }
+
+        $terms = $this->payments?->contractTerms($booking, $paymentSettings);
+        $iban = $instructions['iban'] ?? $terms['iban'] ?? null;
+        $holder = $instructions['beneficiary'] ?? $terms['holder'] ?? null;
+        $account = $iban !== null
+            ? ' sur le compte ' . $iban . ($holder !== null ? ' (' . $holder . ')' : '')
+            : ' sur le compte du bailleur, à communiquer par écrit par celui-ci';
+        $reference = $instructions['communication'] ?? $communication;
+        $dueDate = $settlement !== null
+            ? Settlement::balanceDueAfter($settlement->validatedAt ?? $settlement->createdAt)->format('Y-m-d')
+            : ($status['balance_due_date'] ?? $paymentSettings->balanceDueDate($booking->arrivalDate));
+        $deposit = $settlement === null && ($status['security_deposit']['amount_cents'] ?? 0) > 0
+            ? ' (caution comprise)'
+            : '';
+
+        return 'Reste à payer : ' . Support::euros($balance->dueCents) . $deposit . ', à verser '
+            . (is_string($dueDate) && $dueDate !== ''
+                ? 'au plus tard le ' . self::frenchDate($dueDate)
+                : 'avant le début du séjour')
+            . $account
+            . (is_string($reference) && $reference !== '' ? ', avec la communication ' . $reference : '')
+            . '.';
     }
 
     /**
@@ -1573,6 +1690,10 @@ class RentalDocumentService
             'montant_decompte' => null,
             'montant_complement' => null,
             'reglement_complement' => null,
+            // The invoice's own (#2140), likewise « — » elsewhere.
+            'detail_facture' => null,
+            'montant_recu' => null,
+            'conclusion_facture' => null,
         ];
     }
 

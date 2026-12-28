@@ -28,6 +28,8 @@ Dessous, **un seul bouton** quand c'est à l'unité d'agir : l'action qui
 fait avancer la réservation. Quand on attend le locataire, aucun bouton
 n'est mis en avant. Refuser ou annuler n'est jamais l'action proposée :
 ce sont des décisions réelles, rangées derrière « Autres décisions ».
+Confirmée, elle ne s'annule plus une fois l'état des lieux d'entrée signé,
+un décompte validé ou le départ passé.
 
 **Votre réponse à une demande, c'est le contrat.** Générez-le depuis son
 étape, relisez le PDF, puis envoyez-le : l'envoi passe la réservation à
@@ -63,7 +65,7 @@ la rouvre. Une étape que le site a vérifiée lui-même ne se rouvre pas.
 Les deux états des lieux ne se cochent jamais : ils se signent avec le
 locataire, et une fois signés ne se rouvrent plus.
 
-Le rond de « Réservation confirmée » et de « Location clôturée » lance
-la transition elle-même. Ceux de « Demande reçue » et de « Dates
+Les ronds « Réservation confirmée » et « Location clôturée » lancent la
+transition. Ceux de « Demande reçue » et de « Dates
 bloquées » ne font rien. Cocher « Contrat envoyé » passe la réservation
 à « Contrat envoyé » ; le rouvrir la remet à « Demande reçue ».

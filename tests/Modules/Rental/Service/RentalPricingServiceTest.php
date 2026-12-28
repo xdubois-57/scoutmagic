@@ -517,11 +517,14 @@ class RentalPricingServiceTest extends TestCase
         $this->assertNull(RentalPricingService::parseAmountToCents(null));
     }
 
-    public function testANonNumericAmountIsRefused(): void
+    #[\PHPUnit\Framework\Attributes\TestWith(['gratuit', '« gratuit » n\'est pas lisible'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['1.250', 'écrivez 1250 ou 1,25.'])]
+    public function testAnAmountThatIsNotOneIsRefusedWithWhatToWrite(string $typed, string $message): void
     {
         $this->expectException(RentalException::class);
+        $this->expectExceptionMessage($message);
 
-        RentalPricingService::parseAmountToCents('gratuit');
+        RentalPricingService::parseAmountToCents($typed);
     }
 
     // ── The simulator is the same code as the public price ──────────────

@@ -12,6 +12,7 @@ use Core\Http\Controller\AbstractController;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Journal\JournalService;
+use Core\Money\TypedAmount;
 use Core\Security\AuthSession;
 use Core\Security\Role;
 use Modules\Finance\Api\SepaQrCodeInterface;
@@ -80,12 +81,14 @@ class ToolsController extends AbstractController
         $communication = trim((string) $request->getBody('communication', ''));
 
         $iban = IbanNormalizer::normalize($ibanInput);
-        $amountCents = $this->parseAmountCents($amountInput);
+        $amountCents = TypedAmount::cents($amountInput);
 
         $error = match (true) {
             $beneficiary === '' => 'Le nom du bénéficiaire est obligatoire.',
             !IbanNormalizer::isValidFullIban($iban) => "Cet IBAN n'est pas valide.",
-            $amountCents === null => 'Le montant doit être un nombre positif.',
+            $amountInput === '' => 'Le montant doit être un nombre positif.',
+            $amountCents === null => TypedAmount::refusal($amountInput),
+            $amountCents <= 0 => 'Le montant doit être un nombre positif.',
             mb_strlen($communication) > self::MAX_COMMUNICATION_LENGTH
                 => 'La communication ne peut pas dépasser ' . self::MAX_COMMUNICATION_LENGTH . ' caractères.',
             $this->sepaQrCode === null => "Le générateur de QR n'est pas disponible.",
@@ -199,22 +202,6 @@ class ToolsController extends AbstractController
             'amount_due_cents' => $receivable->amountDueCents,
             'account_name' => $this->financeService->withSectionNames([$account])[0]->label(),
         ];
-    }
-
-    /**
-     * Cents, or null when the input is not a positive amount. Accepts the
-     * comma every French-speaking keyboard produces as readily as the dot.
-     */
-    private function parseAmountCents(string $amount): ?int
-    {
-        $normalized = str_replace([' ', ','], ['', '.'], $amount);
-        if ($normalized === '' || !is_numeric($normalized)) {
-            return null;
-        }
-
-        $cents = (int) round(((float) $normalized) * 100);
-
-        return $cents > 0 ? $cents : null;
     }
 
     /**

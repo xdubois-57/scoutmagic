@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Service;
 
+use Core\Money\TypedAmount;
 use Core\Service\TextNormalizerService;
 use Modules\Finance\Repository\MemberLookupRepository;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx as XlsxReader;
@@ -49,11 +50,9 @@ class CampaignImportService
      * the fees module's 500 € cotisation bound, is per-member and too low
      * for a campaign, which also bills camps. A scout camp, even abroad,
      * costs a family a few hundred euros, a long trip at most a couple of
-     * thousand; 5 000 € leaves room above that and still sits far below
-     * what a misread decimal separator produces — « 31,875 » read as
-     * thousands is 31 875 € (issue #1472), and a real amount of 5 € to
-     * 50 € read that way lands between 5 000 € and 50 000 €. The ceiling
-     * is what stops such a line instead of billing it.
+     * thousand; 5 000 € leaves room above that. An ambiguous « 31,875 »
+     * never gets this far ({@see TypedAmount}): the ceiling stops a
+     * missing separator, « 4500 » cents typed as euros and the like.
      */
     public const MAX_AMOUNT_CENTS = 500000;
 
@@ -167,7 +166,9 @@ class CampaignImportService
                 $problems[] = [
                     'line' => $row['line'],
                     'content' => $this->summarize($row['data']),
-                    'problem' => 'Montant illisible ou absent.',
+                    'problem' => trim($row['data'][$amountColumn] ?? '') === ''
+                        ? 'Montant absent.'
+                        : TypedAmount::refusal($row['data'][$amountColumn]),
                 ];
                 continue;
             }
@@ -184,8 +185,7 @@ class CampaignImportService
                     'line' => $row['line'],
                     'content' => $this->summarize($row['data']),
                     'problem' => sprintf(
-                        'Montant de %s € : au-delà du plafond de %s € par ligne. Vérifiez le séparateur '
-                            . 'décimal — dans une cellule texte, « 1.500 » se lit mille cinq cents euros.',
+                        'Montant de %s € : au-delà du plafond de %s € par ligne.',
                         self::formatEuros($amountCents),
                         self::formatEuros(self::MAX_AMOUNT_CENTS)
                     ),
@@ -288,10 +288,8 @@ class CampaignImportService
      *
      * **A cell the spreadsheet holds as a number is read as that number**,
      * rounded half up to the cent: 31,875 is 31,88 €, whatever the cell's
-     * display format makes of it. Only a cell holding text goes through
-     * {@see parseAmountCents()} and its thousands-separator rule — reading
-     * a number's display through that rule is how 31,875 became
-     * 31 875 € (issue #1472).
+     * display format makes of it (issue #1472). Only a cell holding text
+     * is an amount somebody typed, read or refused by {@see TypedAmount}.
      *
      * @param mixed $raw the cell's unformatted value, as the workbook stores it
      * @param string $formatted the same cell as displayed
@@ -305,7 +303,7 @@ class CampaignImportService
             return null;
         }
 
-        return self::parseAmountCents($formatted);
+        return TypedAmount::cents($formatted);
     }
 
     /**
@@ -348,68 +346,6 @@ class CampaignImportService
     private static function formatEuros(int $cents): string
     {
         return number_format($cents / 100, 2, ',', ' ');
-    }
-
-    /**
-     * Belgian spreadsheets write "38,25", "38.25", "€ 38,25" and
-     * "1 234,50" for the same amount, and a thin or non-breaking space is
-     * what Excel actually puts in a thousands separator. Everything that
-     * is not a digit or a separator goes; the LAST separator is the
-     * decimal one, whichever character it is.
-     *
-     * Returns null when nothing sane can be read, which the caller turns
-     * into a named refusal rather than a silent zero.
-     */
-    public static function parseAmountCents(string $raw): ?int
-    {
-        $value = trim($raw);
-        if ($value === '') {
-            return null;
-        }
-
-        $value = preg_replace('/[^0-9,.\-]/u', '', $value) ?? '';
-        if ($value === '' || $value === '-') {
-            return null;
-        }
-
-        $lastSeparator = max(strrpos($value, ',') ?: -1, strrpos($value, '.') ?: -1);
-        if (strrpos($value, ',') === false && strrpos($value, '.') === false) {
-            $lastSeparator = -1;
-        }
-
-        if (strlen(ltrim(str_replace([',', '.', '-'], '', $value), '0')) > 15) {
-            return null; // more digits than any amount, and than an integer holds once in cents
-        }
-
-        if ($lastSeparator < 0) {
-            return (int) $value * 100;
-        }
-
-        $integerPart = str_replace([',', '.'], '', substr($value, 0, $lastSeparator));
-        $decimalPart = substr($value, $lastSeparator + 1);
-
-        // Three digits after the last separator is a thousands separator,
-        // not a decimal one: "1.500" is fifteen hundred euros, not one
-        // euro fifty. This is only ever applied to TEXT: a cell the
-        // spreadsheet holds as a number never reaches here (see
-        // cellAmountCents()), and a text "31,875" meant as 31,88 € is
-        // caught by MAX_AMOUNT_CENTS instead of billed.
-        if (strlen($decimalPart) === 3 && ctype_digit($decimalPart)) {
-            return (int) ($integerPart . $decimalPart) * 100;
-        }
-        if (!ctype_digit($decimalPart) && $decimalPart !== '') {
-            return null;
-        }
-
-        $sign = str_starts_with($integerPart, '-') ? -1 : 1;
-        $integerPart = ltrim($integerPart, '-');
-        if ($integerPart !== '' && !ctype_digit($integerPart)) {
-            return null;
-        }
-
-        $cents = (int) str_pad(substr($decimalPart . '00', 0, 2), 2, '0');
-
-        return $sign * ((int) $integerPart * 100 + $cents);
     }
 
     /**

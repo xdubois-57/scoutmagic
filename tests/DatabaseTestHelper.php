@@ -837,7 +837,8 @@ class DatabaseTestHelper
             device_label TEXT,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             last_success_at TEXT,
-            failure_count INTEGER NOT NULL DEFAULT 0
+            failure_count INTEGER NOT NULL DEFAULT 0,
+            first_failure_at TEXT
         )');
 
         $pdo->exec('CREATE TABLE account_action_log (

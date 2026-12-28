@@ -1208,6 +1208,20 @@ class RentalStayRepository
     }
 
     /**
+     * Holds the booking's row (`BookingLock`): a settlement is validated and
+     * a confirmed booking cancelled one after the other, never both at once
+     * (issue #2140).
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public function withBookingLocked(int $bookingId, callable $work): mixed
+    {
+        return BookingLock::run($this->pdo, $bookingId, $work);
+    }
+
+    /**
      * Marks a settlement validated, **only if it is not already**.
      *
      * The `is_validated = 0` in the WHERE clause is what makes a validated
@@ -1242,7 +1256,10 @@ class RentalStayRepository
         // withheld figure from the money — without this, its kept amount
         // would silently change the moment it was validated.
         $noAssessment = 'NOT EXISTS (SELECT 1 FROM rental_incidents i
-                                      WHERE i.booking_id = rental_settlements.booking_id AND i.decision = ?)';
+                                      WHERE i.booking_id = rental_settlements.booking_id AND i.decision = ?)
+             AND NOT EXISTS (SELECT 1 FROM rental_bookings b
+                              WHERE b.id = rental_settlements.booking_id
+                                AND b.status IN (\'refused\', \'cancelled\', \'expired\'))';
         if ($securityDeposit === null) {
             $stmt = $this->pdo->prepare(
                 'UPDATE rental_settlements SET is_validated = 1, validated_at = ?, validated_by_member_id = ?,
