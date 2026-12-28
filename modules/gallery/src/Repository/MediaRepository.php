@@ -135,6 +135,60 @@ class MediaRepository
      *                           gates it (Core\Exception\UserFacingMessage),
      *                           this method only bounds it to the column.
      */
+    /**
+     * Every media still waiting or being processed (#2148,
+     * `Service\StuckMediaRepair`).
+     *
+     * @return Media[]
+     */
+    public function findUnfinished(): array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM gallery_media WHERE processing_status IN (?, ?) ORDER BY id');
+        $stmt->execute([Media::STATUS_PENDING, Media::STATUS_PROCESSING]);
+
+        return array_map([$this, 'hydrate'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * Fails a media only if it is still waiting or being processed — never
+     * one already done, or failed for a reason of its own (#2148).
+     *
+     * @return bool whether this call failed it
+     */
+    public function failIfUnfinished(int $id, string $error): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE gallery_media SET processing_status = ?, processing_error = ? WHERE id = ? '
+                . 'AND processing_status IN (?, ?)'
+        );
+        $stmt->execute([
+            Media::STATUS_FAILED,
+            mb_substr($error, 0, self::PROCESSING_ERROR_MAX_LENGTH),
+            $id,
+            Media::STATUS_PENDING,
+            Media::STATUS_PROCESSING,
+        ]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    /**
+     * Puts a failed media back in the queue, once: of two « Réessayer » sent
+     * together, only the first finds it failed (#2148).
+     *
+     * @return bool whether this call put it back
+     */
+    public function requeueFailed(int $id): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE gallery_media SET processing_status = ?, processing_error = NULL WHERE id = ? '
+                . 'AND processing_status = ?'
+        );
+        $stmt->execute([Media::STATUS_PENDING, $id, Media::STATUS_FAILED]);
+
+        return $stmt->rowCount() === 1;
+    }
+
     public function markFailed(int $id, ?string $error = null): void
     {
         $stmt = $this->pdo->prepare(

@@ -773,7 +773,9 @@ class SchedulerRepository
      * finishes the very same task cannot resurrect a row that has just
      * been marked done.
      *
-     * @return array<int, array{id: int, module_id: string, task_key: string, attempts: int, abandoned: bool}>
+     * @return array<int, array{
+     *     id: int, module_id: string, task_key: string, attempts: int, abandoned: bool, payload: ?string
+     * }>
      *     the rows actually reclaimed (`abandoned` false) or given up on (`abandoned` true)
      */
     public function reclaimAbandoned(): array
@@ -785,7 +787,7 @@ class SchedulerRepository
         $hasStartedAt = true;
         try {
             $candidateStmt = $this->pdo->prepare(
-                "SELECT id, module_id, task_key, attempts FROM scheduled_actions"
+                "SELECT id, module_id, task_key, attempts, payload FROM scheduled_actions"
                 . " WHERE status = 'processing' AND COALESCE(started_at, claimed_at, run_at) <= ?"
             );
             $candidateStmt->execute([$threshold]);
@@ -797,7 +799,7 @@ class SchedulerRepository
             }
             $hasStartedAt = false;
             $candidateStmt = $this->pdo->prepare(
-                "SELECT id, module_id, task_key, attempts FROM scheduled_actions"
+                "SELECT id, module_id, task_key, attempts, payload FROM scheduled_actions"
                 . " WHERE status = 'processing' AND COALESCE(claimed_at, run_at) <= ?"
             );
             $candidateStmt->execute([$threshold]);
@@ -843,6 +845,7 @@ class SchedulerRepository
                     'task_key' => (string) $candidate['task_key'],
                     'attempts' => $attempts,
                     'abandoned' => $abandoned,
+                    'payload' => $candidate['payload'] !== null ? (string) $candidate['payload'] : null,
                 ];
             }
         }

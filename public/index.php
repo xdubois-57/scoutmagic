@@ -11638,6 +11638,18 @@ if ($isEnabled('gallery')) {
     $galleryAlbumActions = new \Modules\Gallery\Service\AlbumActionRegistry();
     $galleryAlbumRepo = new \Modules\Gallery\Repository\AlbumRepository($pdo, $encryptionService);
     $galleryMediaRepo = new \Modules\Gallery\Repository\MediaRepository($pdo);
+    // What the scheduler left stuck before it learnt to say so (#2148):
+    // repaired once, behind an internal settings flag — see
+    // Service\StuckMediaRepair.
+    (new \Modules\Gallery\Service\StuckMediaRepair(
+        $pdo,
+        $galleryMediaRepo,
+        $galleryAlbumRepo,
+        $uploadHandler,
+        $schedulerService,
+        $settingService,
+        $journalService
+    ))->runOnce();
     // The gallery standing on its locations: what makes a deletion refuse
     // with « Galeries photo » rather than a foreign-key error, and what
     // the storage screen reads to say who is served by what.

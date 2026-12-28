@@ -1207,6 +1207,88 @@ class GalleryChiefControllerTest extends TestCase
         return $this->mediaRepository->create($albumId, 'photo', (int) $this->pdo->lastInsertId(), 0, null);
     }
 
+    /** « Réessayer » (#2148) checks its token like every other gesture. */
+    public function testRetryMediaRequiresCsrf(): void
+    {
+        $albumId = $this->createLocalAlbum();
+        $mediaId = $this->createPhotoIn($albumId);
+
+        $response = $this->controller->retryMedia(
+            $this->jsonRequest(['_csrf_token' => 'bad']),
+            ['id' => (string) $albumId, 'media_id' => (string) $mediaId]
+        );
+
+        $this->assertSame(400, $response->getStatusCode());
+    }
+
+    /** A media of another album is not found through this one. */
+    public function testRetryMediaReturns404ForAMediaOfAnotherAlbum(): void
+    {
+        $albumId = $this->createLocalAlbum();
+        $otherId = $this->createLocalAlbum();
+        $mediaId = $this->createPhotoIn($otherId);
+
+        $response = $this->controller->retryMedia(
+            $this->jsonRequest(['_csrf_token' => $this->csrfToken()]),
+            ['id' => (string) $albumId, 'media_id' => (string) $mediaId]
+        );
+
+        $this->assertSame(404, $response->getStatusCode());
+    }
+
+    /** Pressed on a media whose original is gone, the answer says what to do, and nothing is journaled. */
+    public function testRetryMediaWithoutItsOriginalSaysToSendItAgain(): void
+    {
+        $albumId = $this->createLocalAlbum();
+        $mediaId = $this->createMediaIn($albumId);
+        $this->mediaRepository->markFailed($mediaId, 'Le traitement de cette photo a échoué.');
+
+        $response = $this->controller->retryMedia(
+            $this->jsonRequest(['_csrf_token' => $this->csrfToken()]),
+            ['id' => (string) $albumId, 'media_id' => (string) $mediaId]
+        );
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertSame(
+            \Modules\Gallery\Service\MediaService::ORIGINAL_MISSING_MESSAGE,
+            json_decode($response->getBody(), true)['error']
+        );
+        $this->assertSame([], array_filter(
+            $this->galleryJournal(),
+            static fn(array $row): bool => $row['event_type'] === 'media_retried'
+        ));
+    }
+
+    /** With its original, the media is queued again and the gesture journaled, without a name. */
+    public function testRetryMediaQueuesItAgainAndJournalsTheGesture(): void
+    {
+        $albumId = $this->createLocalAlbum();
+        $relativePath = 'gallery_retry_' . uniqid() . '.jpg';
+        file_put_contents(sys_get_temp_dir() . '/' . $relativePath, 'original');
+        try {
+            $this->pdo->prepare("INSERT INTO files (relative_path, original_name, mime_type, size_bytes, role_min) "
+                . "VALUES (?, 'secret-name.jpg', 'image/jpeg', 8, 'identified')")->execute([$relativePath]);
+            $mediaId = $this->mediaRepository->create($albumId, 'photo', (int) $this->pdo->lastInsertId(), 0, null);
+            $this->mediaRepository->markFailed($mediaId, 'Le traitement de cette photo a échoué.');
+
+            $response = $this->controller->retryMedia(
+                $this->jsonRequest(['_csrf_token' => $this->csrfToken()]),
+                ['id' => (string) $albumId, 'media_id' => (string) $mediaId]
+            );
+        } finally {
+            @unlink(sys_get_temp_dir() . '/' . $relativePath);
+        }
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('pending', $this->mediaRepository->findById($mediaId)->processingStatus);
+        $lines = array_values(array_filter(
+            $this->galleryJournal(),
+            static fn(array $row): bool => $row['event_type'] === 'media_retried'
+        ));
+        $this->assertCount(1, $lines);
+        $this->assertSame(['album_id' => $albumId, 'count' => 1], $lines[0]['context']);
+    }
+
     public function testCreatingAnAlbumWritesAnAlbumCreatedLineWithItsIdAndAuthorButNoTitle(): void
     {
         $token = $this->csrfToken();

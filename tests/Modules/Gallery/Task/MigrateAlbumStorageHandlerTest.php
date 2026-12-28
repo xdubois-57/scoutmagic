@@ -383,6 +383,35 @@ class MigrateAlbumStorageHandlerTest extends TestCase
         $this->assertSame('target', json_decode($this->failureEntry()['context'], true)['side']);
     }
 
+    /**
+     * #2148: the scheduler gave up on the move. The album is failed, so it
+     * is shown again at its origin — every file is still there — and the
+     * move can be started again; the journal says it was abandoned.
+     */
+    public function testAMoveTheSchedulerGaveUpOnLeavesTheAlbumAtItsOrigin(): void
+    {
+        $this->createMediaWithFiles();
+        $this->startMigration();
+
+        (new MigrateAlbumStorageHandler())->onAbandoned(['album_id' => $this->albumId], $this->buildContext());
+
+        $album = $this->albumRepository->findById($this->albumId);
+        $this->assertSame(Album::MIGRATION_FAILED, $album->migrationStatus);
+        $this->assertNotSame($this->targetId, $album->locationId, 'the album stays where its files are');
+        $this->assertStringContainsString('abandoned', $this->failureEntry()['context']);
+    }
+
+    /** A move already finished, or never started, is not touched by the hook. */
+    public function testTheAbandonHookLeavesAnAlbumNotMovingAlone(): void
+    {
+        (new MigrateAlbumStorageHandler())->onAbandoned(['album_id' => $this->albumId], $this->buildContext());
+
+        $this->assertNotSame(Album::MIGRATION_FAILED, $this->albumRepository->findById($this->albumId)->migrationStatus);
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'album_storage_migration_failed'"
+        )->fetchColumn());
+    }
+
     private function assertNothingIsLostMovingTo(int $twinId, bool $createMedia = true): void
     {
         $mediaId = $createMedia

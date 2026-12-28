@@ -261,6 +261,16 @@
                                 {% if m.processingStatus == 'failed' %}
                                     {# The reason, written as a French sentence by Task\ProcessPhotoHandler. #}
                                     <p class="small text-danger mt-1 mb-0">{{ m.processingError ?? 'Échec du traitement' }}</p>
+                                    {# « Réessayer » while the original is still on the server (#2148); without
+                                       it there is nothing to process again, and the page says what to do. #}
+                                    {% if row.original_available %}
+                                        <button type="button" class="btn btn-sm btn-outline-secondary mt-1 gallery-media-retry"
+                                                data-url="/gallery/{{ album.id }}/media/{{ m.id }}/retry">
+                                            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Réessayer
+                                        </button>
+                                    {% else %}
+                                        <p class="small text-body-secondary mt-1 mb-0">Le fichier d'origine n'est plus disponible : supprimez ce média et renvoyez-le.</p>
+                                    {% endif %}
                                 {% endif %}
                             </div>
                         {% endfor %}

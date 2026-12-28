@@ -552,6 +552,43 @@ class GalleryChiefController extends AbstractController
     }
 
     /**
+     * POST /gallery/{id}/media/{media_id}/retry — « Réessayer » on a failed
+     * media (#2148). Same checks as a deletion: CSRF, the media belongs to
+     * the album, and MediaService::retry() decides who may.
+     *
+     * @param array<string, string> $params
+     */
+    public function retryMedia(Request $request, array $params): Response
+    {
+        $data = json_decode($request->getRawBody(), true);
+        if (!is_array($data) || !CsrfGuard::validateToken((string) ($data['_csrf_token'] ?? ''))) {
+            return $this->json(['success' => false, 'error' => 'Requête invalide.'], 400);
+        }
+
+        $album = $this->albumService->findById((int) $params['id']);
+        $media = $album !== null ? $this->mediaRepository->findById((int) $params['media_id']) : null;
+        if ($album === null || $album->isDelegated() || $media === null || $media->albumId !== $album->id) {
+            return $this->json(['success' => false, 'error' => 'Média introuvable.'], 404);
+        }
+
+        [$role, $email] = $this->currentIdentity();
+
+        try {
+            $this->mediaService->retry($media, $album, $role, $email);
+        } catch (GalleryException $e) {
+            return $this->json(['success' => false, 'error' => $e->getMessage()], 422);
+        }
+
+        $this->recordGesture(
+            'media_retried',
+            'Traitement d\'un média relancé',
+            ['album_id' => $album->id, 'count' => 1]
+        );
+
+        return $this->json(['success' => true]);
+    }
+
+    /**
      * POST /gallery/{id}/media/uploaded — the browser's « this batch is
      * finished » call, so a batch of forty photos leaves ONE journal line
      * and not forty (each file travels in a request of its own).
@@ -731,6 +768,9 @@ class GalleryChiefController extends AbstractController
                 fn(Media $m) => [
                     'media' => $m,
                     'thumb_url' => $this->mediaService->resolveUrl($m, $album, 'thumb'),
+                    // « Réessayer » only while there is an original to process again (#2148).
+                    'original_available' => $m->processingStatus === Media::STATUS_FAILED
+                        && $this->mediaService->originalAvailable($m),
                 ],
                 $media
             ) : [],
