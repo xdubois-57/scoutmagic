@@ -40,6 +40,7 @@ use Tests\Modules\Gallery\GalleryTestHelper;
 use Modules\Gallery\Service\GalleryStorageWiring;
 use Core\Storage\Location\StorageLocationType;
 use Core\Storage\Location\Config\LocalLocationConfig;
+use Core\Storage\Location\Config\WebDavLocationConfig;
 use Core\Storage\Location\Config\ObjectStorageLocationConfig;
 use Modules\Gallery\Service\GalleryLocationService;
 
@@ -451,6 +452,31 @@ class AlbumServiceTest extends TestCase
         }
 
         $this->assertSame(Album::MIGRATION_NONE, $this->albumRepository->findById($id)?->migrationStatus);
+    }
+
+    /**
+     * One WebDAV address can hold a separate space per account: two
+     * locations on the same URL with different accounts are not refused at
+     * the form — the task's own check asks the storages.
+     */
+    public function testTwoWebDavAccountsOnTheSameAddressAreNotRefusedAtTheForm(): void
+    {
+        $url = 'https://cloud.example.org/remote.php/dav/files/scoutmagic';
+        $sourceId = $this->storageLocationRepository->create(
+            StorageLocationType::WebDav, 'Compte A', new WebDavLocationConfig($url, 'compte-a'), 'secret-a'
+        );
+        $targetId = $this->storageLocationRepository->create(
+            StorageLocationType::WebDav, 'Compte B', new WebDavLocationConfig($url, 'compte-b'), 'secret-b'
+        );
+        $this->storageLocationRepository->recordCheckResult($targetId, true, null);
+        $id = $this->albumRepository->create(
+            Album::TYPE_LOCAL, 'Titre', null, '2026-01-01', null, $this->scoutYearId, null, $sourceId,
+            $this->authorId
+        );
+
+        $this->service->startMigration($id, $targetId, Role::CHIEF, 'chief@test.com');
+
+        $this->assertSame(Album::MIGRATION_IN_PROGRESS, $this->albumRepository->findById($id)?->migrationStatus);
     }
 
     public function testStartMigrationSchedulesTheTaskAndMarksInProgress(): void

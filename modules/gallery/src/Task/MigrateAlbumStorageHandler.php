@@ -15,6 +15,7 @@ use Modules\Gallery\Repository\AlbumRepository;
 use Modules\Gallery\Repository\Media;
 use Modules\Gallery\Repository\MediaRepository;
 use Modules\Gallery\Service\AlbumReadme;
+use Core\Storage\Location\StorageLocation;
 use Core\Storage\Location\StorageLocationRepository;
 use Core\Storage\Location\Backend\StorageBackendFactory;
 use Core\Storage\Location\Backend\StorageBackendInterface;
@@ -108,7 +109,17 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
         $sourceBackend = $storageBackendFactory->create($sourceLocation);
         $targetBackend = $storageBackendFactory->create($targetLocation);
 
-        if (!$this->targetIsSomewhereElse($context, $albumRepository, $albumId, $sourceBackend, $targetBackend)) {
+        $sourceAlbumDirectory = $this->localAlbumDirectory($storageBackendFactory, $sourceLocation, $albumId);
+        if (
+            !$this->targetIsSomewhereElse(
+                $context,
+                $albumRepository,
+                $albumId,
+                $sourceBackend,
+                $targetBackend,
+                $sourceAlbumDirectory
+            )
+        ) {
             return;
         }
 
@@ -241,6 +252,12 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
      * refused and nothing is deleted. It asks the storages themselves, so
      * it holds for every type, whatever the configuration says.
      *
+     * **Inside the album's own folder counts too.** A target whose root is
+     * the source's album folder, or below it, is emptied by the cleanup
+     * just as surely: the cleanup deletes that folder. The marker is
+     * looked for one level down as well, and for two folders on this
+     * server their resolved paths settle it at any depth.
+     *
      * The marker is always removed again. A failure to write it, or to look
      * for it, fails the move the way a file that cannot be copied does.
      */
@@ -249,13 +266,16 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
         AlbumRepository $albumRepository,
         int $albumId,
         StorageBackendInterface $sourceBackend,
-        StorageBackendInterface $targetBackend
+        StorageBackendInterface $targetBackend,
+        ?string $sourceAlbumDirectory
     ): bool {
         $marker = $albumId . '/.same-place-check-' . bin2hex(random_bytes(8));
 
         try {
             $targetBackend->put($marker, 'ScoutMagic', 'text/plain');
         } catch (\Throwable $e) {
+            // A write that failed can still have left a file behind.
+            $this->removeMarker($targetBackend, $marker);
             $this->failBeforeAnyCopy(
                 $context,
                 $albumRepository,
@@ -270,7 +290,9 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
         }
 
         try {
-            $samePlace = $sourceBackend->exists($marker);
+            $samePlace = $sourceBackend->exists($marker)
+                || $sourceBackend->exists($albumId . '/' . $marker)
+                || $this->isWithin($targetBackend->localPath($marker), $sourceAlbumDirectory);
         } catch (\Throwable $e) {
             $this->removeMarker($targetBackend, $marker);
             $this->failBeforeAnyCopy(
@@ -306,6 +328,39 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
         );
 
         return false;
+    }
+
+    /**
+     * The resolved folder of the album at a local source, or null when the
+     * source is not a folder on this server or the album has none yet.
+     */
+    private function localAlbumDirectory(
+        StorageBackendFactory $factory,
+        StorageLocation $location,
+        int $albumId
+    ): ?string {
+        try {
+            $root = $factory->localDirectoryFor($location);
+        } catch (\Throwable) {
+            return null;
+        }
+        if ($root === null) {
+            return null;
+        }
+        $directory = realpath($root . '/' . $albumId);
+
+        return $directory === false ? null : $directory;
+    }
+
+    /** Whether the file at $path, resolved, lies inside $directory. */
+    private function isWithin(?string $path, ?string $directory): bool
+    {
+        if ($path === null || $directory === null) {
+            return false;
+        }
+        $resolved = realpath($path);
+
+        return $resolved !== false && str_starts_with($resolved, rtrim($directory, '/') . '/');
     }
 
     /** Best effort: a marker left behind is a few bytes, never a reason to fail. */

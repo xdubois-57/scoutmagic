@@ -201,8 +201,14 @@ class MigrateAlbumStorageHandlerTest extends TestCase
         $mediaId = $this->createMediaWithFiles();
         $this->startMigration();
 
-        $factory = $this->factoryFailingOnNthDestinationPut(2);
+        // Put 1 is the same-place marker, put 2 the first rendition: the
+        // failure comes after one file has really been copied.
+        $factory = $this->factoryFailingOnNthDestinationPut(3);
         (new MigrateAlbumStorageHandler($factory))->handle(['album_id' => $this->albumId], $this->buildContext());
+        $this->assertTrue(
+            (new LocalStorageBackend($this->storagePath . '/target'))->exists("{$this->albumId}/thumb_{$mediaId}.jpg"),
+            'one rendition reached the target before the failure'
+        );
 
         $album = $this->albumRepository->findById($this->albumId);
         $this->assertSame(Album::MIGRATION_FAILED, $album->migrationStatus);
@@ -337,6 +343,23 @@ class MigrateAlbumStorageHandlerTest extends TestCase
         }
     }
 
+    /**
+     * A target inside the source's album folder: the copies land under it,
+     * and the cleanup that deletes the album folder at the source would
+     * take them along. Refused, at any depth.
+     */
+    public function testATargetInsideTheAlbumFolderOfTheSourceIsRefusedAndDeletesNothing(): void
+    {
+        foreach (["source/{$this->albumId}", "source/{$this->albumId}/deeper/still"] as $i => $root) {
+            mkdir($this->storagePath . '/' . $root, 0755, true);
+            $nestedId = $this->storageLocationRepository->create(
+                StorageLocationType::Local, "Imbriqué {$i}", new LocalLocationConfig($root), null
+            );
+            $this->pdo->exec('DELETE FROM event_log');
+            $this->assertNothingIsLostMovingTo($nestedId, $i === 0);
+        }
+    }
+
     /** A target that refuses every write fails the move before any copy. */
     public function testATargetThatRefusesTheMarkerFailsTheMoveBeforeAnyCopy(): void
     {
@@ -355,9 +378,11 @@ class MigrateAlbumStorageHandlerTest extends TestCase
         $this->assertSame('target', json_decode($this->failureEntry()['context'], true)['side']);
     }
 
-    private function assertNothingIsLostMovingTo(int $twinId): void
+    private function assertNothingIsLostMovingTo(int $twinId, bool $createMedia = true): void
     {
-        $mediaId = $this->createMediaWithFiles();
+        $mediaId = $createMedia
+            ? $this->createMediaWithFiles()
+            : (int) $this->pdo->query('SELECT MAX(id) FROM gallery_media')->fetchColumn();
         $this->albumRepository->startMigration($this->albumId, $twinId);
 
         (new MigrateAlbumStorageHandler())->handle(['album_id' => $this->albumId], $this->buildContext());
@@ -452,7 +477,7 @@ class MigrateAlbumStorageHandlerTest extends TestCase
         $mediaId = $this->createMediaWithFiles();
         $this->startMigration();
 
-        $failingFactory = $this->factoryFailingOnNthDestinationPut(2);
+        $failingFactory = $this->factoryFailingOnNthDestinationPut(3);
         (new MigrateAlbumStorageHandler($failingFactory))->handle(['album_id' => $this->albumId], $this->buildContext());
         $this->assertSame(Album::MIGRATION_FAILED, $this->albumRepository->findById($this->albumId)->migrationStatus);
 
