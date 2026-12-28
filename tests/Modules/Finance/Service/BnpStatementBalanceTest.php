@@ -130,11 +130,21 @@ final class BnpStatementBalanceTest extends TestCase
         $this->assertBalances(['2026-10-09' => null, '2026-10-10' => 1120.0, '2026-11-10' => 1100.0]);
     }
 
-    /** The other movements of the typed balance's own day are part of it. */
+    /**
+     * The other movements of the typed balance's own day are part of it, once
+     * the balance is typed again: without it the file is refused (issue #2147).
+     */
     public function testOlderLinesOfTheTypedBalancesOwnDayDoNotMoveIt(): void
     {
         $this->import(self::RECENT, self::BALANCE_AFTER_RECENT);
-        $this->import([...self::OLD, ['9', '10/11/2026', '-5,00']], null);
+        $late = [...self::OLD, ['9', '10/11/2026', '-5,00']];
+        try {
+            $this->import($late, null);
+            $this->fail('New lines of the reference day need the balance.');
+        } catch (StatementImportRefused $e) {
+            $this->assertSame(StatementImportRefused::REASON_BALANCE_REQUIRED_FOR_LATE_LINES, $e->reason);
+        }
+        $this->import($late, self::BALANCE_AFTER_RECENT);
 
         $this->assertSame(1100.0, $this->balanceAt('2026-12-26'));
     }

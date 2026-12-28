@@ -43,6 +43,12 @@ class StatementImportRefused extends FinanceException
     /** A balance typed by hand where the file states its own, covers several accounts, or the account has one. */
     public const REASON_UNEXPECTED_BALANCE = 'unexpected_balance';
 
+    /**
+     * A new line dated on or before the account's latest reference balance, in
+     * a file stating no balance and imported without a typed one (issue #2147).
+     */
+    public const REASON_BALANCE_REQUIRED_FOR_LATE_LINES = 'balance_required_for_late_lines';
+
     public const REASONS = [
         self::REASON_FORMAT_NOT_RECOGNIZED,
         self::REASON_INVALID_FILE,
@@ -51,6 +57,7 @@ class StatementImportRefused extends FinanceException
         self::REASON_DATE_MOVED_TOO_FAR_BACK,
         self::REASON_MISSING_OPENING_BALANCE,
         self::REASON_UNEXPECTED_BALANCE,
+        self::REASON_BALANCE_REQUIRED_FOR_LATE_LINES,
     ];
 
     public function __construct(string $message, public readonly string $reason, ?\Throwable $previous = null)

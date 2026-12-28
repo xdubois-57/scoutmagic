@@ -40,6 +40,16 @@ class BalanceCheckpointRepositoryTest extends TestCase
         $this->assertTrue($this->repository->hasAnyForAccount($this->accountId));
     }
 
+    public function testLatestDateIsNullWithoutACheckpointThenTheNewestDateWhateverItsSource(): void
+    {
+        $this->assertNull($this->repository->latestDate($this->accountId));
+
+        $this->repository->create($this->accountId, '2026-11-01', 1500.0, BalanceCheckpoint::SOURCE_MANUAL);
+        $this->repository->create($this->accountId, '2026-09-01', 500.0, BalanceCheckpoint::SOURCE_IMPORT);
+
+        $this->assertSame('2026-11-01', $this->repository->latestDate($this->accountId));
+    }
+
     public function testFindClosestBeforeReturnsMostRecentAtOrBeforeDate(): void
     {
         $this->repository->create($this->accountId, '2026-09-01', 500.0, BalanceCheckpoint::SOURCE_IMPORT);
