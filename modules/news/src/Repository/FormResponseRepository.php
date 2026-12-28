@@ -86,6 +86,16 @@ class FormResponseRepository
         return (int) $stmt->fetchColumn();
     }
 
+    /** The response this dialog already recorded, if it did (issue #2201). */
+    public function findByManualToken(int $formId, string $token): ?FormResponse
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM news_form_responses WHERE form_id = ? AND manual_token = ?');
+        $stmt->execute([$formId, $token]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return $row !== false ? $this->hydrate($row) : null;
+    }
+
     public function findByAccountAndForm(int $formId, int $userAccountId): ?FormResponse
     {
         $stmt = $this->pdo->prepare('SELECT * FROM news_form_responses WHERE form_id = ? AND user_account_id = ? '
@@ -138,12 +148,13 @@ class FormResponseRepository
         string $contactEmail,
         array $values,
         ?string $structuredCommunication,
-        ?int $receivableId
+        ?int $receivableId,
+        ?string $manualToken = null
     ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO news_form_responses (form_id, user_account_id, member_year_id, contact_email, '
-                . 'contact_email_blind_index, structured_communication, receivable_id, submitted_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+                . 'contact_email_blind_index, structured_communication, receivable_id, submitted_at, manual_token)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $formId, $userAccountId, $memberYearId,
@@ -155,7 +166,7 @@ class FormResponseRepository
                 EncryptionService::normalizeEmailForIndex($contactEmail),
                 'news_contact_email'
             ),
-            $structuredCommunication, $receivableId, date('Y-m-d H:i:s'),
+            $structuredCommunication, $receivableId, date('Y-m-d H:i:s'), $manualToken,
         ]);
         $responseId = (int) $this->pdo->lastInsertId();
 
@@ -711,7 +722,8 @@ class FormResponseRepository
             ticketUsedAt: ($row['ticket_used_at'] ?? null) !== null ? (string) $row['ticket_used_at'] : null,
             invalidQuantityFlaggedAt: ($row['invalid_quantity_flagged_at'] ?? null) !== null
                 ? (string) $row['invalid_quantity_flagged_at']
-                : null
+                : null,
+            addedManually: ($row['manual_token'] ?? null) !== null
         );
     }
 }

@@ -33,6 +33,21 @@ final class ImposedCommunication
     ) {
     }
 
+    /**
+     * What a choice made on this list is worth only as long as the list is
+     * the same: {@see ImposedReceivable}. No secret.
+     */
+    public function fingerprint(): string
+    {
+        return hash('sha256', (string) json_encode([
+            $this->communication,
+            array_map(
+                static fn (CarryingMovement $m): array => [$m->transactionId, $m->state, $m->availableCents],
+                $this->movements
+            ),
+        ]));
+    }
+
     public function isFree(): bool
     {
         return $this->status === self::STATUS_FREE;

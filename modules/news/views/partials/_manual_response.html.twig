@@ -1,0 +1,89 @@
+{#
+  The content of « Ajouter une réponse » (issue #2201), read by
+  public/assets/js/news-manual-response.js when the dialog opens and again
+  when the respondent's account changes. Controller\ManualResponseController::
+  fields() says what is in scope. The fields are those of the online form.
+#}
+<input type="hidden" name="token" value="{{ token }}">
+
+{% if identified %}
+    {% include 'partials/search_picker.html.twig' with {
+        picker_id: 'manual-response-account',
+        search_url: '/news/' ~ article_id ~ '/form/responses/manual/accounts',
+        field_name: 'account_id',
+        label: 'Compte du répondant',
+        selected: account ? [account] : [],
+        placeholder: 'Nom ou adresse e-mail…',
+        empty_label: 'Aucun compte ne correspond.',
+        help: 'Formulaire réservé aux personnes connectées : la réponse est rattachée à ce compte'
+            ~ (asks_member ? '.' : ', qui répond selon la limite du formulaire.'),
+        required: true,
+    } only %}
+    {% if asks_member %}
+        <div class="mb-3">
+            <label class="form-label" for="manual-response-member">Membre concerné <span class="text-danger">*</span></label>
+            <select class="form-select" id="manual-response-member" name="member_year_id" required>
+                <option value="">Choisissez…</option>
+                {% for member_year_id, option in member_options %}
+                    <option value="{{ member_year_id }}">{{ option.label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+    {% endif %}
+{% else %}
+    <div class="mb-3">
+        <label class="form-label" for="manual-response-email">Adresse e-mail du répondant <span class="text-danger">*</span></label>
+        <input type="email" class="form-control" id="manual-response-email" name="contact_email" required>
+    </div>
+{% endif %}
+
+{% if show_fields %}
+<div data-manual-ready>
+    {% for row in fields %}
+        {% include '@news/partials/_field.html.twig' with {
+            field: row.field,
+            options: row.options,
+            remaining_capacity: row.remaining_capacity,
+            value: '',
+        } only %}
+    {% endfor %}
+
+    {% if takes_payment %}
+        <div class="border rounded p-3 mb-3" data-manual-payment hidden>
+            <div class="d-flex justify-content-between flex-wrap gap-2 mb-2">
+                <h3 class="h6 mb-0">Paiement</h3>
+                <strong>Total : <span data-manual-total></span></strong>
+            </div>
+            <div class="form-check">
+                <input class="form-check-input" type="radio" name="communication_mode" id="manual-response-generate" value="generate" checked>
+                <label class="form-check-label" for="manual-response-generate">Générer une communication structurée</label>
+            </div>
+            {% if can_impose %}
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="radio" name="communication_mode" id="manual-response-own" value="own">
+                    <label class="form-check-label" for="manual-response-own">Utiliser une communication déjà donnée à la famille</label>
+                </div>
+                <div data-manual-own hidden>
+                    <label class="form-label small mb-1" for="manual-response-communication">Communication structurée</label>
+                    <div class="d-flex gap-2 flex-wrap align-items-start">
+                        <input type="text" class="form-control font-monospace w-auto flex-grow-1" id="manual-response-communication" name="communication"
+                               placeholder="+++123/4567/89002+++" autocomplete="off" aria-describedby="manual-response-communication-state">
+                        <button type="button" class="btn btn-outline-secondary" data-manual-check>Vérifier</button>
+                    </div>
+                    <div id="manual-response-communication-state" aria-live="polite" class="mt-2" data-manual-state></div>
+                </div>
+            {% endif %}
+        </div>
+    {% else %}
+        <p class="text-body-secondary small">Formulaire gratuit : aucune demande de paiement, aucune communication.</p>
+    {% endif %}
+
+    <div>
+        <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="manual-response-mail" name="send_confirmation" value="1" aria-describedby="manual-response-mail-help">
+            <label class="form-check-label" for="manual-response-mail">Envoyer un e-mail de confirmation au répondant</label>
+        </div>
+        <p class="form-text mb-0" id="manual-response-mail-help">Décochée : rien ne part.{% if issues_ticket %} Le billet est tout de même créé, et visible dans la gestion des réponses.{% endif %}</p>
+    </div>
+</div>
+{% endif %}

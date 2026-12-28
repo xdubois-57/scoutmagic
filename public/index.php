@@ -10123,6 +10123,7 @@ $frontController->registerController(
 $financeStructuredCommunicationForOthers = null;
 $financeExpectedReceivableForOthers = null;
 $financeSepaQrCodeForOthers = null;
+$financeImposedCommunicationForOthers = null;
 $financeStatementStatusForOthers = null;
 $financeAccountForOthers = null;
 $financeMovementNoteImportForOthers = null;
@@ -10635,6 +10636,14 @@ if ($isEnabled('finance')) {
         // The payment QR address of a news reminder (issue #1630): the
         // same derived token as finance's own campaign reminders.
         new \Modules\Finance\Service\ReceivableQrTokenService($encryptionService)
+    );
+    $financeImposedCommunicationForOthers = new \Modules\Finance\Service\ImposedCommunicationService(
+        $financeExpectedReceivableRepo,
+        $financeTransactionRepo,
+        $financeAccountRepo,
+        $financeAllocationService,
+        $financeExpectedReceivableForOthers,
+        $financeJournal
     );
     $financeSepaQrCodeForOthers = new \Modules\Finance\Service\SepaQrCodeService();
     $financeMovementNoteImportForOthers = new \Modules\Finance\Service\MovementNoteImportService(
@@ -11304,7 +11313,8 @@ if ($isEnabled('news')) {
         $newsFieldRepo,
         // Who the Desk ids of a « Membres » answer designate now, aliases
         // of a merge included (#1381).
-        new \Modules\News\Service\MemberAnswerResolver($memberRepo, $memberYearRepo, $sectionService)
+        new \Modules\News\Service\MemberAnswerResolver($memberRepo, $memberYearRepo, $sectionService),
+        $financeImposedCommunicationForOthers
     );
 
     // One-shot reprise of `news_form_fields.capacity_used` for the
@@ -11547,6 +11557,20 @@ if ($isEnabled('news')) {
             $financeStatementStatusForOthers,
             $newsTicketQrTokenService,
             $financeAccountForOthers
+        )
+    );
+    $frontController->registerController(
+        \Modules\News\Controller\ManualResponseController::class,
+        new \Modules\News\Controller\ManualResponseController(
+            $twig,
+            $newsArticleService,
+            $newsFormService,
+            $newsResponseService,
+            $scoutYearService,
+            $userAccountRepo,
+            $journalService,
+            $financeImposedCommunicationForOthers,
+            $financeExpectedReceivableForOthers
         )
     );
 

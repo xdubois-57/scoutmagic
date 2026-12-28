@@ -67,6 +67,36 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         int $categoryId,
         ?int $memberId = null
     ): int {
+        $id = $this->createUnreconciled(
+            $sourceModule,
+            $sourceReferenceId,
+            $accountId,
+            $amountCents,
+            $communication,
+            $label,
+            $categoryId,
+            $memberId
+        );
+        $this->reconcile($id);
+
+        return $id;
+    }
+
+    /**
+     * createReceivable() without its automatic pass — for
+     * ImposedCommunicationService, which records what a person decided of
+     * the movements first, then calls reconcile().
+     */
+    public function createUnreconciled(
+        string $sourceModule,
+        int $sourceReferenceId,
+        int $accountId,
+        int $amountCents,
+        string $communication,
+        ?string $label,
+        int $categoryId,
+        ?int $memberId = null
+    ): int {
         // Every receivable says where its payments are booked (issue #838):
         // a movement allocated to it takes this category, before any rule
         // or the AI is asked. An active category only — an archived one
@@ -91,7 +121,7 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
             );
         }
 
-        $id = $this->repository->create(
+        return $this->repository->create(
             $sourceModule,
             $sourceReferenceId,
             $accountId,
@@ -101,7 +131,10 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
             $memberId,
             $category->id
         );
+    }
 
+    public function reconcile(int $id): void
+    {
         // The payment can predate the receivable — a rental's security
         // deposit routinely arrives before the booking is confirmed — and
         // the status has to be right the first time somebody asks, not at
@@ -110,8 +143,6 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         if ($receivable !== null) {
             $this->allocations->reconcileReceivable($receivable);
         }
-
-        return $id;
     }
 
     /**

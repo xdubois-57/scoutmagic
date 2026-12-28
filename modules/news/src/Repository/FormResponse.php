@@ -37,7 +37,9 @@ final class FormResponse
          * quantity stored in this response, or null. The next save clears
          * it: the answers it accepts are clean.
          */
-        public readonly ?string $invalidQuantityFlaggedAt = null
+        public readonly ?string $invalidQuantityFlaggedAt = null,
+        /** Entered by a superadmin in the respondent's name (issue #2201). */
+        public readonly bool $addedManually = false
     ) {
     }
 

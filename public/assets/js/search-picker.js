@@ -373,7 +373,19 @@
         });
     }
 
-    document.querySelectorAll('[data-search-picker]').forEach(function (picker) {
-        wire(/** @type {HTMLElement} */ (picker));
-    });
+    /**
+     * Wires every picker under `root`. Public for a script that inserts one
+     * after the page has loaded (news-manual-response.js), and only for it:
+     * a picker is wired once.
+     *
+     * @param {ParentNode} root
+     */
+    function wireAll(root) {
+        root.querySelectorAll('[data-search-picker]').forEach(function (picker) {
+            wire(/** @type {HTMLElement} */ (picker));
+        });
+    }
+
+    wireAll(document);
+    window.ScoutMagicSearchPicker = { wireAll: wireAll };
 })();

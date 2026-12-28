@@ -485,6 +485,10 @@ class FormController extends AbstractController
                 ? $this->statementStatus?->lastStatementImportedAt($form->financeAccountId)
                 : null,
             'finance_available' => $this->expectedReceivable !== null,
+            // A superadmin only, on any form but one of the former site's
+            // (issue #2201); ManualResponseController refuses the others.
+            'can_add_manually' => $role->hasAccess(Role::SUPERADMIN) && !$article->isImported()
+                && $this->articleService->isLive($article),
             // The nav rail's last tab, pushed to the far end because it
             // leaves the module — null hides it (FormService::
             // receivablesLinkFor()). It used to be a button in this
