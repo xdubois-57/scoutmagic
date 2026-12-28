@@ -1590,6 +1590,36 @@ CREATE TABLE short_urls (
     CONSTRAINT fk_su_created_by FOREIGN KEY (created_by) REFERENCES user_accounts(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Configuration > Redirections d'URL (Core\Url\Redirect): an old address
+-- of this site, and the page of this site it leads to. Consulted only when
+-- no route answers.
+--
+-- `source_hash` is the SHA-256 of `source_path`: an exact, short index
+-- whatever this table's collation thinks of case and accents.
+-- `required_params` is a JSON object of the parameters the old address must
+-- carry, sorted by name; with its own hash it makes the same rule twice
+-- impossible. Two rules that merely overlap are refused by
+-- RedirectRuleService, and answer nothing if they exist anyway.
+--
+-- `use_count` and `last_used_on` say when an old link is no longer
+-- followed. The day, never the time, and nothing about the visitor. The
+-- addresses and parameters are typed by a superadmin and may name somebody
+-- (docs/privacy/inventory.md).
+CREATE TABLE url_redirects (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    source_path VARCHAR(500) NOT NULL,
+    source_hash CHAR(64) NOT NULL,
+    required_params TEXT NOT NULL,
+    params_hash CHAR(64) NOT NULL,
+    destination VARCHAR(1000) NOT NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    use_count INT UNSIGNED NOT NULL DEFAULT 0,
+    last_used_on DATE NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NULL,
+    UNIQUE INDEX uq_url_redirects_rule (source_hash, params_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Core\Security\HumanCheck: generic anti-bot protection for a public form
 -- submitted by a non-identified session (ARCHITECTURE.md §8) — the third
 -- barrier's per-IP sliding-window counter. Short-lived rows only, purged
