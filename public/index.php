@@ -11753,7 +11753,11 @@ if ($isEnabled('gallery')) {
     $galleryDelegatedRenditionServer = new \Modules\Gallery\Service\DelegatedRenditionService(
         $galleryAlbumRepo,
         $galleryMediaRepo,
-        new \Modules\Gallery\Service\DelegatedMediaDelivery($galleryLocationService, $storageBackendFactory)
+        new \Modules\Gallery\Service\DelegatedMediaDelivery(
+            $galleryLocationService,
+            $storageBackendFactory,
+            $storagePath . '/temp'
+        )
     );
 
     $frontController->registerController(

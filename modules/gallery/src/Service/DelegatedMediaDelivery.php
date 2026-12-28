@@ -34,8 +34,12 @@ class DelegatedMediaDelivery
     public function __construct(
         private GalleryLocationService $galleryLocationService,
         private StorageBackendFactory $storageBackendFactory,
-        /** Where a media read from elsewhere is spooled: `storage/temp` when wired (#2148). */
-        private ?string $temporaryDirectory = null
+        /**
+         * Where a media read from elsewhere is spooled: `storage/temp`, the
+         * same for both callers (#2148). Required, so a caller that forgets
+         * it fails PHPStan instead of falling back to the system directory.
+         */
+        private string $temporaryDirectory
     ) {
     }
 
@@ -95,7 +99,7 @@ class DelegatedMediaDelivery
         $file = $localPath ?? MediaSpool::toTemporaryFile(
             $backend,
             $path,
-            $this->temporaryDirectory ?? sys_get_temp_dir()
+            $this->temporaryDirectory
         );
         if ($file === null || !is_file($file)) {
             return new Response('Not Found', 404);
