@@ -414,6 +414,47 @@ class FullResetHandlerTest extends TestCase
         $this->assertSame('copy_not_usable', $this->journalContext('full_reset_aborted', 'error')['reason']);
     }
 
+    /** The copy cannot take its name: the export beside it must not outlive the attempt. */
+    public function testACopyThatCannotBeRenamedLeavesNoExportInClear(): void
+    {
+        $this->seedAnAccount();
+        $service = new class (
+            $this->context->connection,
+            $this->storagePath,
+            $this->basePath
+        ) extends BackupService {
+            public function __construct(
+                Connection $connection,
+                private readonly string $storage,
+                string $basePath
+            ) {
+                parent::__construct($connection, $storage, $basePath);
+            }
+
+            public function supportsZipEncryption(): bool
+            {
+                return true;
+            }
+
+            public function createPortableBackup(
+                string $passphrase,
+                PortableArchiveHints $hints,
+                ?string $installationId
+            ): array {
+                $dir = $this->storage . '/maintenance';
+                @mkdir($dir, 0755, true);
+                file_put_contents($dir . '/database_left.sql', '-- dump in clear');
+
+                return ['zipPath' => $dir . '/gone.zip', 'dbDumpPath' => $dir . '/database_left.sql'];
+            }
+        };
+
+        $this->handleExpectingTheFailureToReachTheScheduler(new FullResetHandler($service));
+
+        $this->assertNothingWasErased();
+        $this->assertFileDoesNotExist($this->storagePath . '/maintenance/database_left.sql');
+    }
+
     /** A link inside storage/ is another name for the same copy, not another file. */
     public function testALinkToTheCopysFolderDoesNotCostTheCopy(): void
     {

@@ -225,6 +225,7 @@ class FullResetHandler implements TaskHandlerInterface
     ): ?string {
         $step = self::STEP_CONFIRM;
         $archive = null;
+        $dump = null;
         try {
             if (!$backupService->supportsZipEncryption()) {
                 // Asked here too: the host may have changed between the
@@ -262,6 +263,7 @@ class FullResetHandler implements TaskHandlerInterface
                 is_string($origin) && $origin !== '' ? $origin : null
             );
             $archive = $result['zipPath'];
+            $dump = $result['dbDumpPath'];
             $named = dirname($archive) . '/' . self::COPY_PREFIX . basename($archive);
             if (!@rename($archive, $named)) {
                 throw new BackupException('La copie de sécurité n\'a pas pu être enregistrée.');
@@ -271,10 +273,10 @@ class FullResetHandler implements TaskHandlerInterface
             $step = self::STEP_CHECK;
             // The archive holds the database; its export in clear does not
             // stay behind.
-            if (is_file($result['dbDumpPath']) && !@unlink($result['dbDumpPath'])) {
+            if (is_file($dump) && !@unlink($dump)) {
                 throw new BackupException(
-                    'L\'export de la base de données en clair n\'a pas pu être supprimé — vérifiez les droits sur '
-                    . 'storage/maintenance/.'
+                    'L\'export de la base de données en clair n\'a pas pu être supprimé — vérifiez que '
+                    . 'le site peut écrire dans son dossier de stockage.'
                 );
             }
             $this->assertCopyCanBeRestored($archive, $password);
@@ -283,6 +285,9 @@ class FullResetHandler implements TaskHandlerInterface
         } catch (\Throwable $e) {
             if ($archive !== null) {
                 @unlink($archive);
+            }
+            if ($dump !== null) {
+                @unlink($dump);
             }
             $this->journalAborted($context, $payload, $step, $e);
 
