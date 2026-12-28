@@ -27,9 +27,18 @@ Chaque nombre distingue deux natures :
 
 Les tuiles du haut donnent l'effectif projeté, la variation par
 rapport à cette année, les départs annoncés, les fins de parcours et
-les entrées. Le tableau des places restantes par année de parcours
-affiche les mêmes niveaux que la page publique des inscriptions —
-c'est une seule et même source.
+les entrées.
+
+## Effectifs par année du parcours
+
+Une ligne par année de chaque branche, avec l'année de naissance
+habituelle. La barre montre l'effectif projeté, demandes acceptées
+comprises ; le trait vertical marque la capacité maximale réglée dans
+Inscriptions. Toutes les barres sont à la même échelle : on les compare
+d'un coup d'œil, et une barre qui dépasse le trait signale trop de
+monde. À droite, l'effectif sur le maximum, les places libres ou le
+dépassement, et le même statut que sur la page publique des
+inscriptions.
 
 ## La carte « Non attribués »
 

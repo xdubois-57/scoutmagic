@@ -38,19 +38,17 @@
             ],
         } only %}
 
-        {# Places restantes par année du parcours — same bar-row style as
-           the Statistiques page (modules/member_stats/views/index.html.twig):
-           fixed year label left, proportional colored bar with the count
-           inside, fixed-width detail right. One capacity/remaining number
-           per (branche, année) slot — Service\SlotService::
-           capacityBreakdownForYear(), the exact same source the Inscriptions
-           config page's own capacity table reads, never a second
-           computation. #}
+        {# Headcount and capacity per year of the journey (#2155). One row per
+           (branch, year) slot, all drawn on the same scale: the bar is the
+           people holding a place (`occupied`), the mark the configured
+           capacity. Both come from Service\SlotService::
+           capacityBreakdownForYear(), the source the Inscriptions config
+           page reads — never a second computation. #}
         <div class="card mb-4">
             <div class="card-body">
-                <h2 class="h5 mb-1">Places restantes par année du parcours scout</h2>
+                <h2 class="h5 mb-1">Effectifs prévisionnels par année du parcours scout</h2>
                 <p class="small text-body-secondary mb-3">
-                    Capacité configurée moins l'effectif projeté (certain + prévisionnel) pour {{ target_year_label }} —
+                    {{ target_year_label }} · Effectif certain + prévisionnel, demandes acceptées comprises —
                     mêmes chiffres que la page <a href="/config/inscriptions">Inscriptions</a>.
                 </p>
                 {% if capacity_by_branch|length == 0 %}
@@ -59,6 +57,28 @@
                         compact: true,
                     } only %}
                 {% else %}
+                    <p class="small d-flex flex-wrap align-items-center gap-3 mb-3">
+                        <span class="d-inline-flex align-items-center gap-2">
+                            <span class="capacity-legend-bar" aria-hidden="true"></span> Effectif projeté
+                        </span>
+                        <span class="d-inline-flex align-items-center gap-2">
+                            <span class="capacity-legend-mark" aria-hidden="true"></span> Capacité maximale
+                        </span>
+                    </p>
+
+                    <div class="capacity-row capacity-head small text-body-secondary border-bottom pb-1 mb-2"
+                         aria-hidden="true">
+                        <span class="capacity-year">Année · naissance</span>
+                        <span class="capacity-bar capacity-ticks">
+                            {% for tick in capacity_scale.ticks %}
+                                <span style="left: {{ tick / capacity_scale.max * 100 }}%;">{{ tick }}</span>
+                            {% endfor %}
+                        </span>
+                        <span class="capacity-count">Effectif / max.</span>
+                        <span class="capacity-places">Places</span>
+                        <span class="capacity-status">Statut</span>
+                    </div>
+
                     {% for branch in capacity_by_branch %}
                         <section class="mb-3">
                             <div class="d-flex align-items-center gap-2 mb-2">
@@ -66,18 +86,38 @@
                                       style="width: 0.9rem; height: 0.9rem; background-color: {{ branch.color }};"></span>
                                 <h3 class="h6 mb-0">{{ branch.label }}</h3>
                             </div>
-                            <div class="d-flex flex-column gap-2">
+                            <ul class="list-unstyled d-flex flex-column gap-2 mb-0">
                                 {% for row in branch.rows %}
-                                    {% set width = row.capacity > 0 ? (max(row.remaining, 0) / row.capacity * 100) : 0 %}
-                                    <div class="d-flex align-items-center gap-2">
-                                        <span class="small text-body flex-shrink-0 text-nowrap" style="width: 4.75rem;">{{ row.year_in_branch }}e année</span>
-                                        <span class="flex-grow-1" style="min-width: 0;">
-                                            <span class="d-flex align-items-center justify-content-end text-white fw-semibold small rounded-end"
-                                                  style="width: {{ width }}%; min-width: 2.25rem; height: 30px; padding-right: 0.5rem; background-color: {{ branch.color }};">
-                                                {{ row.remaining ?? '—' }}
+                                    <li class="capacity-row">
+                                        <span class="capacity-year small text-nowrap">
+                                            {{ row.year_in_branch == 1 ? '1re' : row.year_in_branch ~ 'e' }}
+                                            <span class="text-body-secondary">
+                                                <span class="visually-hidden">année, nés en </span>{{ row.birth_year }}
                                             </span>
                                         </span>
-                                        <span class="text-nowrap flex-shrink-0" style="width: 6.5rem;">
+                                        <span class="capacity-bar capacity-track" aria-hidden="true">
+                                            <span class="capacity-fill"
+                                                  style="width: {{ row.occupied / capacity_scale.max * 100 }}%; background-color: {{ branch.color }};"></span>
+                                            {% if row.capacity is not null %}
+                                                <span class="capacity-mark"
+                                                      style="left: {{ row.capacity / capacity_scale.max * 100 }}%;"></span>
+                                            {% endif %}
+                                        </span>
+                                        <span class="capacity-count text-nowrap">
+                                            <span class="visually-hidden">Effectif </span><span class="fw-semibold">{{ row.occupied }}</span>
+                                            <span class="text-body-secondary">/
+                                                <span class="visually-hidden">maximum </span>{{ row.capacity ?? '—' }}</span>
+                                        </span>
+                                        <span class="capacity-places small text-nowrap">
+                                            {% if row.remaining is null %}
+                                                <span class="text-body-secondary">Sans limite</span>
+                                            {% elseif row.remaining < 0 %}
+                                                <span class="text-danger">+{{ -row.remaining }} au-delà</span>
+                                            {% else %}
+                                                <span class="text-body-secondary">{{ row.remaining }} libre{{ row.remaining > 1 ? 's' }}</span>
+                                            {% endif %}
+                                        </span>
+                                        <span class="capacity-status">
                                             {% if row.level == 'yes' %}
                                                 <span class="badge text-bg-success">Disponible</span>
                                             {% elseif row.level == 'maybe' %}
@@ -86,9 +126,9 @@
                                                 <span class="badge text-bg-danger">Complet</span>
                                             {% endif %}
                                         </span>
-                                    </div>
+                                    </li>
                                 {% endfor %}
-                            </div>
+                            </ul>
                         </section>
                     {% endfor %}
                 {% endif %}
