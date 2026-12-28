@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Registration\Repository;
 
+use Core\Database\AdvisoryLock;
 use Core\Database\ConstraintViolation;
 use Core\Security\EncryptionService;
 use Modules\Registration\Repository\FriendWish;
@@ -283,6 +284,76 @@ class ReenrollmentRepositoryOnMysqlTest extends TestCase
             $this->assertGreaterThanOrEqual($before->getTimestamp(), $answeredAt->getTimestamp(), $decision);
             $this->assertLessThanOrEqual($after->getTimestamp(), $answeredAt->getTimestamp(), $decision);
         }
+    }
+
+    /**
+     * Two guardians submit every child at once (#2153). Inside the one
+     * transaction, an earlier read has fixed what can be seen, so the
+     * other's row refuses the INSERT and stays invisible to the recovery:
+     * only starting the whole transaction over gets through.
+     */
+    public function testASubmissionCrossingAnothersIsStartedOver(): void
+    {
+        $other = self::productionEngineConnection(
+            (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn()
+        )->getPdo();
+        $attempts = 0;
+
+        $this->repository->transactionally(function () use ($other, &$attempts): void {
+            $attempts++;
+            $this->saveDecision($this->memberId, ReenrollmentAnswer::DECISION_LEAVING);
+            if ($attempts === 1) {
+                $other->prepare(
+                    'INSERT INTO registration_reenrollments (member_id, scout_year_id, decision, answered_at) '
+                        . 'VALUES (?, ?, ?, ?)'
+                )->execute([$this->friendId, $this->yearId, 'staying', '2026-09-01 10:00:00']);
+            }
+            $this->saveDecision($this->friendId, ReenrollmentAnswer::DECISION_LEAVING);
+        });
+
+        $this->assertSame(2, $attempts);
+        $this->assertSame(2, $this->countRows('registration_reenrollments'));
+        $this->assertSame(
+            ReenrollmentAnswer::DECISION_LEAVING,
+            $this->repository->findAnswer($this->friendId, $this->yearId)?->decision
+        );
+    }
+
+    /**
+     * The check for a conflict and the write happen under one lock per child:
+     * while another connection holds it, nothing is run at all.
+     */
+    public function testAnotherSubmissionForTheSameChildIsKeptOut(): void
+    {
+        $other = self::productionEngineConnection(
+            (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn()
+        )->getPdo();
+        $name = ReenrollmentRepository::ANSWER_LOCK_PREFIX . $this->memberId;
+        $this->assertTrue(AdvisoryLock::acquire($other, $name));
+        $ran = false;
+        $work = function () use (&$ran): \stdClass {
+            $ran = true;
+
+            return new \stdClass();
+        };
+
+        $this->assertNull($this->repository->withAnswersLocked([$this->friendId, $this->memberId], $work));
+        $this->assertFalse($ran);
+        // The lock it did get was given back.
+        $friend = ReenrollmentRepository::ANSWER_LOCK_PREFIX . $this->friendId;
+        $this->assertTrue(AdvisoryLock::acquire($other, $friend));
+        AdvisoryLock::release($other, $friend);
+
+        AdvisoryLock::release($other, $name);
+        $this->assertNotNull($this->repository->withAnswersLocked([$this->memberId], $work));
+        $this->assertTrue($ran);
+        $this->assertTrue(AdvisoryLock::acquire($other, $name), 'released afterwards');
+        AdvisoryLock::release($other, $name);
+    }
+
+    private function saveDecision(int $memberId, string $decision): void
+    {
+        $this->repository->saveAnswer($memberId, $this->yearId, $decision, null, null, null, []);
     }
 
     private function saveWithOneWish(string $matchState, ?int $matchedMemberId): int

@@ -14135,7 +14135,10 @@ if ($isEnabled('registration')) {
         new \Modules\Registration\Controller\ReenrollmentController(
             $twig,
             $registrationReenrollmentForm,
-            $registrationReenrollmentService,
+            new \Modules\Registration\Service\ReenrollmentSubmissionService(
+                $registrationReenrollmentForm,
+                $registrationReenrollmentService
+            ),
             $scoutYearResolver,
             $scoutYearService,
             $registrationReenrollmentCampaign

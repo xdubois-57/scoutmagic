@@ -56,6 +56,9 @@ class ReenrollmentService
 
     private const DEFAULT_FRIEND_WISH_LIMIT = 3;
 
+    /** @var list<array{ReenrollmentAnswer, int, ?int}>|null set while together() runs */
+    private ?array $pendingDepartures = null;
+
     public function __construct(
         private ReenrollmentRepository $repository,
         private SettingService $settingService,
@@ -184,11 +187,54 @@ class ReenrollmentService
         // callers: an answer recorded without its consequence would be a
         // family telling the site their child is leaving and the site
         // going on projecting them into next year.
+        if ($this->pendingDepartures !== null) {
+            $this->pendingDepartures[] = [$saved, $currentScoutYearId, $answeredByUserAccountId];
+
+            return $saved;
+        }
         $this->departureLink->apply($saved, $currentScoutYearId, $answeredByUserAccountId);
 
         $reloaded = $this->repository->findAnswer($memberId, $targetScoutYearId);
 
         return $reloaded ?? $saved;
+    }
+
+    /**
+     * @see ReenrollmentRepository::withAnswersLocked()
+     * @template T of object
+     * @param list<int> $memberIds
+     * @param callable(): T $work
+     * @return T|null
+     */
+    public function exclusively(array $memberIds, callable $work): ?object
+    {
+        return $this->repository->withAnswersLocked($memberIds, $work);
+    }
+
+    /**
+     * Run several recordAnswer() calls as one: a family's whole submission
+     * is written or none of it is (#2153).
+     *
+     * The « Départs » boxes follow after the commit: inside the transaction
+     * they would be read as they stood when it began, and a mark the staff
+     * made meanwhile would be taken for the automation's own.
+     *
+     * @param callable(): void $work run again from the start if a
+     *        concurrent answer for one of the children got in first
+     */
+    public function together(callable $work): void
+    {
+        try {
+            $this->repository->transactionally(function () use ($work): void {
+                $this->pendingDepartures = [];
+                $work();
+            });
+            foreach ($this->pendingDepartures ?? [] as [$answer, $publicYearId, $userAccountId]) {
+                $this->departureLink->apply($answer, $publicYearId, $userAccountId);
+            }
+        } finally {
+            $this->pendingDepartures = null;
+        }
     }
 
     public function findAnswer(int $memberId, int $targetScoutYearId): ?ReenrollmentAnswer

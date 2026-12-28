@@ -86,4 +86,13 @@ class E2eSharedAddressSiblingsTest extends TestCase
         }
         $this->assertStringNotContainsString('Meute E2E', $fixture['section']['name']);
     }
+
+    public function testAThirdSiblingIsAddedOnRequestOnly(): void
+    {
+        $fixture = \e2eSharedAddressSiblings('abc123', true);
+
+        $this->assertSame(['Hathi', 'Rikki', 'Raksha'], array_column($fixture['siblings'], 'first_name'));
+        $this->assertCount(3, array_unique(array_column($fixture['siblings'], 'desk_id')));
+        $this->assertCount(2, \e2eSharedAddressSiblings('abc123')['siblings']);
+    }
 }
