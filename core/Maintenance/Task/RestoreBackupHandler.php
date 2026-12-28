@@ -1869,6 +1869,9 @@ class RestoreBackupHandler implements TaskHandlerInterface
                 'Restauration interrompue',
                 self::INTERRUPTED_SENTENCE
             );
+        } catch (\Throwable) {
+            // Best effort, as every other notice of this recovery: losing
+            // it must not cost the whole pass.
         } finally {
             $inProgress->finish();
         }
