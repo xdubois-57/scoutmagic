@@ -10,6 +10,10 @@ namespace Modules\News\Controller;
 
 use Core\Config\ScoutYearService;
 use Core\Config\SettingService;
+use Core\Creation\CreationClaim;
+use Core\Creation\CreationGuard;
+use Core\Creation\CreationOwner;
+use Core\Creation\CreationToken;
 use Core\Scheduler\CronHealth;
 use Core\Exception\UserFacingMessage;
 use Core\File\FileRepository;
@@ -137,7 +141,8 @@ class NewsController extends AbstractController
          */
         private ?\Modules\News\Service\ArticleActionRegistry $articleActions = null,
         /** « Dupliquer » (issue #1775). Null: the route answers 404. */
-        private ?ArticleDuplicator $articleDuplicator = null
+        private ?ArticleDuplicator $articleDuplicator = null,
+        private CreationGuard $creations = new CreationGuard()
     ) {
     }
 
@@ -374,19 +379,48 @@ class NewsController extends AbstractController
             return $guard;
         }
 
-        $accountId = (int) AuthSession::getUserAccountId();
-        $visibility = (string) $request->getBody('visibility', Article::VISIBILITY_PUBLIC);
+        $created = function (int $articleId) use ($request): Response {
+            if (self::asksToPublish($request)) {
+                FlashMessage::set('warning', 'Enregistrez d\'abord, puis publiez.');
+            }
 
-        // A creation only ever SAVES (issue #1357): the editor offers no
-        // « Publier » nor « Programmer… » before the first save, and a
-        // request that asks for one anyway — without JavaScript, or forged —
-        // gets its draft and the sentence below, never a publication.
-        // Nothing is judged about a time asked for: nothing is scheduled.
-        $prematureIntent = in_array(
+            return $this->redirect('/news/' . $articleId . '/gerer');
+        };
+
+        // A double tap is one article (#2144).
+        return $this->creations->once(
+            'news.article',
+            CreationOwner::account(AuthSession::getUserAccountId()),
+            $request->getBody(CreationToken::FIELD),
+            fn (CreationClaim $claim): Response => $this->createArticle($request, $claim, $created),
+            $created,
+            fn (): Response => $this->creationStillRunning('/news')
+        );
+    }
+
+    /**
+     * A creation only ever SAVES (issue #1357): the editor offers no
+     * « Publier » nor « Programmer… » before the first save, and a request
+     * that asks for one anyway — without JavaScript, or forged — gets its
+     * draft and a sentence, never a publication. Nothing is judged about a
+     * time asked for: nothing is scheduled.
+     */
+    private static function asksToPublish(Request $request): bool
+    {
+        return in_array(
             (string) $request->getBody('intent', self::INTENT_SAVE),
             [self::INTENT_PUBLISH, self::INTENT_SCHEDULE],
             true
         );
+    }
+
+    /**
+     * @param callable(int): Response $created
+     */
+    private function createArticle(Request $request, CreationClaim $claim, callable $created): Response
+    {
+        $accountId = (int) AuthSession::getUserAccountId();
+        $visibility = (string) $request->getBody('visibility', Article::VISIBILITY_PUBLIC);
 
         try {
             // Before anything is written: a refused field label must not
@@ -394,24 +428,36 @@ class NewsController extends AbstractController
             $this->formService->assertFieldLabels($this->extractFields($request));
             $imageFileId = $this->resolveUploadedImageFileId($request, $visibility, $accountId);
 
-            $article = $this->articleService->create(
-                (string) $request->getBody('title', ''),
-                $visibility,
-                (bool) $request->getBody('is_indexed', false),
-                $this->nullableString($request->getBody('seo_keywords')),
-                $this->nullableString($request->getBody('seo_stop_date')),
-                $accountId,
-                (string) $request->getBody('summary', ''),
-                $imageFileId
-            );
+            // The article and its form together or not at all: the form can
+            // still be refused (a price without a Finances category), and an
+            // article left behind by that refusal would be one of two once
+            // the page is corrected and sent again.
+            $article = $this->articleService->atomically(
+                function () use ($request, $visibility, $accountId, $imageFileId, $claim): Article {
+                    $article = $this->articleService->create(
+                        (string) $request->getBody('title', ''),
+                        $visibility,
+                        (bool) $request->getBody('is_indexed', false),
+                        $this->nullableString($request->getBody('seo_keywords')),
+                        $this->nullableString($request->getBody('seo_stop_date')),
+                        $accountId,
+                        (string) $request->getBody('summary', ''),
+                        $imageFileId
+                    );
 
-            // The form is no longer optional (usability review: "only the
-            // form, with by default a bloc de texte") — every article
-            // always gets one, saved together in this same POST.
-            $this->formService->save(
-                $article->id,
-                $this->extractFormSettings($request, $visibility),
-                $this->extractFields($request)
+                    // The form is no longer optional (usability review:
+                    // "only the form, with by default a bloc de texte") —
+                    // every article always gets one, saved together in this
+                    // same POST.
+                    $this->formService->save(
+                        $article->id,
+                        $this->extractFormSettings($request, $visibility),
+                        $this->extractFields($request)
+                    );
+                    $claim->created($article->id);
+
+                    return $article;
+                }
             );
         } catch (NewsException $e) {
             return $this->render(
@@ -429,11 +475,7 @@ class NewsController extends AbstractController
             $accountId
         );
 
-        if ($prematureIntent) {
-            FlashMessage::set('warning', 'Enregistrez d\'abord, puis publiez.');
-        }
-
-        return $this->redirect('/news/' . $article->id . '/gerer');
+        return $created($article->id);
     }
 
     /**

@@ -134,7 +134,8 @@ class RegistrationService
         ?int $desiredSectionId,
         array $siblingMemberIds,
         string $slotLabel,
-        bool $fromSignedInAccount = false
+        bool $fromSignedInAccount = false,
+        ?\Closure $onCreated = null
     ): int {
         $this->assertPreviousUnitIsNamedWhenClaimed($fields);
         $this->existingMemberGuard->assertNotAlreadyMember(
@@ -161,6 +162,11 @@ class RegistrationService
         );
         $requestId = $created['id'];
         $trackingToken = $created['tracking_token'];
+        // Told before the e-mails: once they may have left, a retry has to
+        // find the request rather than write to the family again (#2144).
+        if ($onCreated !== null) {
+            $onCreated($requestId);
+        }
 
         $this->journalService->log(
             'registration',

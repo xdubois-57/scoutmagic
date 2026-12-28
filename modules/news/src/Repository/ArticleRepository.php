@@ -26,6 +26,16 @@ class ArticleRepository
     }
 
     /**
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public function atomically(callable $work): mixed
+    {
+        return \Core\Database\TransactionScope::run($this->pdo, $work);
+    }
+
+    /**
      * « Is it online? », in SQL — the one spelling of it (issue #845),
      * the twin of Service\ArticleService::isLive(). Online means
      * published and dated now or earlier: an article programmed for later

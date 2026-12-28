@@ -82,8 +82,10 @@
             </p>
         </div>
 
-        <form method="post" action="/finance/campaigns" enctype="multipart/form-data" class="border rounded-3 p-3">
+        <form method="post" action="/finance/campaigns" enctype="multipart/form-data" class="border rounded-3 p-3"
+              data-submit-lock data-submit-lock-label="Création en cours…">
             {{ csrf_field()|raw }}
+            {{ creation_field()|raw }}
 
             <div class="row g-3">
                 <div class="col-12 col-md-6">
@@ -132,4 +134,8 @@
             </div>
         </form>
     {% endif %}
+{% endblock %}
+
+{% block scripts %}
+    <script src="{{ asset('/assets/js/form-submit-lock.js') }}" defer></script>
 {% endblock %}

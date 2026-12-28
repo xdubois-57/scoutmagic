@@ -7,9 +7,11 @@
             subtitle: board ? "Ces réglages s'appliquent tant que le board est ouvert." : 'Le lien et le QR code sont générés à la création.',
         } only %}
 
-        <form method="post" action="{{ board ? '/retro/' ~ board.id : '/retro' }}" class="card">
+        <form method="post" action="{{ board ? '/retro/' ~ board.id : '/retro' }}" class="card"
+              {% if not board %}data-submit-lock data-submit-lock-label="Création en cours…"{% endif %}>
             <div class="card-body d-flex flex-column gap-3">
                 {{ csrf_field()|raw }}
+                {% if not board %}{{ creation_field()|raw }}{% endif %}
 
                 <div>
                     {% include 'partials/form_field.html.twig' with {
@@ -207,4 +209,5 @@
 
 {% block scripts %}
     <script src="{{ asset('/assets/js/retro-config.js') }}" defer nonce="{{ csp_nonce }}"></script>
+    <script src="{{ asset('/assets/js/form-submit-lock.js') }}" defer></script>
 {% endblock %}

@@ -148,7 +148,12 @@ class AlbumService
          * Service does not (ARCHITECTURE.md, layering). Null keeps the
          * previous behaviour for a caller that has none.
          */
-        ?int $effectiveScoutYearId = null
+        ?int $effectiveScoutYearId = null,
+        /**
+         * Told the album's id as soon as it exists, before anything that
+         * can still fail and before the notification (Core\Creation, #2144).
+         */
+        ?\Closure $onCreated = null
     ): Album {
         $this->assertValidType($type);
         $this->assertTypeAllowed($type);
@@ -215,6 +220,9 @@ class AlbumService
             $locationId,
             $createdBy
         );
+        if ($onCreated !== null) {
+            $onCreated($id);
+        }
 
         if ($ogTags !== null) {
             $ogImageFileId = $this->cacheOgImage($id, $ogTags['image'], $createdBy);

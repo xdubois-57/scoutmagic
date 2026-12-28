@@ -9,6 +9,10 @@ declare(strict_types=1);
 namespace Modules\Gallery\Controller;
 
 use Core\Config\SettingService;
+use Core\Creation\CreationClaim;
+use Core\Creation\CreationGuard;
+use Core\Creation\CreationOwner;
+use Core\Creation\CreationToken;
 use Core\Http\Controller\AbstractController;
 use Core\Http\Request;
 use Core\Http\Response;
@@ -66,7 +70,8 @@ class GalleryChiefController extends AbstractController
          * (#1459). Trailing/nullable like the rest: without it the gestures
          * work and leave no line.
          */
-        private ?\Core\Journal\JournalService $journal = null
+        private ?\Core\Journal\JournalService $journal = null,
+        private CreationGuard $creations = new CreationGuard()
     ) {
     }
 
@@ -172,6 +177,24 @@ class GalleryChiefController extends AbstractController
             return $guard;
         }
 
+        $created = fn (int $albumId): Response => $this->redirect('/gallery/' . $albumId . '/edit');
+
+        // A double tap is one album, announced once (#2144).
+        return $this->creations->once(
+            'gallery.album',
+            CreationOwner::account(AuthSession::getUserAccountId()),
+            $request->getBody(CreationToken::FIELD),
+            fn (CreationClaim $claim): Response => $this->createAlbum($request, $claim, $created),
+            $created,
+            fn (): Response => $this->creationStillRunning('/gallery')
+        );
+    }
+
+    /**
+     * @param callable(int): Response $created
+     */
+    private function createAlbum(Request $request, CreationClaim $claim, callable $created): Response
+    {
         [$role, $email] = $this->currentIdentity();
         $accountId = (int) AuthSession::getUserAccountId();
 
@@ -186,7 +209,8 @@ class GalleryChiefController extends AbstractController
                 $accountId,
                 $role,
                 $email,
-                $this->effectiveScoutYearId($role)
+                $this->effectiveScoutYearId($role),
+                $claim->created(...)
             );
         } catch (GalleryException $e) {
             $context = $this->formContext(null);
@@ -196,7 +220,7 @@ class GalleryChiefController extends AbstractController
 
         $this->recordGesture('album_created', 'Album créé', ['album_id' => $album->id]);
 
-        return $this->redirect('/gallery/' . $album->id . '/edit');
+        return $created($album->id);
     }
 
     /**

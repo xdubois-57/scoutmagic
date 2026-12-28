@@ -224,7 +224,8 @@ class CampaignControllerTest extends TestCase
             $scoutYearService,
             new \Modules\Finance\Service\FinanceJournal(
                 new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
-            )
+            ),
+            creations: new \Core\Creation\CreationGuard(new \Core\Creation\CreationClaimRepository($this->pdo))
         );
 
         $this->accountId = $accountRepository->create('Compte Unité', Account::TYPE_BANK, null, 'BE00000000000001', 'Titulaire', 'intendant');
@@ -1464,7 +1465,12 @@ class CampaignControllerTest extends TestCase
     /**
      * @param array<int, array<int, string|int>> $lines
      */
-    private function upload(string $label, array $lines, ?int $accountId = null): \Core\Http\Response
+    private function upload(
+        string $label,
+        array $lines,
+        ?int $accountId = null,
+        ?string $creationToken = null
+    ): \Core\Http\Response
     {
         $path = $this->spreadsheet($lines);
 
@@ -1490,6 +1496,7 @@ class CampaignControllerTest extends TestCase
                         'scout_year_id' => (string) $this->scoutYearId,
                         'account_id' => (string) ($accountId ?? $this->accountId),
                         'category_id' => (string) $this->categoryId,
+                        ...($creationToken !== null ? ['creation_token' => $creationToken] : []),
                     ],
                     [],
                     []
@@ -1565,5 +1572,57 @@ class CampaignControllerTest extends TestCase
         $twig->addGlobal('csp_nonce', 'test-nonce');
 
         return $twig;
+    }
+
+    /** Issue #2144: a double tap is one campaign, and one set of receivables. */
+    public function testTheSameSendTwiceIsOneCampaignAndLeadsToIt(): void
+    {
+        $token = \Core\Creation\CreationToken::draw();
+        $lines = [[$this->memberIds['D-100'], '45,00'], [$this->memberIds['D-200'], '38,25']];
+
+        $first = $this->campaignIdCreatedBy($this->upload('Cotisations', $lines, creationToken: $token));
+        \Core\Http\FlashMessage::get();
+        $second = $this->campaignIdCreatedBy($this->upload('Cotisations', $lines, creationToken: $token));
+
+        $this->assertSame($first, $second);
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame(1, $this->countFrom('SELECT COUNT(*) FROM finance_campaigns'));
+        $this->assertSame(2, $this->countFrom('SELECT COUNT(*) FROM finance_expected_receivables'));
+
+        $other = $this->upload('Cotisations', $lines, creationToken: \Core\Creation\CreationToken::draw());
+        $this->assertNotSame($first, $this->campaignIdCreatedBy($other), 'another page is another campaign');
+    }
+
+    public function testARefusedCampaignIsCorrectedAndSentAgainWithTheSameToken(): void
+    {
+        $token = \Core\Creation\CreationToken::draw();
+        $lines = [[$this->memberIds['D-100'], '45,00']];
+
+        $this->assertSame(200, $this->upload('', $lines, creationToken: $token)->getStatusCode());
+
+        $this->campaignIdCreatedBy($this->upload('Cotisations', $lines, creationToken: $token));
+        $this->assertSame(1, $this->countFrom('SELECT COUNT(*) FROM finance_campaigns'));
+    }
+
+    /** Rolled back with its receivables, the campaign takes its token along. */
+    public function testACampaignFailingMidwayIsSentAgainWithTheSameToken(): void
+    {
+        $token = \Core\Creation\CreationToken::draw();
+        $lines = [[$this->memberIds['D-100'], '45,00']];
+        $this->pdo->exec(
+            'CREATE TRIGGER broken BEFORE INSERT ON finance_expected_receivables '
+            . "BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+        );
+
+        try {
+            $this->upload('Cotisations', $lines, creationToken: $token);
+            $this->fail('the failure must reach the caller');
+        } catch (\PDOException) {
+        }
+        $this->pdo->exec('DROP TRIGGER broken');
+
+        $this->campaignIdCreatedBy($this->upload('Cotisations', $lines, creationToken: $token));
+        $this->assertSame(1, $this->countFrom('SELECT COUNT(*) FROM finance_campaigns'));
+        $this->assertSame(1, $this->countFrom('SELECT COUNT(*) FROM finance_expected_receivables'));
     }
 }

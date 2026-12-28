@@ -41,8 +41,10 @@
 
     <div class="card mb-3">
         <div class="card-body">
-            <form method="post" action="{{ album ? '/gallery/' ~ album.id : '/gallery' }}">
+            <form method="post" action="{{ album ? '/gallery/' ~ album.id : '/gallery' }}"
+                  {% if not album %}data-submit-lock data-submit-lock-label="Création en cours…"{% endif %}>
                 <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                {% if not album %}{{ creation_field()|raw }}{% endif %}
 
                 {% if not album %}
                     <div class="mb-3">
@@ -289,4 +291,5 @@
     <script src="{{ asset('/assets/js/drop-zone.js') }}" defer></script>
     <script src="{{ asset('/assets/js/sortable.js') }}" defer></script>
     <script src="{{ asset('/assets/js/gallery.js') }}" defer></script>
+    <script src="{{ asset('/assets/js/form-submit-lock.js') }}" defer></script>
 {% endblock %}

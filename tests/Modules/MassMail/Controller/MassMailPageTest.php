@@ -217,7 +217,8 @@ class MassMailPageTest extends TestCase
                 new JournalService(new JournalRepository($this->pdo)),
                 \Tests\Modules\MassMail\MassMailAccessFactory::create($this->pdo, $encryption, $sectionService)
             ),
-            $this->listBlockService
+            $this->listBlockService,
+            creations: new \Core\Creation\CreationGuard(new \Core\Creation\CreationClaimRepository($this->pdo))
         );
 
         if (session_status() === PHP_SESSION_NONE) {
@@ -2379,5 +2380,58 @@ class MassMailPageTest extends TestCase
             [],
             (string) json_encode(['_csrf_token' => CsrfGuard::generateToken()])
         ));
+    }
+
+    /** Issue #2144: a double tap is one draft; a refused one is corrected and sent again. */
+    public function testTheSameSendTwiceIsOneDraftAndLeadsToIt(): void
+    {
+        $token = \Core\Creation\CreationToken::draw();
+        $send = fn (string $subject): \Core\Http\Response => $this->controller->create($this->post([
+            '_csrf_token' => CsrfGuard::generateToken(),
+            'creation_token' => $token,
+            'section_id' => (string) $this->sectionId,
+            'list' => 'default_section:' . $this->sectionId,
+            'scout_year_ids' => [(string) $this->scoutYearId],
+            'subject' => $subject,
+            'body_html' => '<p>Bienvenue.</p>',
+        ]), []);
+
+        $this->assertSame(422, $send('')->getStatusCode());
+        $first = $send('Première réunion');
+        $second = $send('Première réunion');
+
+        $id = (int) $this->pdo->query('SELECT MIN(id) FROM mass_mail_emails')->fetchColumn();
+        $this->assertSame('/mass-mail/' . $id, $first->getHeaders()['Location'] ?? null);
+        $this->assertSame('/mass-mail/' . $id, $second->getHeaders()['Location'] ?? null);
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM mass_mail_emails')->fetchColumn());
+    }
+
+    /** The draft is there, then its journal entry breaks the page: trying again leads to that draft. */
+    public function testAFailureAfterTheDraftExistsNeverMakesASecondOne(): void
+    {
+        $this->pdo->exec(
+            "CREATE TRIGGER broken_journal BEFORE INSERT ON event_log
+             WHEN NEW.event_type = 'email_created' BEGIN SELECT RAISE(ABORT, 'broken'); END"
+        );
+        $request = $this->post([
+            '_csrf_token' => CsrfGuard::generateToken(),
+            'creation_token' => \Core\Creation\CreationToken::draw(),
+            'section_id' => (string) $this->sectionId,
+            'list' => 'default_section:' . $this->sectionId,
+            'scout_year_ids' => [(string) $this->scoutYearId],
+            'subject' => 'Première réunion',
+            'body_html' => '<p>Bienvenue.</p>',
+        ]);
+
+        try {
+            $this->controller->create($request, []);
+            $this->fail('the failure must reach the caller');
+        } catch (\PDOException) {
+        }
+        $id = (int) $this->pdo->query('SELECT MIN(id) FROM mass_mail_emails')->fetchColumn();
+        $again = $this->controller->create($request, []);
+
+        $this->assertSame('/mass-mail/' . $id, $again->getHeaders()['Location'] ?? null);
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM mass_mail_emails')->fetchColumn());
     }
 }

@@ -111,7 +111,8 @@ class CampaignService
         string $filePath,
         string $originalFilename,
         Role $viewerRole,
-        ?int $actorUserAccountId
+        ?int $actorUserAccountId,
+        ?\Closure $onCreated = null
     ): int {
         $label = trim($label);
         if ($label === '') {
@@ -195,6 +196,12 @@ class CampaignService
                     $categoryId,
                     $row['member_id']
                 );
+            }
+
+            // In the transaction: a campaign and the token that made it
+            // are kept together or not at all (Core\Creation, #2144).
+            if ($onCreated !== null) {
+                $onCreated($campaignId);
             }
 
             $this->pdo->commit();

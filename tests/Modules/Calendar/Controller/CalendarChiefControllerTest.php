@@ -157,7 +157,8 @@ class CalendarChiefControllerTest extends TestCase
             new SectionStaffAuthorizationService(
     new \Core\Member\Repository\StaffedSectionRepository($connection, $encryption, new MemberEmailRepository($this->pdo, $encryption)),
     $sectionService
-)
+),
+            creations: new \Core\Creation\CreationGuard(new \Core\Creation\CreationClaimRepository($this->pdo))
         );
 
         if (session_status() === PHP_SESSION_NONE) {
@@ -888,5 +889,35 @@ class CalendarChiefControllerTest extends TestCase
         $request = new RequestWithInput('POST', '/chefs/calendar/event-create', [], [], [], [], json_encode($data));
 
         return $request;
+    }
+
+    /** Issue #2144: a double tap is one event; a refused one is corrected and sent again. */
+    public function testTheSameSendTwiceIsOneEventAndAnswersIt(): void
+    {
+        $sectionId = $this->createSection('BAL01', 'Renards');
+        $this->makeAnimateurOf($sectionId);
+        $this->calendarService->ensureSectionCalendars();
+        $csrf = bin2hex(random_bytes(32));
+        $_SESSION['_csrf_token'] = $csrf;
+        $body = [
+            'calendar_id' => $this->calendarRepository->findBySectionId($sectionId)->id,
+            'start_date' => '2026-03-15',
+            '_csrf_token' => $csrf,
+            'creation_token' => \Core\Creation\CreationToken::draw(),
+        ];
+        $send = fn (string $title): array => json_decode(
+            $this->controller->createEvent($this->createJsonRequest($body + ['title' => $title]), [])->getBody(),
+            true
+        );
+
+        $this->assertFalse($send('')['success']);
+        $first = $send('Réunion');
+        $this->assertTrue($first['success']);
+        $this->assertSame($first, $send('Réunion'));
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM calendar_events')->fetchColumn());
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'event_created'")->fetchColumn()
+        );
     }
 }

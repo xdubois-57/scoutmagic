@@ -2,7 +2,7 @@
   "id": "calendar",
   "name": "Calendrier",
   "description": "Un calendrier par section, abonnable depuis un téléphone.",
-  "version": "1.14.0",
+  "version": "1.14.1",
   "privacy": {
     "declarations": "Modules\\Calendar\\Privacy\\CalendarProcessingDeclarations",
     "data_provider": "Modules\\Calendar\\Privacy\\CalendarPersonalDataProvider"

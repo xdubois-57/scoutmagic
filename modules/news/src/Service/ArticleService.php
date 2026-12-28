@@ -440,6 +440,19 @@ class ArticleService implements HomeNewsProvider
     }
 
     /**
+     * Runs $work in one transaction: what it writes stays whole or leaves
+     * nothing (issue #2144).
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public function atomically(callable $work): mixed
+    {
+        return $this->articleRepository->atomically($work);
+    }
+
+    /**
      * $imageFileId is mandatory on create (module addendum) — validated
      * here rather than only relying on the HTML5 `required` file input,
      * since a server-side check is the only one that actually matters.

@@ -642,7 +642,12 @@ class MassMailService
         array $scoutYearIds,
         ?int $createdBy,
         SenderAuthorization $authorization,
-        ?int $audienceId = null
+        ?int $audienceId = null,
+        /**
+         * Told the draft's id as soon as it exists, before anything that can
+         * still fail (Core\Creation, #2144).
+         */
+        ?\Closure $onCreated = null
     ): Email {
         [
             $subject,
@@ -670,6 +675,9 @@ class MassMailService
             $createdBy,
             $audienceId
         );
+        if ($onCreated !== null) {
+            $onCreated($id);
+        }
 
         $this->journalService->log(
             'mass_mail',
