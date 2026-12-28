@@ -201,8 +201,14 @@ class MigrateAlbumStorageHandlerTest extends TestCase
         $mediaId = $this->createMediaWithFiles();
         $this->startMigration();
 
-        $factory = $this->factoryFailingOnNthDestinationPut(2);
+        // Put 1 is the same-place marker, put 2 the first rendition: the
+        // failure comes after one file has really been copied.
+        $factory = $this->factoryFailingOnNthDestinationPut(3);
         (new MigrateAlbumStorageHandler($factory))->handle(['album_id' => $this->albumId], $this->buildContext());
+        $this->assertTrue(
+            (new LocalStorageBackend($this->storagePath . '/target'))->exists("{$this->albumId}/thumb_{$mediaId}.jpg"),
+            'one rendition reached the target before the failure'
+        );
 
         $album = $this->albumRepository->findById($this->albumId);
         $this->assertSame(Album::MIGRATION_FAILED, $album->migrationStatus);
@@ -308,6 +314,99 @@ class MigrateAlbumStorageHandlerTest extends TestCase
         $this->assertStringNotContainsString('Stored file not found', (string) $entry['description']);
     }
 
+    /**
+     * Two locations on one folder (#2148): the task « copied » each file
+     * onto itself and the cleanup then deleted the album. The marker it
+     * writes at the target before any copy is found at the source, so the
+     * move is refused and every file is still there.
+     */
+    public function testAMoveToTheSameFolderUnderAnotherNameIsRefusedAndDeletesNothing(): void
+    {
+        $twinId = $this->storageLocationRepository->create(
+            StorageLocationType::Local, 'Même dossier', new LocalLocationConfig('source/'), null
+        );
+        $this->assertNothingIsLostMovingTo($twinId);
+    }
+
+    /** The same, through a symbolic link no configuration shows. */
+    public function testAMoveToTheSameFolderThroughASymbolicLinkIsRefusedAndDeletesNothing(): void
+    {
+        mkdir($this->storagePath . '/source', 0755, true);
+        symlink($this->storagePath . '/source', $this->storagePath . '/link');
+        $linkId = $this->storageLocationRepository->create(
+            StorageLocationType::Local, 'Lien', new LocalLocationConfig('link'), null
+        );
+        try {
+            $this->assertNothingIsLostMovingTo($linkId);
+        } finally {
+            unlink($this->storagePath . '/link');
+        }
+    }
+
+    /**
+     * A target inside the source's album folder: the copies land under it,
+     * and the cleanup that deletes the album folder at the source would
+     * take them along. Refused, at any depth.
+     */
+    public function testATargetInsideTheAlbumFolderOfTheSourceIsRefusedAndDeletesNothing(): void
+    {
+        foreach (["source/{$this->albumId}", "source/{$this->albumId}/deeper/still"] as $i => $root) {
+            mkdir($this->storagePath . '/' . $root, 0755, true);
+            $nestedId = $this->storageLocationRepository->create(
+                StorageLocationType::Local, "Imbriqué {$i}", new LocalLocationConfig($root), null
+            );
+            $this->pdo->exec('DELETE FROM event_log');
+            $this->assertNothingIsLostMovingTo($nestedId, $i === 0);
+        }
+    }
+
+    /** A target that refuses every write fails the move before any copy. */
+    public function testATargetThatRefusesTheMarkerFailsTheMoveBeforeAnyCopy(): void
+    {
+        $mediaId = $this->createMediaWithFiles();
+        $this->startMigration();
+
+        (new MigrateAlbumStorageHandler($this->factoryFailingOnNthDestinationPut(1)))
+            ->handle(['album_id' => $this->albumId], $this->buildContext());
+
+        $album = $this->albumRepository->findById($this->albumId);
+        $this->assertSame(Album::MIGRATION_FAILED, $album->migrationStatus);
+        $this->assertSame($this->sourceId, $album->locationId);
+        $this->assertStringContainsString("n'accepte pas l'écriture", (string) $album->migrationError);
+        $source = new LocalStorageBackend($this->storagePath . '/source');
+        $this->assertTrue($source->exists("{$this->albumId}/thumb_{$mediaId}.jpg"));
+        $this->assertSame('target', json_decode($this->failureEntry()['context'], true)['side']);
+    }
+
+    private function assertNothingIsLostMovingTo(int $twinId, bool $createMedia = true): void
+    {
+        $mediaId = $createMedia
+            ? $this->createMediaWithFiles()
+            : (int) $this->pdo->query('SELECT MAX(id) FROM gallery_media')->fetchColumn();
+        $this->albumRepository->startMigration($this->albumId, $twinId);
+
+        (new MigrateAlbumStorageHandler())->handle(['album_id' => $this->albumId], $this->buildContext());
+
+        $source = new LocalStorageBackend($this->storagePath . '/source');
+        $this->assertSame("thumb-bytes-{$mediaId}", $source->get("{$this->albumId}/thumb_{$mediaId}.jpg"));
+        $this->assertSame("medium-bytes-{$mediaId}", $source->get("{$this->albumId}/med_{$mediaId}.jpg"));
+        $this->assertSame("large-bytes-{$mediaId}", $source->get("{$this->albumId}/lg_{$mediaId}.jpg"));
+        $this->assertSame(
+            [],
+            glob($this->storagePath . "/source/{$this->albumId}/.same-place-check-*") ?: [],
+            'the marker is removed again'
+        );
+
+        $album = $this->albumRepository->findById($this->albumId);
+        $this->assertSame($this->sourceId, $album->locationId);
+        $this->assertSame(Album::MIGRATION_FAILED, $album->migrationStatus);
+        $this->assertStringContainsString('même endroit', (string) $album->migrationError);
+        $this->assertSame('same_place', json_decode($this->failureEntry()['context'], true)['side']);
+        $this->assertFalse(
+            (bool) $this->pdo->query("SELECT 1 FROM event_log WHERE event_type = 'album_storage_migrated'")->fetch()
+        );
+    }
+
     public function testIsANoOpWhenMigrationStatusIsNone(): void
     {
         $this->createMediaWithFiles();
@@ -378,7 +477,7 @@ class MigrateAlbumStorageHandlerTest extends TestCase
         $mediaId = $this->createMediaWithFiles();
         $this->startMigration();
 
-        $failingFactory = $this->factoryFailingOnNthDestinationPut(2);
+        $failingFactory = $this->factoryFailingOnNthDestinationPut(3);
         (new MigrateAlbumStorageHandler($failingFactory))->handle(['album_id' => $this->albumId], $this->buildContext());
         $this->assertSame(Album::MIGRATION_FAILED, $this->albumRepository->findById($this->albumId)->migrationStatus);
 
