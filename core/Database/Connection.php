@@ -125,6 +125,9 @@ class Connection
      */
     public function dumpCredentials(): array
     {
+        // The dump and the restore build their own DSN from these.
+        self::refuseDsnOptions($this->host, $this->dbName);
+
         return [
             'host' => $this->host,
             'port' => $this->port,

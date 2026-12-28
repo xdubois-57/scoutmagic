@@ -139,6 +139,23 @@ class ConnectionTest extends TestCase
         $this->assertMatchesRegularExpression('/^[+-]\d{2}:\d{2}$/', (string) $statement->fetchColumn());
     }
 
+    /** Neither the connection nor a dump may open a DSN holding a second host. */
+    public function testAHostOrANameThatCarriesDsnOptionsIsRefusedEverywhere(): void
+    {
+        foreach ([['h;host=ailleurs.invalid', 'd'], ['h', 'd;host=ailleurs.invalid']] as [$host, $dbName]) {
+            $connection = new Connection($host, 3306, $dbName, 'user', 'secret');
+
+            foreach ([$connection->getPdo(...), $connection->dumpCredentials(...)] as $open) {
+                try {
+                    $open();
+                    $this->fail('the DSN options went through');
+                } catch (\PDOException $e) {
+                    $this->assertStringContainsString('a DSN cannot carry', $e->getMessage());
+                }
+            }
+        }
+    }
+
     /**
      * A Connection built by hand from the `TEST_DB_*` values and NOT yet
      * connected — for the one test whose subject is `testConnection()`
