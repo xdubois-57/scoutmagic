@@ -447,7 +447,7 @@
         if (typeof crypto === 'undefined' || typeof crypto.randomUUID !== 'function') {
             return null;
         }
-        if (creationToken === null || creationToken.content !== content) {
+        if (creationToken?.content !== content) {
             creationToken = { content: content, token: crypto.randomUUID() };
         }
         return creationToken.token;
