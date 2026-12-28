@@ -87,6 +87,14 @@ final class RestoreInProgress
         if (!$this->acquire()) {
             throw new BackupException('Une autre restauration est en cours.');
         }
+        // A rollback that failed is the only note of where its copy is:
+        // a later restore moves it aside, never over it.
+        if (($this->read()['phase'] ?? null) === self::PHASE_ROLLBACK_FAILED) {
+            @rename(
+                $this->path(self::RECORD),
+                $this->path('temp/restore_failed_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.json')
+            );
+        }
         $this->write(['phase' => $phase, 'started_at' => time()] + $copy);
     }
 
@@ -135,8 +143,20 @@ final class RestoreInProgress
     /** The rollback failed: the record stays, for the attention point. */
     public function keepAfterFailedRollback(): void
     {
-        $this->enter(self::PHASE_ROLLBACK_FAILED);
+        $this->settle(self::PHASE_ROLLBACK_FAILED);
         $this->release();
+    }
+
+    /**
+     * The interrupted restore is rolled back: the next pass tells the
+     * requester. Never left `replacing` or `rolling_back`, or every pass
+     * would roll it back again and end there.
+     */
+    public function markRecovered(): void
+    {
+        if (!$this->settle(self::PHASE_RECOVERED)) {
+            @unlink($this->path(self::RECORD));
+        }
     }
 
     /** A restore or a rollback that succeeded: nothing is left to undo. */
@@ -148,14 +168,7 @@ final class RestoreInProgress
             // a directory that refused the unlink refuses those too, and a
             // record left `replacing` would have the next pass roll back a
             // restore that is over.
-            $record = $this->read() ?? [];
-            $handle = @fopen($path, 'c');
-            if ($handle !== false) {
-                $json = json_encode(['phase' => self::PHASE_FINISHED] + $record, JSON_UNESCAPED_SLASHES);
-                @ftruncate($handle, 0);
-                @fwrite($handle, (string) $json);
-                @fclose($handle);
-            }
+            $this->writeInPlace(['phase' => self::PHASE_FINISHED] + ($this->read() ?? []));
         }
         $this->release();
     }
@@ -274,10 +287,46 @@ final class RestoreInProgress
         } finally {
             umask($previous);
         }
-        if ($written === false || !@chmod($temporary, 0o600) || !@rename($temporary, $target)) {
+        // A short write (a full disk) would replace the record by one that
+        // does not decode, read as no record at all.
+        if ($written !== strlen($json) || !@chmod($temporary, 0o600) || !@rename($temporary, $target)) {
             @unlink($temporary);
             throw new BackupException('Le témoin de la restauration ne peut pas être écrit.');
         }
+    }
+
+    /**
+     * A phase that must not stay an abandoned one: written as usual, else
+     * in the file itself — a directory that refuses a new file may still
+     * let the existing one be rewritten.
+     */
+    private function settle(string $phase): bool
+    {
+        $record = $this->read();
+        if ($record === null) {
+            return true;
+        }
+        try {
+            $this->write(['phase' => $phase] + $record);
+
+            return true;
+        } catch (BackupException) {
+            return $this->writeInPlace(['phase' => $phase] + $record);
+        }
+    }
+
+    /** @param array<string, mixed> $record */
+    private function writeInPlace(array $record): bool
+    {
+        $json = (string) json_encode($record, JSON_UNESCAPED_SLASHES);
+        $handle = @fopen($this->path(self::RECORD), 'c');
+        if ($handle === false) {
+            return false;
+        }
+        $written = @ftruncate($handle, 0) && @fwrite($handle, $json) === strlen($json);
+        @fclose($handle);
+
+        return $written;
     }
 
     /** @param array<string, mixed> $record */

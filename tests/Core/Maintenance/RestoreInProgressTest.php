@@ -173,6 +173,45 @@ class RestoreInProgressTest extends TestCase
         $this->assertNull($this->inProgress()->takeOverIfAbandoned());
     }
 
+    public function testANewRestoreMovesAFailedRollbackAsideNeverOverIt(): void
+    {
+        $failed = $this->inProgress();
+        $failed->begin($this->copy());
+        $failed->keepAfterFailedRollback();
+
+        $next = $this->inProgress();
+        $next->begin(['safety_db_dump' => '/srv/site/storage/backups/next.sql'] + $this->copy());
+        $next->release();
+
+        $aside = glob($this->storagePath . '/temp/restore_failed_*.json') ?: [];
+        $this->assertCount(1, $aside);
+        $kept = json_decode((string) file_get_contents($aside[0]), true);
+        $this->assertSame(RestoreInProgress::PHASE_ROLLBACK_FAILED, $kept['phase'] ?? null);
+        $this->assertSame('/srv/site/storage/backups/copy.sql', $kept['safety_db_dump'] ?? null);
+        $this->assertSame(RestoreInProgress::PHASE_REPLACING, $this->inProgress()->read()['phase'] ?? null);
+    }
+
+    public function testARecoveredRestoreIsNeverLeftAbandoned(): void
+    {
+        $restore = $this->inProgress();
+        $restore->begin($this->copy());
+        $restore->release();
+        $taker = $this->inProgress();
+        $this->assertNotNull($taker->takeOverIfAbandoned());
+        chmod($this->storagePath . '/temp', 0o500);
+
+        try {
+            $taker->markRecovered();
+        } finally {
+            chmod($this->storagePath . '/temp', 0o700);
+            $taker->release();
+        }
+
+        // Rewritten in place where the directory refuses a new file.
+        $this->assertSame(RestoreInProgress::PHASE_RECOVERED, $this->inProgress()->read()['phase'] ?? null);
+        $this->assertNull($this->inProgress()->takeOverIfAbandoned());
+    }
+
     private function inProgress(): RestoreInProgress
     {
         return new RestoreInProgress($this->storagePath);

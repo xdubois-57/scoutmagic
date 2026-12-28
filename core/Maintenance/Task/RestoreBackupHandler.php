@@ -1828,7 +1828,7 @@ class RestoreBackupHandler implements TaskHandlerInterface
                     @unlink($hold);
                 }
             }
-            $inProgress->enter(RestoreInProgress::PHASE_RECOVERED);
+            $inProgress->markRecovered();
             $inProgress->release();
         } else {
             $inProgress->keepAfterFailedRollback();
@@ -2256,22 +2256,27 @@ class RestoreBackupHandler implements TaskHandlerInterface
                 $context->storagePath,
                 self::SAFETY_TYPE
             );
-            $context->journal->log(
-                'core',
-                $interrupted ? 'backup_restore_interrupted' : 'backup_restore_rolled_back',
-                'warning',
-                $interrupted
-                    ? 'Restauration interrompue avant la fin : retour automatique à l\'état précédent effectué'
-                    : 'Restauration automatique de l\'état précédent effectuée après échec de restauration',
-                // The cause, written here and not only above (issue #1229):
-                // the `backup_restore_failed` line is in the database this
-                // rollback has just replaced by one that predates it, so a
-                // rollback that succeeds would otherwise erase why it was
-                // needed. This entry is written after.
-                ['error' => $error->getMessage()],
-                $requestedBy
-            );
+            // Done whether or not its journal line can be written: never
+            // reported as a failed rollback for that.
             $rolledBack = true;
+            try {
+                $context->journal->log(
+                    'core',
+                    $interrupted ? 'backup_restore_interrupted' : 'backup_restore_rolled_back',
+                    'warning',
+                    $interrupted
+                        ? 'Restauration interrompue avant la fin : retour automatique à l\'état précédent effectué'
+                        : 'Restauration automatique de l\'état précédent effectuée après échec de restauration',
+                    // The cause, written here and not only above (issue #1229):
+                    // the `backup_restore_failed` line is in the database this
+                    // rollback has just replaced by one that predates it, so a
+                    // rollback that succeeds would otherwise erase why it was
+                    // needed. This entry is written after.
+                    ['error' => $error->getMessage()],
+                    $requestedBy
+                );
+            } catch (\Throwable) {
+            }
             $notifyTitle = $interrupted ? 'Restauration interrompue' : 'Échec de la restauration';
             $notifyBody = $interrupted
                 ? self::INTERRUPTED_SENTENCE
