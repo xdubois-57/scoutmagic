@@ -18,8 +18,9 @@ quand le formulaire est **fermé** ; jamais sur une actualité « Importé ».
 ## Le répondant
 
 Sur un formulaire public, indiquez l'adresse e-mail de la famille. Sur un
-formulaire réservé aux personnes connectées, cherchez son compte : la
-limite « une réponse par compte » ou « par membre » s'applique à lui.
+formulaire réservé aux personnes connectées, cherchez son compte : si le
+formulaire n'accepte qu'une réponse par compte ou par membre, cela vaut
+aussi pour lui.
 
 Les champs, les places restantes et le prix sont ceux du formulaire en
 ligne. La réponse compte ensuite comme les autres, avec la mention
