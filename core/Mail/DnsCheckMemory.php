@@ -81,7 +81,11 @@ final class DnsCheckMemory
     /** Null when there has never been a lookup, or the stored value is unreadable. */
     public static function read(SettingService $settings): ?self
     {
-        $raw = (string) ($settings->get(self::SETTING_KEY) ?? '');
+        return self::decode((string) ($settings->get(self::SETTING_KEY) ?? ''));
+    }
+
+    private static function decode(string $raw): ?self
+    {
         if ($raw === '') {
             return null;
         }
@@ -141,33 +145,38 @@ final class DnsCheckMemory
         ?array $reverse = null
     ): void {
         $at = ($now ?? new \DateTimeImmutable())->format('Y-m-d H:i:s');
-        if ($reverse !== null) {
-            $reverse['at'] = $at;
-        } else {
-            // Read from the database, not the request's copy: the daily pass
-            // spends seconds on lookups, and the button may have been pressed
-            // meanwhile.
-            $settings->clearCache();
-            $previous = self::read($settings);
-            $reverse = $previous !== null && $previous->spfDomain === $spfDomain ? $previous->reverse : null;
-        }
-
         $normalised = [];
         foreach (self::RECORDS as $key) {
             $normalised[$key] = self::normalise(is_array($records[$key] ?? null) ? $records[$key] : []);
         }
 
-        $encoded = json_encode([
+        $reading = [
             'at' => $at,
             'spf_domain' => $spfDomain,
             'dkim_domain' => $dkimDomain,
             'selector' => $selector,
             'dmarc_target' => self::fingerprintOf($dmarcReportAddress),
             'records' => $normalised,
-            'reverse' => $reverse,
-        ]);
+            'reverse' => $reverse === null ? null : array_merge($reverse, ['at' => $at]),
+        ];
 
-        self::store($settings, $encoded === false ? '' : $encoded);
+        try {
+            // Under the row's lock: a pass that takes no reverse reading
+            // keeps the stored one, and the button may be writing it now.
+            $settings->transactionally(static function () use ($settings, $reading): void {
+                if ($reading['reverse'] === null) {
+                    $previous = self::decode($settings->lockedValue(self::SETTING_KEY));
+                    if ($previous !== null && $previous->spfDomain === $reading['spf_domain']) {
+                        $reading['reverse'] = $previous->reverse;
+                    }
+                }
+
+                $encoded = json_encode($reading);
+                self::store($settings, $encoded === false ? '' : $encoded);
+            });
+        } catch (\Throwable) {
+            // As store(): losing the memory beats failing the check.
+        }
     }
 
     /**
