@@ -95,6 +95,7 @@ final class RedirectRuleServiceTest extends TestCase
             'a value that is not UTF-8' => ['/v4?nom=Andr%E9', 'illisibles'],
             'a name that is not UTF-8' => ['/v4?pr%E9nom=A', 'illisibles'],
             'the same twice' => ['/v4?nom=%E9&nom=%E9', 'illisibles'],
+            'two halves of one character' => ['/v4?%C3=%A9', 'illisibles'],
             'a path that is not UTF-8' => ['/Andr%E9', 'pas lisible'],
             'a list' => ['/v4?uuid[]=A', 'est une liste'],
         ];

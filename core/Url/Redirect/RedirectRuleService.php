@@ -76,7 +76,8 @@ final class RedirectRuleService
             if (AddressParts::namesAToken($name) || AddressParts::namesTracking($name)) {
                 continue;
             }
-            if (!mb_check_encoding($name . implode('', $values), 'UTF-8')) {
+            // One by one: two halves of a character are valid once joined.
+            if (!mb_check_encoding([$name, ...$values], 'UTF-8')) {
                 throw new RedirectException(
                     RedirectException::FIELD_LINK,
                     'Un paramètre de ce lien contient des caractères illisibles : retirez-le du lien.'
@@ -281,7 +282,7 @@ final class RedirectRuleService
                 // Brackets make a list of a name; in a value they are text.
                 preg_match('/[\[\]]/', $name) === 1,
                 preg_match('/[\x00-\x1f\x7f]/', $name . $value) === 1,
-                !mb_check_encoding($name . $value, 'UTF-8')
+                !mb_check_encoding([$name, $value], 'UTF-8')
                     => 'Un paramètre contient un caractère qui n\'est pas accepté.',
                 strlen($name) > self::MAX_PARAM_NAME, strlen($value) > self::MAX_PARAM_VALUE
                     => 'Un paramètre est trop long.',

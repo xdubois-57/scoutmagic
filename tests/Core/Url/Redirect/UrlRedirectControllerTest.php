@@ -138,7 +138,7 @@ final class UrlRedirectControllerTest extends TestCase
 
     public function testALinkWithUnreadableBytesIsARefusalAndNotAnError(): void
     {
-        foreach (['/v4?nom=Andr%E9', '/%2Ecach%E9'] as $link) {
+        foreach (['/v4?nom=Andr%E9', '/v4?%C3=%A9', '/%2Ecach%E9'] as $link) {
             $response = $this->post('readLink', ['link' => $link]);
             $this->assertSame(422, $response->getStatusCode(), $link);
             $this->assertSame('link', self::json($response)['field']);
