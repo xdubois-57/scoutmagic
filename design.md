@@ -1001,6 +1001,10 @@ as long as the request lasts.
 kinds of form apart, because the mistake is invisible on the page — the
 button looks right, and only a second tap during the upload shows it.
 
+**A form that creates something carries `{{ creation_field()|raw }}` as
+well.** The locked button is a comfort; the token is what makes the server
+create one object when both requests leave (ARCHITECTURE.md §8.134).
+
 `window.ScoutMagicSortable.bind(container, {itemSelector, axis,
 draggingClass, onReorder})` (`public/assets/js/sortable.js`) is the one
 drag-and-drop reordering. It saves on `dragend`, never on the item's own

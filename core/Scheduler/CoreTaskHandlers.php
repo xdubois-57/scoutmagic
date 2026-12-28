@@ -112,6 +112,8 @@ final class CoreTaskHandlers
                 \Core\File\Task\PurgeDataMigrationDepositsHandler::class,
             \Core\Mail\Task\PurgeSentEmailClaimsHandler::TASK_KEY =>
                 \Core\Mail\Task\PurgeSentEmailClaimsHandler::class,
+            \Core\Creation\Task\PurgeCreationClaimsHandler::TASK_KEY =>
+                \Core\Creation\Task\PurgeCreationClaimsHandler::class,
             // The documents the installed application put aside (#502).
             \Core\File\Held\Task\PurgeHeldDocumentsHandler::TASK_KEY =>
                 \Core\File\Held\Task\PurgeHeldDocumentsHandler::class,

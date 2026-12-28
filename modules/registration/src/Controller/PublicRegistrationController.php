@@ -9,6 +9,10 @@ declare(strict_types=1);
 namespace Modules\Registration\Controller;
 
 use Core\Config\SettingService;
+use Core\Creation\CreationClaim;
+use Core\Creation\CreationGuard;
+use Core\Creation\CreationOwner;
+use Core\Creation\CreationToken;
 use Core\Http\Controller\AbstractController;
 use Core\Http\Request;
 use Core\Journal\JournalService;
@@ -77,7 +81,8 @@ class PublicRegistrationController extends AbstractController
         // address (#1575 review). Nullable like the three above; the
         // composition root always passes it, and without it the refusal
         // is RegistrationService's own, uncapped.
-        private ?ExistingMemberProbeLimiter $probeLimiter = null
+        private ?ExistingMemberProbeLimiter $probeLimiter = null,
+        private CreationGuard $creations = new CreationGuard()
     ) {
     }
 
@@ -133,6 +138,35 @@ class PublicRegistrationController extends AbstractController
             return $guard;
         }
 
+        $created = function (int $requestId) use ($request): Response {
+            RegistrationSubmissionReceipt::remember(
+                (string) $this->extractFields($request)['child_first_name'],
+                $requestId
+            );
+
+            return $this->redirect('/inscriptions/envoyee');
+        };
+
+        // A double tap is one request, one receipt and one alert (#2144).
+        // Around every check, not after them: by the time the second send is
+        // judged, the first has used up what they look at (the human check,
+        // the attempts counted per address). The session's token, signed in
+        // or not: the form is open to everybody.
+        return $this->creations->once(
+            'registration.request',
+            CreationOwner::session(),
+            $request->getBody(CreationToken::FIELD),
+            fn (CreationClaim $claim): Response => $this->fileRequest($request, $claim, $created),
+            $created,
+            fn (): Response => $this->creationStillRunning('/inscriptions')
+        );
+    }
+
+    /**
+     * @param callable(int): Response $created
+     */
+    private function fileRequest(Request $request, CreationClaim $claim, callable $created): Response
+    {
         $availability = $this->resolveAvailability((string) $request->getBody('year_code', ''));
         if (!$availability['form_available']) {
             return $this->render(
@@ -216,7 +250,8 @@ class PublicRegistrationController extends AbstractController
                 $desiredSectionId,
                 $siblingMemberIds,
                 $slotLabel,
-                AuthSession::isAuthenticated()
+                AuthSession::isAuthenticated(),
+                $claim->created(...)
             );
         } catch (RegistrationException $e) {
             // A refusal of the service's own — the child is already a
@@ -256,9 +291,7 @@ class PublicRegistrationController extends AbstractController
             (int) $target['id']
         );
 
-        RegistrationSubmissionReceipt::remember((string) $fields['child_first_name'], $requestId);
-
-        return $this->redirect('/inscriptions/envoyee');
+        return $created($requestId);
     }
 
     /**

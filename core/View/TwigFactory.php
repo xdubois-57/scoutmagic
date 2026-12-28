@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\View;
 
+use Core\Creation\CreationToken;
 use Core\File\FilePublicIds;
 use Core\Maintenance\VersionFile;
 use Twig\Environment;
@@ -80,6 +81,14 @@ class TwigFactory
         // what lets Tests\TestTwig replace exactly those on top of this
         // environment (Core\View\SessionFunctionExtension, issue #465).
         $environment->addExtension(new SessionFunctionExtension());
+
+        // creation_field(): the single-use token of a creation form, one
+        // more hidden input beside csrf_field() (Core\Creation\CreationGuard).
+        $environment->addFunction(new TwigFunction(
+            'creation_field',
+            [CreationToken::class, 'field'],
+            ['is_safe' => ['html']]
+        ));
 
         // Register file_url() function. $variant, when given, must be one
         // of Core\Photo\ImageVariantService's fixed vocabulary ('thumb',

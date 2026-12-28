@@ -3251,3 +3251,25 @@ CREATE TABLE IF NOT EXISTS privacy_exports (
     CONSTRAINT fk_privacy_exports_account FOREIGN KEY (requested_by_user_account_id)
         REFERENCES user_accounts(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- creation_claims: one row per single-use token of a creation form
+-- (Core\Creation\CreationGuard, issue #2144). The UNIQUE key is the whole
+-- mechanism: of two requests carrying the same token, the one that inserts
+-- the row creates the object, the other is led to it.
+--
+-- `owner_key` is `account:<id>`, or `session:<sha-256>` for a form open to
+-- everybody; `action` names what is created (`finance.campaign`);
+-- `object_id` is what was created, NULL while the first request is still at
+-- it. A row without an object is deleted when that request refuses or
+-- fails. No foreign key: the object may live in any table, and the row is
+-- gone within a day (Core\Creation\Task\PurgeCreationClaimsHandler).
+CREATE TABLE creation_claims (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    owner_key VARCHAR(80) NOT NULL,
+    action VARCHAR(64) NOT NULL,
+    token CHAR(36) NOT NULL,
+    object_id INT UNSIGNED NULL,
+    claimed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_creation_claims_token (owner_key, action, token),
+    INDEX idx_creation_claims_claimed_at (claimed_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

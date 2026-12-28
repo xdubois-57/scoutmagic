@@ -63,8 +63,10 @@
     {% set final_email_shown = email and email.status == 'test' and email.listType == 'mail_merge' %}
 
     {% if not final_email_shown %}
-    <form method="post" action="{{ email ? '/mass-mail/' ~ email.id : '/mass-mail' }}" id="mm-compose-form">
+    <form method="post" action="{{ email ? '/mass-mail/' ~ email.id : '/mass-mail' }}" id="mm-compose-form"
+          {% if not email %}data-submit-lock data-submit-lock-label="Création en cours…"{% endif %}>
         {{ csrf_field()|raw }}
+        {% if not email %}{{ creation_field()|raw }}{% endif %}
         {# A fieldset rather than a per-control `disabled`: once an email
            has left the brouillon state its content is frozen, and the
            browser then refuses to submit any of it — which is exactly the
@@ -458,5 +460,6 @@
    to — the same file the gallery and « Nouveau reçu » load. #}
 <script src="{{ asset('/assets/js/drop-zone.js') }}" defer></script>
 <script src="{{ asset('/assets/js/mass-mail-compose.js') }}" defer></script>
+<script src="{{ asset('/assets/js/form-submit-lock.js') }}" defer></script>
 {% endif %}
 {% endblock %}

@@ -2,7 +2,7 @@
   "id": "news",
   "name": "Actualités",
   "description": "Articles publics, avec formulaire d'inscription et paiement.",
-  "version": "1.12.0",
+  "version": "1.12.1",
   "privacy": {
     "declarations": "Modules\\News\\Privacy\\NewsProcessingDeclarations",
     "data_provider": "Modules\\News\\Privacy\\NewsPersonalDataProvider"

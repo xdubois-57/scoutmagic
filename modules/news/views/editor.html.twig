@@ -97,8 +97,10 @@
               data-original-event-date="{{ form and form.eventDate ? form.eventDate : '' }}"
               data-original-event-location="{{ form and form.eventLocation ? form.eventLocation : '' }}"
               data-ics-already-sent="{{ ics_already_sent|default(false) ? '1' : '0' }}"
-              data-article-state="{{ state }}">
+              data-article-state="{{ state }}"
+              {% if not article %}data-submit-lock data-submit-lock-label="Enregistrement en cours…"{% endif %}>
             <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+            {% if not article %}{{ creation_field()|raw }}{% endif %}
             <input type="hidden" name="fields_json" id="fields_json_input" value="">
             {# The form's DEFAULT button — the one Enter in a text field
                presses — is a plain save, never « Publier » (issue #845).
@@ -440,4 +442,5 @@
 <script src="{{ asset('/assets/js/news-publication.js') }}" defer></script>
 <script src="{{ asset('/assets/js/news-editor-validation.js') }}" defer></script>
 <script src="{{ asset('/assets/js/submit-once.js') }}" defer></script>
+<script src="{{ asset('/assets/js/form-submit-lock.js') }}" defer></script>
 {% endblock %}

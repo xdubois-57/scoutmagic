@@ -236,6 +236,8 @@ describe('calendar-chief.js: adding an event', () => {
             point_manual: '0',
             point_reset: '0',
             auto_create_retro: false,
+            // The single-use token: one event per send (#2144).
+            creation_token: expect.stringMatching(/^[0-9a-f-]{36}$/),
             _csrf_token: 'tok',
         }]);
         expect(fetch.mock.calls[0][1].headers['X-CSRF-Token']).toBe('tok');
@@ -252,10 +254,65 @@ describe('calendar-chief.js: adding an event', () => {
         expect(postsTo('/chefs/calendar/event-create')[0].auto_create_retro).toBe(true);
 
         fetch.mockClear();
+        openAdd();
         el('event-retro-auto-create-wrap').classList.add('d-none');
         submitForm();
         await settle();
         expect(postsTo('/chefs/calendar/event-create')[0]).not.toHaveProperty('auto_create_retro');
+    });
+});
+
+describe('calendar-chief.js: one event per send (#2144)', () => {
+    const URL = '/chefs/calendar/event-create';
+
+    it('says it is working and sends nothing on a second submit', async () => {
+        await boot();
+        openAdd();
+
+        submitForm();
+        expect(el('event-form-submit').disabled).toBe(true);
+        expect(el('event-form-submit').textContent).toBe('Ajout en cours…');
+        submitForm();
+        await settle();
+
+        expect(postsTo(URL)).toHaveLength(1);
+        // The page is being replaced: nothing more can be sent from it.
+        expect(el('event-form-submit').disabled).toBe(true);
+    });
+
+    it('gives the button back after a refusal, and keeps the token while nothing changed', async () => {
+        await boot();
+        openAdd();
+        fetch.mockRejectedValue(new TypeError('Failed to fetch'));
+
+        submitForm();
+        await settle();
+        expect(el('event-form-submit').disabled).toBe(false);
+        expect(el('event-form-submit').textContent).toBe('Ajouter');
+
+        submitForm();
+        await settle();
+        el('event-title').value = 'Autre réunion';
+        submitForm();
+        await settle();
+
+        const tokens = postsTo(URL).map((body) => body.creation_token);
+        expect(tokens).toHaveLength(3);
+        expect(tokens[1]).toBe(tokens[0]);
+        expect(tokens[2]).not.toBe(tokens[0]);
+    });
+
+    it('draws another token for another opening of the dialog', async () => {
+        await boot();
+        openAdd();
+        submitForm();
+        await settle();
+        openAdd();
+        submitForm();
+        await settle();
+
+        const [first, second] = postsTo(URL);
+        expect(second.creation_token).not.toBe(first.creation_token);
     });
 });
 

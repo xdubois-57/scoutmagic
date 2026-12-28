@@ -270,6 +270,31 @@
     }
 
     /**
+     * A creation form (« creation_token », Core\Creation\CreationGuard) sent
+     * once, then brought back by the back button: its token names the
+     * object that send created, and sending the page again as it stands
+     * leads there. The first thing changed on it makes it another creation
+     * — the brother of the child just registered — and so draws another
+     * token; kept, it would answer « Merci » and create nothing.
+     *
+     * @param {HTMLFormElement} form
+     * @returns {void}
+     */
+    function renewTokenOnChange(form) {
+        var token = /** @type {HTMLInputElement|null} */ (form.querySelector('input[name="creation_token"]'));
+        if (token === null || typeof crypto === 'undefined' || typeof crypto.randomUUID !== 'function') {
+            return;
+        }
+        var renew = function () {
+            form.removeEventListener('input', renew);
+            form.removeEventListener('change', renew);
+            token.value = crypto.randomUUID();
+        };
+        form.addEventListener('input', renew);
+        form.addEventListener('change', renew);
+    }
+
+    /**
      * @param {ParentNode} [root]
      * @returns {void}
      */
@@ -373,6 +398,7 @@
             });
             if (mine) {
                 unlock(form);
+                renewTokenOnChange(form);
             }
         });
     });

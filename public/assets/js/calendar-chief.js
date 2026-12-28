@@ -45,6 +45,8 @@
     // The shared modal embed names its title '{id}-title'.
     var modalTitle = document.getElementById('eventModal-title');
     var submitBtn = /** @type {HTMLButtonElement} */ (document.getElementById('event-form-submit'));
+    /** @type {{content: string, token: string}|null} */
+    var creationToken = null;
     var deleteBtn = /** @type {HTMLButtonElement} */ (document.getElementById('event-form-delete'));
     var errorBox = document.getElementById('event-form-error');
     var retroAutoCreateWrap = document.getElementById('event-retro-auto-create-wrap');
@@ -329,6 +331,9 @@
      */
     function openAddModal(dateStr) {
         idInput.value = '';
+        // Another opening is another event, even an identical one.
+        creationToken = null;
+        submitBtn.disabled = false;
         titleInput.value = defaultTitle;
         if (defaultCalendarId !== null) {
             calendarSelect.value = String(defaultCalendarId);
@@ -374,6 +379,7 @@
         describePoint();
         modalTitle.textContent = "Modifier l'évènement";
         submitBtn.textContent = 'Enregistrer';
+        submitBtn.disabled = false;
         deleteBtn.classList.remove('d-none');
         errorBox.classList.add('d-none');
         if (retroAutoCreateWrap) {
@@ -427,8 +433,30 @@
         });
     });
 
+    /**
+     * The single-use token of a new event (Core\Creation\CreationGuard):
+     * the same for every send of the same content — a second tap, a retry
+     * after a lost connection — so the server adds one event; another as
+     * soon as anything was changed. A browser without crypto.randomUUID()
+     * sends none, and the event is added as before.
+     *
+     * @param {string} content
+     * @returns {string|null}
+     */
+    function creationTokenFor(content) {
+        if (typeof crypto === 'undefined' || typeof crypto.randomUUID !== 'function') {
+            return null;
+        }
+        if (creationToken === null || creationToken.content !== content) {
+            creationToken = { content: content, token: crypto.randomUUID() };
+        }
+        return creationToken.token;
+    }
+
     form.addEventListener('submit', async function (e) {
         e.preventDefault();
+        // A second submit while the first is on its way (Enter in a field).
+        if (submitBtn.disabled) return;
         var isUpdate = idInput.value !== '';
         var payload = /** @type {Object.<string, any>} */ ({
             calendar_id: Number.parseInt(calendarSelect.value, 10),
@@ -451,14 +479,21 @@
         }
         if (isUpdate) {
             payload.event_id = Number.parseInt(idInput.value, 10);
+        } else {
+            payload.creation_token = creationTokenFor(JSON.stringify(payload));
         }
 
+        var idleLabel = submitBtn.textContent;
+        submitBtn.textContent = isUpdate ? 'Enregistrement en cours…' : 'Ajout en cours…';
         var res = await api.withDisabled(submitBtn, function () {
             return api.postJson(isUpdate ? '/chefs/calendar/event-update' : '/chefs/calendar/event-create', payload);
         });
         if (res.data?.success) {
+            // Held until the page is replaced: the reload takes a moment too.
+            submitBtn.disabled = true;
             window.location.reload();
         } else {
+            submitBtn.textContent = idleLabel;
             showError(res);
         }
     });

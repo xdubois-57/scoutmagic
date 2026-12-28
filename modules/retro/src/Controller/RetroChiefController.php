@@ -9,6 +9,10 @@ declare(strict_types=1);
 namespace Modules\Retro\Controller;
 
 use Core\Config\SettingService;
+use Core\Creation\CreationClaim;
+use Core\Creation\CreationGuard;
+use Core\Creation\CreationOwner;
+use Core\Creation\CreationToken;
 use Core\Http\Controller\AbstractController;
 use Core\Http\FlashMessage;
 use Core\Http\Request;
@@ -57,7 +61,8 @@ class RetroChiefController extends AbstractController
         private BoardService $boardService,
         private SettingService $settingService,
         private ScoutYearResolver $scoutYearResolver,
-        private ModuleManager $moduleManager
+        private ModuleManager $moduleManager,
+        private CreationGuard $creations = new CreationGuard()
     ) {
         parent::__construct($twig);
     }
@@ -114,8 +119,30 @@ class RetroChiefController extends AbstractController
             return $this->forbidden(self::CREATE_RESERVED_MESSAGE, $request);
         }
 
+        $created = function (): Response {
+            FlashMessage::set('success', 'Rétrospective créée.');
+
+            return $this->redirect('/retro');
+        };
+
+        // A double tap is one board (#2144).
+        return $this->creations->once(
+            'retro.board',
+            CreationOwner::account(AuthSession::getUserAccountId()),
+            $request->getBody(CreationToken::FIELD),
+            fn (CreationClaim $claim): Response => $this->createBoard($request, $claim, $created),
+            $created,
+            fn (): Response => $this->creationStillRunning('/retro')
+        );
+    }
+
+    /**
+     * @param callable(): Response $created
+     */
+    private function createBoard(Request $request, CreationClaim $claim, callable $created): Response
+    {
         try {
-            $this->boardService->create(
+            $board = $this->boardService->create(
                 (string) $request->getBody('title', ''),
                 $this->nullableInt($request->getBody('calendar_event_id', '')),
                 $this->nullableString($request->getBody('board_date', '')),
@@ -135,9 +162,9 @@ class RetroChiefController extends AbstractController
             FlashMessage::set('error', $e->getMessage());
             return $this->redirect('/retro/create');
         }
+        $claim->created($board->id);
 
-        FlashMessage::set('success', 'Rétrospective créée.');
-        return $this->redirect('/retro');
+        return $created();
     }
 
     /**

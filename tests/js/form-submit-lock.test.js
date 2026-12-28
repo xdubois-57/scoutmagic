@@ -386,4 +386,34 @@ describe('form-submit-lock.js', () => {
 
         expect(button('late-form').disabled).toBe(true);
     });
+
+    /**
+     * Issue #2144. The token of a creation form names what its first send
+     * created: sent again as it is, the page leads there; changed first, it
+     * is another creation and needs another token.
+     */
+    it('draws another creation token on the first change after a send that came back', async () => {
+        await load();
+        const target = form('photo-form');
+        target.insertAdjacentHTML(
+            'afterbegin',
+            '<input type="hidden" name="creation_token" value="first"><input type="text" name="title">'
+        );
+        const token = /** @type {HTMLInputElement} */ (target.querySelector('[name="creation_token"]'));
+        const title = /** @type {HTMLInputElement} */ (target.querySelector('[name="title"]'));
+        const change = () => title.dispatchEvent(new Event('input', { bubbles: true }));
+
+        change();
+        expect(token.value).toBe('first');
+
+        submit('photo-form');
+        window.dispatchEvent(new Event('pageshow'));
+        expect(token.value).toBe('first');
+
+        change();
+        const second = token.value;
+        expect(second).toMatch(/^[0-9a-f-]{36}$/);
+        change();
+        expect(token.value).toBe(second);
+    });
 });

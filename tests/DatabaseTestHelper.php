@@ -939,6 +939,18 @@ class DatabaseTestHelper
             UNIQUE (scope, recipient_key)
         )');
 
+        // The single-use tokens of the creation forms (schema/core.sql:
+        // creation_claims, Core\Creation). The UNIQUE key is the mechanism.
+        $pdo->exec('CREATE TABLE creation_claims (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            owner_key TEXT NOT NULL,
+            action TEXT NOT NULL,
+            token TEXT NOT NULL,
+            object_id INTEGER,
+            claimed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (owner_key, action, token)
+        )');
+
         // The documents the installed application puts aside (schema/
         // core.sql: held_documents, Core\File\Held, issue #502). The two
         // UNIQUE keys are declared: a token is looked up by its hash.

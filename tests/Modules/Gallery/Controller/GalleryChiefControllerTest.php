@@ -156,7 +156,8 @@ class GalleryChiefControllerTest extends TestCase
         $this->controller = new GalleryChiefController(
             $twig, $albumService, $mediaService, $this->mediaRepository, $accessService, $sectionService, $settingService,
             $storageLocationRepository, $storageLocationService, $this->galleryLocationService, new \Core\File\ChunkedUploadStore($this->chunkStorageDir),
-            journal: new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
+            journal: new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo)),
+            creations: new \Core\Creation\CreationGuard(new \Core\Creation\CreationClaimRepository($this->pdo))
         );
 
         if (session_status() === PHP_SESSION_NONE) {
@@ -1422,5 +1423,28 @@ class GalleryChiefControllerTest extends TestCase
             $this->controller->recordUploadedMedia($this->jsonRequest(['_csrf_token' => $this->csrfToken(), 'media_ids' => ['x']]), ['id' => (string) $id])->getStatusCode()
         );
         $this->assertSame([], $this->galleryJournal());
+    }
+
+    /** Issue #2144: a double tap is one album; a refused one is corrected and sent again. */
+    public function testTheSameSendTwiceIsOneAlbumAndLeadsToIt(): void
+    {
+        $body = [
+            'type' => 'local', 'album_date' => '2026-07-01', '_csrf_token' => $this->csrfToken(),
+            'creation_token' => \Core\Creation\CreationToken::draw(),
+        ];
+        $send = fn (string $title): \Core\Http\Response => $this->controller->store(
+            new Request('POST', '/gallery', [], $body + ['title' => $title], [], []),
+            []
+        );
+
+        $this->assertSame(422, $send('')->getStatusCode());
+        $first = $send('Camp');
+        $second = $send('Camp');
+
+        $id = (int) $this->pdo->query('SELECT MIN(id) FROM gallery_albums')->fetchColumn();
+        $this->assertSame('/gallery/' . $id . '/edit', $first->getHeaders()['Location'] ?? null);
+        $this->assertSame('/gallery/' . $id . '/edit', $second->getHeaders()['Location'] ?? null);
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM gallery_albums')->fetchColumn());
+        $this->assertCount(1, $this->galleryJournal(), 'and one line');
     }
 }

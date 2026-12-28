@@ -9,6 +9,10 @@ declare(strict_types=1);
 namespace Modules\Finance\Controller;
 
 use Core\Config\ScoutYearService;
+use Core\Creation\CreationClaim;
+use Core\Creation\CreationGuard;
+use Core\Creation\CreationOwner;
+use Core\Creation\CreationToken;
 use Core\Http\Controller\AbstractController;
 use Core\Http\FlashMessage;
 use Core\Http\Request;
@@ -56,7 +60,8 @@ class CampaignController extends AbstractController
         private ReceivableAllocationService $allocationService,
         private PaymentLabelService $paymentLabelService,
         private ScoutYearService $scoutYears,
-        private FinanceJournal $journal = new FinanceJournal()
+        private FinanceJournal $journal = new FinanceJournal(),
+        private CreationGuard $creations = new CreationGuard()
     ) {
     }
 
@@ -128,6 +133,28 @@ class CampaignController extends AbstractController
             return $this->renderForm(['error' => self::SESSION_EXPIRED]);
         }
 
+        $created = function (int $campaignId): Response {
+            FlashMessage::set('success', 'La campagne a été créée.');
+
+            return $this->redirect('/finance/campaigns/' . $campaignId);
+        };
+
+        // A double tap is one campaign, and one set of receivables (#2144).
+        return $this->creations->once(
+            'finance.campaign',
+            CreationOwner::account(AuthSession::getUserAccountId()),
+            $request->getBody(CreationToken::FIELD),
+            fn (CreationClaim $claim): Response => $this->createCampaign($request, $claim, $created),
+            $created,
+            fn (): Response => $this->creationStillRunning('/finance/campaigns')
+        );
+    }
+
+    /**
+     * @param callable(int): Response $created
+     */
+    private function createCampaign(Request $request, CreationClaim $claim, callable $created): Response
+    {
         $file = $request->getFile('spreadsheet');
         if ($file === null || (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
             return $this->renderForm(['error' => 'Aucun fichier fourni, ou erreur pendant le chargement.']);
@@ -142,7 +169,8 @@ class CampaignController extends AbstractController
                 (string) $file['tmp_name'],
                 (string) $file['name'],
                 Role::fromString(AuthSession::getRole()),
-                AuthSession::getUserAccountId()
+                AuthSession::getUserAccountId(),
+                $claim->created(...)
             );
         } catch (CampaignImportException $e) {
             // The refusal names every offending line at once, with what
@@ -157,9 +185,7 @@ class CampaignController extends AbstractController
             return $this->renderForm(['error' => $e->getMessage()]);
         }
 
-        FlashMessage::set('success', 'La campagne a été créée.');
-
-        return $this->redirect('/finance/campaigns/' . $campaignId);
+        return $created($campaignId);
     }
 
     /**

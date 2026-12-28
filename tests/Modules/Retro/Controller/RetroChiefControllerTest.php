@@ -490,7 +490,8 @@ class RetroChiefControllerTest extends TestCase
             $boardService,
             $this->settingService,
             $this->scoutYearResolver,
-            $this->moduleManager
+            $this->moduleManager,
+            creations: new \Core\Creation\CreationGuard(new \Core\Creation\CreationClaimRepository($this->pdo))
         );
     }
 
@@ -673,5 +674,34 @@ class RetroChiefControllerTest extends TestCase
         $board = $this->boardRepository->findById($id);
         $this->assertNotNull($board);
         $this->assertNotSame('tok-regenerate', $board->token, 'the old link still works');
+    }
+
+    /** Issue #2144: a double tap is one board; a refused one is corrected and sent again. */
+    public function testTheSameSendTwiceIsOneBoard(): void
+    {
+        $controller = $this->controllerWithRealBoardService();
+        $body = [
+            '_csrf_token' => $this->csrfToken(), 'creation_token' => \Core\Creation\CreationToken::draw(),
+            'board_date' => '2026-07-01', 'vote_mode' => 'unlimited', 'access_mode' => 'public',
+            'max_comment_length' => '140', 'auto_close_delay' => '7d', 'close_notify_enabled' => '0',
+        ];
+        $send = static fn (string $title): \Core\Http\Response => $controller->store(
+            new Request('POST', '/retro', [], $body + ['title' => $title], [], []),
+            []
+        );
+
+        $this->assertSame('/retro/create', $send('')->getHeaders()['Location'] ?? null);
+        FlashMessage::get();
+        foreach ([1, 2] as $tap) {
+            $this->assertSame('/retro', $send('Camp')->getHeaders()['Location'] ?? null, "tap {$tap}");
+            $this->assertSame(['type' => 'success', 'message' => 'Rétrospective créée.'], $this->flash());
+        }
+
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM retro_boards')->fetchColumn());
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM scheduled_actions WHERE module_id = 'retro'")->fetchColumn(),
+            'closed once'
+        );
     }
 }
