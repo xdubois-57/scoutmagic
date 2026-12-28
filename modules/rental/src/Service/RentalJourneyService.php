@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Rental\Service;
 
+use Modules\Rental\Payment\InvoiceBalance;
 use Modules\Rental\Booking\BookingJourney;
 use Modules\Rental\Booking\BookingMilestone;
 use Modules\Rental\Booking\BookingMilestones;
@@ -180,7 +181,7 @@ class RentalJourneyService
         $booking = $this->bookings->findById($booking->id) ?? $booking;
         $payment = $this->payment($booking, $asset);
 
-        return RenterNextStep::of(
+        $step = RenterNextStep::of(
             $booking,
             BookingJourney::of(
                 $this->milestones($booking, $asset, $now, null, $payment),
@@ -189,6 +190,26 @@ class RentalJourneyService
             ),
             $now,
             $payment
+        );
+        if (!$step->isPayment) {
+            return $step;
+        }
+        // Never ask for money the invoice says is not owed (issue #2140).
+        $balance = $this->invoiceBalance($booking, $asset, $payment);
+
+        return $balance->hasNothingToPay() ? RenterNextStep::nothingToPay($balance) : $step;
+    }
+
+    /**
+     * What the booking's invoice concludes on, read now.
+     *
+     * @param array<string, mixed>|null $payment payment()'s answer, when the caller has it
+     */
+    public function invoiceBalance(RentalBooking $booking, RentalAsset $asset, ?array $payment = null): InvoiceBalance
+    {
+        return InvoiceBalance::of(
+            $payment ?? $this->payment($booking, $asset),
+            $this->stay?->latestValidatedSettlement($booking->id)
         );
     }
 }

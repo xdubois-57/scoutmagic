@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Rental\Service;
 
+use Modules\Rental\Stay\ReadingPhase;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Security\EncryptionService;
@@ -752,5 +753,96 @@ final class RentalClosureServiceTest extends TestCase
             static fn($entry): array => ['summary' => $entry->summary, 'to' => $entry->toValue],
             $audit->page(BookingAudit::ENTITY_TYPE, $booking->id, 1, 50)->entries
         );
+    }
+
+    // ── No cancellation once the stay is under way (issue #2140) ────────
+
+    private function cancel(RentalBooking $booking, string $when): void
+    {
+        $this->operations->changeStatus(
+            $this->reload($booking->id),
+            BookingStatus::CANCELLED,
+            1,
+            new \DateTimeImmutable($when, new \DateTimeZone('Europe/Brussels'))
+        );
+    }
+
+    private function assertCancellingIsRefused(RentalBooking $booking, string $when, string $expected): void
+    {
+        try {
+            $this->cancel($booking, $when);
+            $this->fail('the booking was cancelled');
+        } catch (RentalException $e) {
+            $this->assertSame($expected, $e->getMessage());
+        }
+        $this->assertSame(BookingStatus::CONFIRMED, $this->reload($booking->id)->status);
+    }
+
+    public function testTheDepartureDayStillAllowsTheCancellation(): void
+    {
+        $booking = $this->confirmedBooking();
+
+        $this->cancel($booking, '2027-03-15 23:30:00');
+
+        $this->assertSame(BookingStatus::CANCELLED, $this->reload($booking->id)->status);
+    }
+
+    public function testTheDayAfterTheDepartureRefusesTheCancellationInBelgianTime(): void
+    {
+        $booking = $this->confirmedBooking();
+
+        // 23:30 UTC on the departure day is already the next day in Belgium.
+        try {
+            $this->operations->changeStatus(
+                $booking,
+                BookingStatus::CANCELLED,
+                1,
+                new \DateTimeImmutable('2027-03-15 23:30:00', new \DateTimeZone('UTC'))
+            );
+            $this->fail('the booking was cancelled');
+        } catch (RentalException $e) {
+            $this->assertSame(RentalClosureService::REFUSED_CANCEL_STAY_OVER, $e->getMessage());
+        }
+        $this->assertSame(BookingStatus::CONFIRMED, $this->reload($booking->id)->status);
+    }
+
+    public function testASignedArrivalInventoryRefusesTheCancellation(): void
+    {
+        $booking = $this->confirmedBooking();
+        (new RentalStayRepository($this->pdo, $this->encryption))->recordInventoryValidation(
+            $booking->id,
+            ReadingPhase::ARRIVAL,
+            new \DateTimeImmutable('2027-03-12 10:00:00'),
+            1
+        );
+
+        $this->assertCancellingIsRefused(
+            $booking,
+            '2027-03-12 12:00:00',
+            RentalClosureService::REFUSED_CANCEL_ARRIVAL_SIGNED
+        );
+    }
+
+    public function testAValidatedSettlementRefusesTheCancellationAndTheDebtStays(): void
+    {
+        $booking = $this->bookingWithABalanceDue();
+
+        $this->assertCancellingIsRefused(
+            $booking,
+            '2027-03-10 10:00:00',
+            RentalClosureService::REFUSED_CANCEL_SETTLED
+        );
+        $this->assertSame(65000, $this->moneyOf($booking)['remaining_cents']);
+    }
+
+    public function testAnOtherStateIsNotJudged(): void
+    {
+        $booking = $this->confirmedBooking();
+        $this->bookingRepository->setStatus($booking->id, BookingStatus::RECEIVED, new \DateTimeImmutable());
+
+        $this->assertNull($this->closure->whyNotCancellable(
+            $this->reload($booking->id),
+            new \DateTimeImmutable('2028-01-01')
+        ));
     }
 }

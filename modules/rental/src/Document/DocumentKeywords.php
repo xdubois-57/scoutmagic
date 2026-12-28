@@ -108,6 +108,11 @@ final class DocumentKeywords
         'contact_donnees' => "Où écrire pour les données personnelles : l'adresse de contact du site, "
             . "ou celle du bailleur",
         'duree_conservation' => 'Combien de temps les données de la location sont conservées',
+        // Issue #2140 — the invoice; « — » anywhere else.
+        'detail_facture' => 'Facture : le détail des lignes facturées, celles du décompte final une fois validé',
+        'montant_recu' => 'Facture : « Déjà reçu : 150,00 €. » ; rien quand les paiements ne sont pas suivis',
+        'conclusion_facture' => 'Facture : le reste à payer avec le compte, la communication et l\'échéance, '
+            . '« rien à payer » ou le montant à vous rembourser',
         // Issue #980 — the supplementary invoice; « — » anywhere else.
         'numero_facture_complementaire' => 'Facture complémentaire : son numéro, la référence suivie de C1, C2…',
         'facture_origine' => "Facture complémentaire : la facture qu'elle complète, son numéro et sa date, "
@@ -132,7 +137,7 @@ final class DocumentKeywords
      * « N° d'entreprise : — » on the contract of every landlord without
      * one, which is most of them (issue #977).
      */
-    private const OMITTED_WHEN_EMPTY = ['mention_bce_bailleur'];
+    private const OMITTED_WHEN_EMPTY = ['mention_bce_bailleur', 'montant_recu'];
 
     /**
      * The shared engine, on this module's own vocabulary: `{{ mot_cle }}`

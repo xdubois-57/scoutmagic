@@ -14,6 +14,7 @@ use Core\Mail\MailService;
 use Core\Mail\Template\EmailTemplateRenderer;
 use Core\Mail\Template\RenderedEmail;
 use Core\Service\DateInput;
+use Modules\Rental\Payment\InvoiceBalance;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Booking\RenterDecision;
 use Modules\Rental\Booking\RenterNextStep;
@@ -663,7 +664,9 @@ class RentalBookingMailService
             'document_subject' => ($isResend ? 'À nouveau : ' : '') . $documentLabel,
             'document_label' => $documentLabel,
             'document_description' => self::documentDescription($type),
-        ], $type === \Modules\Rental\Document\DocumentType::INVOICE ? RenterNextStep::payInvoice() : null);
+        ], $type === \Modules\Rental\Document\DocumentType::INVOICE
+            ? RenterNextStep::payInvoice($this->invoiceBalance($booking, $asset))
+            : null);
 
         $this->deliver(
             $booking,
@@ -1326,6 +1329,16 @@ class RentalBookingMailService
      * under the status: the page and the e-mails cannot contradict each
      * other. Null when it cannot be worked out.
      */
+    private function invoiceBalance(RentalBooking $booking, RentalAsset $asset): ?InvoiceBalance
+    {
+        try {
+            return $this->journey?->invoiceBalance($booking, $asset);
+        } catch (\Throwable) {
+            // Unknown is not « nothing to pay »: the e-mail then asks, as before.
+            return null;
+        }
+    }
+
     public function renterNextStep(RentalBooking $booking, RentalAsset $asset): ?RenterNextStep
     {
         try {

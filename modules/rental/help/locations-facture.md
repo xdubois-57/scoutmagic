@@ -12,8 +12,7 @@ paths: /mes-locations/*/reservations/*/facture
 related: locations-etat-des-lieux, locations-documents, locations-finances, gerer-les-locations, locations-facture-complementaire
 ---
 
-La page « Facture » d'une réservation réunit, dans cet ordre, les trois
-choses dont la facture est faite : le décompte final, les coordonnées de
+La page « Facture » réunit le décompte final, les coordonnées de
 facturation, puis la facture.
 
 ## Le décompte final
@@ -42,24 +41,25 @@ une version validée : les lignes du décompte validé plus « Montant non
 recouvré », avec sa date et son motif. Elle ne donne jamais de facture
 complémentaire.
 
-Les incidents tranchés s'affichent avec leur montant, en lecture seule.
-Une décision se change sur la page « État des lieux ».
-Une décision prise après la validation est signalée en tête de page,
-avec « Enregistrer un nouveau décompte » ; si la facture était partie, une
-facture complémentaire porte la différence (voir l'aide sur la facture
-complémentaire).
+Les incidents tranchés s'affichent en lecture seule ; une décision se
+change sur la page « État des lieux ». Prise après la validation, elle est
+signalée en tête de page ; si la facture était partie, voir l'aide sur la
+facture complémentaire.
 
 ## Les coordonnées de facturation
 
 Raison sociale, e-mail, adresse, numéros de TVA et d'entreprise,
 référence de commande, et le responsable du groupe sur place. Le locataire
 les donne avec sa demande et les corrige depuis sa page de suivi ; ici,
-rien n'est obligatoire. Sans le nom et l'adresse, le contrat ne se génère
-pas. Tout est chiffré au
-repos. Une fois ceux-ci connus, le bloc se replie : « Modifier » le
-rouvre.
+rien n'est obligatoire, mais sans nom ni adresse le contrat ne se génère
+pas. Tout est chiffré au repos.
 
 ## La facture
+
+Après un décompte validé, elle reprend ses lignes, le total retenu et le
+nombre réel de participants ; avant, le prix convenu. Elle indique ce qui
+est déjà reçu et se termine par « Reste à payer » (compte, communication,
+échéance), « Rien à payer » ou « À vous rembourser ».
 
 Le texte se rédige dans les gabarits du bien ; pour cette réservation
 seulement, ajustez-le avant de générer. Chaque génération crée une
@@ -67,10 +67,8 @@ version de plus, sans écraser la précédente.
 
 **La facture attend la fin de l'état des lieux.** Tant que celui de
 sortie n'est pas validé, le bouton est remplacé par une
-phrase qui dit pourquoi, avec un lien vers l'état des lieux. Un bien
-sans modèle d'état des lieux ni compteurs n'attend rien.
+phrase et un lien. Un bien sans état des lieux n'attend rien.
 
 « Envoyer la facture » l'envoie au locataire par e-mail, après une
-confirmation qui dit à quelle adresse. Une fois envoyée, son texte ne se
-modifie plus. La facture reste listée sur la page « Documents », d'où
-elle se renvoie aussi.
+confirmation. Son texte ne se modifie alors plus ; elle se renvoie depuis
+« Documents ».

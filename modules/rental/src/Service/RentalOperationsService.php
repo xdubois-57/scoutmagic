@@ -156,6 +156,18 @@ class RentalOperationsService
                 }
             }
 
+            // Under the same lock, for the same reason: an inventory signed or
+            // a settlement validated since the page was rendered decides.
+            if ($target === BookingStatus::CANCELLED && $this->closureService !== null) {
+                $refusal = $this->closureService->whyNotCancellable(
+                    $this->bookingRepository->findById($booking->id) ?? $booking,
+                    $now
+                );
+                if ($refusal !== null) {
+                    throw new RentalException($refusal);
+                }
+            }
+
             if (!$this->bookingRepository->compareAndSetStatus($booking->id, $booking->status, $target, $now)) {
                 // Somebody else moved it between the page render and this
                 // click. Saying so is far better than silently applying the

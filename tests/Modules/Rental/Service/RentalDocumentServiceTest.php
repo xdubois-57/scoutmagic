@@ -2768,4 +2768,112 @@ class RentalDocumentServiceTest extends TestCase
         );
         $this->assertStringContainsString('Décompte final validé : 390,00 €', $read($supplement->id));
     }
+
+    // ── What an invoice says of the money (issue #2140) ─────────────────
+
+    /** @return array<string, ?string> the values the invoice was rendered from */
+    private function invoiceValues(RentalBooking $booking, ?\Modules\Rental\Stay\Settlement $settlement): array
+    {
+        $document = $this->service->generate(
+            $booking,
+            $this->asset(),
+            DocumentType::INVOICE,
+            $this->settings(),
+            '+++123/4567/89012+++',
+            null,
+            $settlement
+        );
+        $this->assertSame(
+            $settlement?->keptCents() ?? $booking->effectiveTotalCents(),
+            $document->billedKeptCents,
+            'the amount recorded as billed is the one printed'
+        );
+
+        $snapshot = $this->documentRepository->findSnapshot($document->id);
+        $this->assertStringNotContainsString('annexe', $this->renderedTextOf($document->id));
+
+        return $snapshot;
+    }
+
+    public function testAnInvoiceAfterTheSettlementBillsItsLinesAndRealTotal(): void
+    {
+        $booking = $this->createBooking();
+        $settlement = $this->settlement(
+            1,
+            1,
+            [['Séjour', 36000, 'agreed'], ['Électricité', 7995, 'meter']],
+            balanceCents: 43995,
+            bookingId: $booking->id
+        );
+
+        $values = $this->invoiceValues($booking, $settlement);
+
+        $this->assertSame('439,95 €', $values['prix_total']);
+        $this->assertStringContainsString('Électricité : 79,95 €', (string) $values['detail_facture']);
+        $conclusion = (string) $values['conclusion_facture'];
+        $this->assertStringStartsWith('Reste à payer : 439,95 €', $conclusion);
+        $this->assertStringContainsString('au plus tard le 19/08/2027', $conclusion);
+        $this->assertStringContainsString('+++123/4567/89012+++', $conclusion);
+    }
+
+    public function testAnInvoiceOwingTheRenterSaysSoAndAsksNothing(): void
+    {
+        $booking = $this->createBooking();
+        $settlement = $this->settlement(
+            1,
+            1,
+            [['Séjour', 36000, 'agreed']],
+            balanceCents: -20000,
+            bookingId: $booking->id
+        );
+
+        $this->assertStringStartsWith(
+            'À vous rembourser : 200,00 €',
+            (string) $this->invoiceValues($booking, $settlement)['conclusion_facture']
+        );
+    }
+
+    public function testAnInvoiceFullyPaidSaysThereIsNothingToPay(): void
+    {
+        $booking = $this->createBooking();
+        $settlement = $this->settlement(
+            1,
+            1,
+            [['Séjour', 36000, 'agreed']],
+            bookingId: $booking->id
+        );
+
+        $this->assertStringStartsWith(
+            'Rien à payer',
+            (string) $this->invoiceValues($booking, $settlement)['conclusion_facture']
+        );
+    }
+
+    public function testAnInvoiceBeforeAnySettlementStatesWhatIsLeft(): void
+    {
+        $values = $this->invoiceValues($this->createBooking(), null);
+
+        $this->assertSame('360,00 €', $values['prix_total']);
+        $this->assertNull($values['montant_recu']);
+        $this->assertStringStartsWith('Reste à payer : 360,00 €', (string) $values['conclusion_facture']);
+        $this->assertStringContainsString('à communiquer par écrit', (string) $values['conclusion_facture']);
+    }
+
+    public function testAUnitsOwnTemplatePrintsTheRealTotalOnAnInvoice(): void
+    {
+        $booking = $this->createBooking();
+        $this->setTemplate('<p>Total : {{ prix_total }} ({{ participants }})</p>', DocumentType::INVOICE);
+        $settlement = $this->settlement(
+            1,
+            1,
+            [['Séjour', 43995, 'agreed']],
+            balanceCents: 43995,
+            bookingId: $booking->id
+        );
+
+        $values = $this->invoiceValues($booking, $settlement);
+
+        $this->assertSame('439,95 €', $values['prix_total']);
+        $this->assertSame('20', $values['participants']);
+    }
 }

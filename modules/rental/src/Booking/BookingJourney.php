@@ -53,7 +53,9 @@ final class BookingJourney
         private readonly ?\DateTimeImmutable $holdUntil = null,
         private readonly ?\DateTimeImmutable $lateSince = null,
         private readonly ?\DateTimeImmutable $holdLapsedSince = null,
-        private readonly ?\DateTimeImmutable $firmlyHeldSince = null
+        private readonly ?\DateTimeImmutable $firmlyHeldSince = null,
+        /** False once a stay has gone too far to be cancelled (issue #2140). */
+        private readonly bool $cancellable = true
     ) {
     }
 
@@ -76,7 +78,8 @@ final class BookingJourney
         ?\DateTimeImmutable $holdUntil = null,
         ?\DateTimeImmutable $lateSince = null,
         ?\DateTimeImmutable $holdLapsedSince = null,
-        ?\DateTimeImmutable $firmlyHeldSince = null
+        ?\DateTimeImmutable $firmlyHeldSince = null,
+        bool $cancellable = true
     ): self {
         /** @var array<string, list<BookingMilestone>> $grouped */
         $grouped = [];
@@ -132,7 +135,8 @@ final class BookingJourney
             $holdUntil,
             $lateSince,
             $holdLapsedSince,
-            $firmlyHeldSince
+            $firmlyHeldSince,
+            $cancellable
         );
     }
 
@@ -385,7 +389,9 @@ final class BookingJourney
             // Confirming is never one decision among others (#708, IT-13):
             // it is the last line of the agreement, offered there once the
             // agreement is complete.
-            if ($to !== $forward && $to !== BookingStatus::CONFIRMED) {
+            if ($to !== $forward && $to !== BookingStatus::CONFIRMED
+                && ($to !== BookingStatus::CANCELLED || $this->cancellable)
+            ) {
                 $others[] = MilestoneAction::transition($to, $this->status);
             }
         }
