@@ -238,6 +238,17 @@ class CampsChiefControllerTest extends TestCase
         $this->assertStringContainsString('alert-danger', $html);
     }
 
+    public function testAnAmbiguousPriceComesBackAsTypedAndCreatesNothing(): void
+    {
+        $response = $this->post(['place_name' => 'Ferme de la Vallée', 'price' => '2.450']);
+        $html = html_entity_decode($response->getBody(), ENT_QUOTES);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('Le montant « 2.450 » peut se lire de deux façons', $html);
+        $this->assertMatchesRegularExpression('/<input[^>]*name="price"[^>]*value="2\.450"/', $html);
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM camp_camps')->fetchColumn());
+    }
+
     public function testARefusedCreationKeepsTheTickedSections(): void
     {
         $this->pdo->exec("INSERT INTO age_branches (id, desk_code, label, sort_order) VALUES (1, 'LOU', 'Louveteaux', 1)");

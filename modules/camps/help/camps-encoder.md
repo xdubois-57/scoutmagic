@@ -47,5 +47,6 @@ exactement ce qu'un futur staff a besoin de savoir.
 
 ## Le prix
 
-Écrivez-le comme il est écrit sur le devis : « 2450 », « 2 450 » ou
-« 2450,50 » sont acceptés indifféremment.
+Écrivez « 2450 », « 2 450 » ou « 2450,50 ». Un devis qui indique
+« 2.450 » peut vouloir dire 2 450 € ou 2,45 € : le site le refuse et vous
+demande d'écrire « 2450 » ou « 2,45 ».

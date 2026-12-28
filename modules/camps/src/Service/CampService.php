@@ -10,6 +10,7 @@ namespace Modules\Camps\Service;
 
 use Core\Audit\AuditService;
 use Core\Audit\AuditSource;
+use Core\Money\TypedAmount;
 use Core\Service\DateInput;
 use Modules\Camps\Mail\MessageReader;
 use Modules\Camps\Repository\Camp;
@@ -389,11 +390,8 @@ class CampService
     }
 
     /**
-     * Accepts what a chief actually types — "2450", "2 450", "2450,50",
-     * "2450.50 €" — and stores cents. A price is the field most often
-     * copied out of a quote, and refusing a space or a comma would be
-     * refusing the way the number was written in the document it came
-     * from.
+     * What a chief types or copies out of a quote, in cents: `TypedAmount`
+     * reads it, and an amount with two readings is refused (#2152).
      */
     private function cleanPrice(mixed $value): ?int
     {
@@ -402,25 +400,21 @@ class CampService
             return null;
         }
 
-        $normalised = str_replace([' ', "\u{00A0}", '€', ','], ['', '', '', '.'], $value);
-        if (!is_numeric($normalised) || (float) $normalised < 0) {
-            throw new CampsException('Le prix doit être un montant, par exemple 2450 ou 2450,50.');
+        $cents = TypedAmount::cents($value) ?? throw new CampsException(TypedAmount::refusal($value));
+        if ($cents < 0) {
+            throw new CampsException('Le prix ne peut pas être négatif.');
         }
 
-        // Compared as a float BEFORE the cast: far enough above the column
-        // the product overflows what an int can hold, and `(int)` of such a
-        // float is not a number anybody meant. The ceiling is the column's
-        // (`price_cents INT UNSIGNED`) and the one the e-mail reader already
-        // applies, so a price read from a message and a price typed here
-        // cannot disagree (#1247).
-        $cents = round(((float) $normalised) * 100);
+        // The ceiling is the column's (`price_cents INT UNSIGNED`) and the
+        // one the e-mail reader already applies, so a price read from a
+        // message and a price typed here cannot disagree (#1247).
         if ($cents > MessageReader::MAX_PRICE_CENTS) {
             throw new CampsException(
                 'Le prix ne peut pas dépasser ' . CampLabels::money(MessageReader::MAX_PRICE_CENTS) . '.'
             );
         }
 
-        return (int) $cents;
+        return $cents;
     }
 
     private function cleanCount(mixed $value): ?int

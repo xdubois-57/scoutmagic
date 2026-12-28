@@ -757,7 +757,7 @@ class RentalDocumentService
         }
 
         try {
-            return RentalPricingService::parseAmountToCents(str_replace('€', '', $printed));
+            return RentalPricingService::parseAmountToCents($printed);
         } catch (RentalException) {
             return null;
         }

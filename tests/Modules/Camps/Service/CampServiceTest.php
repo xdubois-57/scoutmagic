@@ -124,6 +124,7 @@ class CampServiceTest extends TestCase
         return [
             'plain' => ['2450', 245000],
             'thin space' => ['2 450', 245000],
+            'narrow no-break space' => ["2\u{202F}450", 245000],
             'comma decimals' => ['2450,50', 245050],
             'dot decimals' => ['2450.50', 245050],
             'with currency' => ['2450,50 €', 245050],
@@ -132,10 +133,24 @@ class CampServiceTest extends TestCase
         ];
     }
 
-    public function testANonsensePriceIsRefused(): void
+    #[\PHPUnit\Framework\Attributes\DataProvider('refusedPrices')]
+    public function testAPriceThatIsNotOneAmountIsRefusedWithWhatToWrite(string $typed, string $message): void
     {
         $this->expectException(CampsException::class);
-        $this->service->validate(['year_only' => '2029', 'price' => 'gratuit']);
+        $this->expectExceptionMessage($message);
+        $this->service->validate(['year_only' => '2029', 'price' => $typed]);
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function refusedPrices(): array
+    {
+        return [
+            'a word' => ['gratuit', '« gratuit » n\'est pas lisible'],
+            'dotted thousand' => ['2.450', 'écrivez 2450 ou 2,45.'],
+            'comma thousand' => ['2,450', 'écrivez 2450 ou 2,45.'],
+            'scientific notation' => ['1e3', '« 1e3 » n\'est pas lisible'],
+            'past PHP_INT_MAX in cents' => ['99999999999999999999', 'n\'est pas lisible'],
+        ];
     }
 
     public function testANegativePriceIsRefused(): void
@@ -171,9 +186,6 @@ class CampServiceTest extends TestCase
         return [
             'one cent over' => ['42949672,96'],
             'a round figure over' => ['42949673'],
-            'past PHP_INT_MAX in cents' => ['99999999999999999999'],
-            'scientific notation' => ['1e30'],
-            'infinity' => ['1e999'],
         ];
     }
 

@@ -33,17 +33,16 @@ Trois étapes, dans cet ordre :
    section ».
 2. Ajoutez une colonne **Montant** au fichier, et complétez-la ligne par
    ligne — les montants peuvent différer d'une personne à l'autre,
-   5 000 € au plus par ligne.
+   5 000 € au plus par ligne. Écrivez « 2450 » ou « 2450,50 » :
+   « 2.450 », qui se lit de deux façons, est refusé.
 3. Rechargez le fichier sur la page « Campagnes », sans supprimer les
    autres colonnes, avec le compte et la **catégorie** où classer les
    paiements.
 
 > Ne reconstruisez jamais la liste à la main dans Excel. La colonne
 > « ID interne » produite par l'export est ce qui rattache chaque montant
-> au bon membre. Sans elle, le chargement est refusé — et le site ne
-> devinera pas un membre à partir de son nom : deux frères portent le
-> même nom de famille, et se tromper d'enfant ne se voit nulle part
-> ensuite.
+> au bon membre. Sans elle, le chargement est refusé : le site ne devine
+> pas un membre à partir de son nom, que deux frères partagent.
 
 Une ligne dont l'identifiant est absent, vide ou inconnu fait échouer le
 chargement **entier** : aucune campagne n'est créée, et l'écran nomme

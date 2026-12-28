@@ -225,10 +225,12 @@ class ModuleManifestTest extends TestCase
      * the invoice say what is left to pay (issue #2140). 1.64.4 bills every
      * item of a stock priced per item and day, and keeps the year's prices
      * when a season is added (#2151).
+     *
+     * 1.65.1 refuses an amount that reads two ways, « 1.250 » (#2152).
      */
     public function testTheVersionIncludesPortableUnicodePdfs(): void
     {
-        $this->assertSame('1.65.0', $this->manifest->version);
+        $this->assertSame('1.65.1', $this->manifest->version);
     }
 
     /**
