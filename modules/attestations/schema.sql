@@ -74,6 +74,11 @@ CREATE TABLE IF NOT EXISTS attestation_batches (
     distribution_started_at DATETIME NULL,
     notified_at DATETIME NULL,
 
+    -- TRUE when only the certificates of animés were ticked at deposit (issue
+    -- #2156). What lets the screen say so; FALSE for a batch deposited
+    -- before that rule, whose every recognised line was ticked.
+    only_animes_ticked BOOLEAN NOT NULL DEFAULT FALSE,
+
     -- Who deposited it. ON DELETE SET NULL: losing the account must not
     -- lose the batch, which is a fact about the unit rather than about them.
     created_by INT UNSIGNED NULL,
@@ -130,9 +135,9 @@ CREATE TABLE IF NOT EXISTS attestation_batch_lines (
     -- The certificate itself, already cut and stored encrypted at rest.
     file_id INT UNSIGNED NOT NULL,
 
-    -- Checked by default: everything is distributed unless somebody says
-    -- otherwise, which is the ordinary case. The inverse would mean ticking
-    -- forty boxes for a normal batch.
+    -- Ticked in advance at deposit for an animé's certificate that nothing
+    -- holds back (issue #2156); the others are ticked by hand. Then what the
+    -- reader ticked, kept each time a line is resolved onto a member.
     is_selected BOOLEAN NOT NULL DEFAULT TRUE,
 
     -- Why the line was NOT ticked in advance although its member is known
@@ -141,6 +146,14 @@ CREATE TABLE IF NOT EXISTS attestation_batch_lines (
     -- points at, NULL when the reason is about the whole file.
     check_reason VARCHAR(30) NULL,
     check_page INT UNSIGNED NULL,
+
+    -- The section the certificate's own pages name, by its Desk code
+    -- (sections.desk_code), and whether they name several — then no code is
+    -- kept. Neither: no section named. Kept because the function a line is
+    -- about is worked out again on every display, and when a line is resolved
+    -- onto a member by hand; the deposited text itself is not kept.
+    section_code VARCHAR(20) NULL,
+    several_sections BOOLEAN NOT NULL DEFAULT FALSE,
 
     -- What publication put on the member's page. This is what makes a batch
     -- reversible: it names exactly the rows THIS batch created, so taking

@@ -59,6 +59,11 @@ final class AttestationsPrivacyTest extends ModulePrivacyTestCase
         $this->assertCount(1, $records);
         $this->assertSame('DUPONT Léa', $records[0]['Nom lu sur l\'attestation']);
         $this->assertSame('Attestation fiscale', $records[0]['Type']);
+        $this->assertNull($records[0]['Section citée par l\'attestation']);
+
+        $this->pdo->exec("UPDATE attestation_batch_lines SET section_code = 'SV025B1'");
+        $again = (new AttestationsPersonalDataProvider($this->context))->export(new PrivacySubject([$lea]));
+        $this->assertSame('SV025B1', $again->blocks[0]->records[0]['Section citée par l\'attestation']);
     }
 
     public function testThePreviewCountsLinesFilesAndCandidacies(): void

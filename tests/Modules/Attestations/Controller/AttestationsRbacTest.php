@@ -144,32 +144,80 @@ class AttestationsRbacTest extends TestCase
     }
 
     /**
-     * The year in progress is prefilled, and it is the CURRENT one rather
-     * than the public one: the public year lags behind during a transition,
-     * and a chef d'unité depositing a file in February is working in the
-     * season they are living in. It stays a choice — a certificate covering
-     * the year just gone is routinely filed under the one in progress, and
-     * the site deduces nothing from the file itself.
+     * The year before the one in progress (issue #2156), found by its label:
+     * it is created last here, so no order of ids can stand in for it.
      */
-    public function testTheDepositFormPreselectsTheCurrentScoutYear(): void
+    public function testTheDepositFormPreselectsTheYearBeforeTheOneInProgress(): void
+    {
+        $current = (new ScoutYearService($this->pdo))->getCurrentYear();
+        $this->pdo->exec('DELETE FROM scout_years WHERE id <> ' . (int) $current['id']);
+        AttestationsTestHelper::createScoutYear($this->pdo, '2019-2020');
+        $previousId = AttestationsTestHelper::createScoutYear(
+            $this->pdo,
+            ScoutYearService::previousLabel($current['label'])
+        );
+
+        $this->assertSame($previousId, $this->selectedYear($this->depositPage()));
+    }
+
+    /** No year just before: the one in progress, never an older one, and none is created. */
+    public function testWithoutAPreviousYearTheOneInProgressIsPreselected(): void
+    {
+        $current = (new ScoutYearService($this->pdo))->getCurrentYear();
+        $this->pdo->exec('DELETE FROM scout_years WHERE id <> ' . (int) $current['id']);
+        AttestationsTestHelper::createScoutYear($this->pdo, '2019-2020');
+
+        $this->assertSame((int) $current['id'], $this->selectedYear($this->depositPage()));
+        $this->assertNull(
+            (new ScoutYearService($this->pdo))->findByLabel(ScoutYearService::previousLabel($current['label']))
+        );
+    }
+
+    /** The year chosen comes back with the refusal, not the form's own default. */
+    public function testAChosenYearSurvivesARefusedDeposit(): void
+    {
+        AuthSession::login(1, 'chef-unite@test.be', 'admin');
+        $chosenId = AttestationsTestHelper::createScoutYear($this->pdo, '2019-2020');
+        $typed = [
+            'scout_year_id' => (string) $chosenId,
+            'category' => AttestationCategory::Attendance->value,
+            'label' => 'Camp 2020',
+        ];
+        $notAPdf = sys_get_temp_dir() . '/attestations_not_pdf_' . bin2hex(random_bytes(4)) . '.pdf';
+        file_put_contents($notAPdf, 'Ceci n\'est pas un PDF.');
+
+        try {
+            $refusals = [
+                $this->post($notAPdf, $typed),
+                $this->post(AttestationsTestHelper::goldenFixturePath(), ['label' => ' '] + $typed),
+            ];
+        } finally {
+            @unlink($notAPdf);
+        }
+
+        foreach ($refusals as $response) {
+            $this->assertSame(200, $response->getStatusCode());
+            $this->assertSame($chosenId, $this->selectedYear((string) $response->getBody()));
+        }
+        $this->assertStringContainsString('value="Camp 2020"', (string) $refusals[0]->getBody());
+    }
+
+    private function depositPage(): string
     {
         AuthSession::login(1, 'chef-unite@test.be', 'admin');
 
-        $currentYearId = (int) (new ScoutYearService($this->pdo))->getCurrentYear()['id'];
-        $otherYearId = AttestationsTestHelper::createScoutYear($this->pdo, '2019-2020');
-
-        $body = (string) preg_replace('/\s+/', ' ', (string) $this->frontController()
+        return (string) $this->frontController()
             ->handle(new Request('GET', '/admin/attestations', [], [], [], []))
-            ->getBody());
+            ->getBody();
+    }
 
-        $this->assertMatchesRegularExpression(
-            '#<option value="' . $currentYearId . '"[^>]*selected#',
-            $body
-        );
-        $this->assertDoesNotMatchRegularExpression(
-            '#<option value="' . $otherYearId . '"[^>]*selected#',
-            $body
-        );
+    /** The one year the deposit form has selected. */
+    private function selectedYear(string $body): int
+    {
+        $this->assertSame(1, preg_match('#<select[^>]*name="scout_year_id".*?</select>#s', $body, $select));
+        $this->assertSame(1, preg_match_all('#<option value="(\d+)"[^>]*selected#', $select[0], $chosen));
+
+        return (int) $chosen[1][0];
     }
 
     public function testADepositedBatchIsListedAndLinksToItsVerificationScreen(): void
@@ -286,7 +334,13 @@ class AttestationsRbacTest extends TestCase
     {
         AuthSession::login(1, 'chef-unite@test.be', 'admin');
         AttestationsTestHelper::createMember($this->pdo, $this->scoutYearId, 'Margaux', 'Vandenbrande');
-        AttestationsTestHelper::createMember($this->pdo, $this->scoutYearId, 'Timéo', 'Roskam');
+        AttestationsTestHelper::createMemberWithFunction(
+            $this->pdo,
+            $this->scoutYearId,
+            'Timéo',
+            'Roskam',
+            AttestationsTestHelper::createFunction($this->pdo, 'SCOUT', 'Scout')
+        );
 
         $path = AttestationsTestHelper::writeTemporaryPdf([
             ['ATTESTATION FISCALE', 'VANDENBRANDE Margaux'],
@@ -517,7 +571,8 @@ class AttestationsRbacTest extends TestCase
                     new AttestationPdfReader(),
                     new AttestationPdfSplitter(),
                     $fileStorage,
-                    $journal
+                    $journal,
+                    AttestationsTestHelper::functionResolver($this->pdo)
                 ),
                 $this->storageRoot
             )
@@ -541,7 +596,8 @@ class AttestationsRbacTest extends TestCase
                 $lines,
                 $members,
                 $attestationVerification = new BatchVerificationService(
-                    $connection, $batches, $lines, $files, $fileStorage, $journal
+                    $connection, $batches, $lines, $files, $fileStorage, $journal,
+                    AttestationsTestHelper::functionResolver($this->pdo)
                 ),
                 new BatchPublicationService(
                     $connection,
@@ -561,7 +617,8 @@ class AttestationsRbacTest extends TestCase
                     $journal
                 ),
                 new DuplicateDetector($lines),
-                $scoutYears
+                $scoutYears,
+                AttestationsTestHelper::functionResolver($this->pdo)
             )
         );
 

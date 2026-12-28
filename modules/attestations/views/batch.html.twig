@@ -44,8 +44,15 @@
         {% if is_editable %}
             <div class="alert alert-warning" role="alert">
                 <strong>C'est votre seule occasion de vérifier.</strong>
+                {% if batch.onlyAnimesTicked %}
+                    Seules les attestations reconnues d'animés sont cochées d'avance ; ajoutez les autres si besoin.
+                {% endif %}
                 Les lignes décochées sont supprimées à la validation, et un lot publié ne se modifie
                 plus : les attestations conservées restent consultables, mais plus rien ne s'y décide.
+                {% if batch.onlyAnimesTicked and has_unconfirmed_roles %}
+                    <br>Le rôle de certaines fonctions n'est pas confirmé dans
+                    « Correspondances Desk » : leurs attestations ne sont pas cochées d'avance.
+                {% endif %}
             </div>
         {% endif %}
 
@@ -87,7 +94,7 @@
             <div class="mb-3">
                 {% include 'partials/select_bar.html.twig' with {
                     picker_id: 'attestations-function-filter',
-                    label: 'Fonction principale',
+                    label: 'Fonction',
                     items: functions,
                     mode: 'multi',
                     none_selected_text: 'Toutes les fonctions',
@@ -121,7 +128,7 @@
                             id="attestations-toggle-visible"
                             data-select-label="Sélectionner les {n} lignes affichées"
                             data-deselect-label="Désélectionner les {n} lignes affichées">
-                        Désélectionner les {{ lines|length }} lignes affichées
+                        Sélectionner les lignes affichées
                     </button>
                 {% endif %}
             </div>
@@ -137,16 +144,19 @@
                         {% set summary = line.memberId ? summaries[line.memberId]|default(null) : null %}
                         {% set warning = warnings[line.id]|default(null) %}
                         {% set check = is_editable ? line.checkMessage() : null %}
-                        {% set highlighted = line.needsAttention() or check %}
+                        {% set line_function = line_functions[line.id]|default(null) %}
+                        {% set doubt = is_editable and line_function ? line_function.doubt(scout_year_label) : null %}
+                        {% set highlighted = line.needsAttention() or check or doubt %}
                         <div class="list-group-item attestations-line{{ highlighted ? ' border-warning' : '' }}"
                              data-line-id="{{ line.id }}"
                              data-needs-check="{{ check ? '1' : '0' }}"
                              data-needs-member="{{ line.needsAttention() ? '1' : '0' }}"
-                             {# A row with no member has no function, so it is
-                                never hidden by the filter: masking it at the
+                             {# A row with no member, or whose function is in
+                                doubt, has none to filter on, so it is never
+                                hidden by the filter: masking it at the
                                 first sort would make it vanish without ever
                                 being dealt with. #}
-                             data-function="{{ summary and summary.functionLabel ? summary.functionLabel : '' }}"
+                             data-function="{{ line_function.function.label|default('') }}"
                              data-always-visible="{{ highlighted ? '1' : '0' }}">
                             <div class="d-flex flex-column flex-md-row gap-2 align-items-md-center">
                                 <div class="d-flex align-items-center gap-3 flex-grow-1 min-w-0">
@@ -199,22 +209,22 @@
                                             <div class="min-w-0">
                                                 <div class="text-truncate">{{ summary.fullName }}</div>
                                                 <div class="small text-body-secondary text-truncate">
-                                                    {{ summary.functionLabel|default('sans fonction') }} — {{ summary.scoutYearLabel }}
+                                                    {{ line_function.function.label|default('fonction indéterminée') }} — {{ scout_year_label }}{% if line_function and line_function.sectionLabel() %} · {{ line_function.sectionLabel() }}{% endif %}
                                                 </div>
                                             </div>
                                         </div>
                                     {% elseif is_editable and line.candidateMemberIds is not empty %}
                                         {#
-                                          Its own form, submitted on its own:
-                                          resolving an ambiguity is a decision
-                                          about ONE line, and nesting it in the
-                                          validation form would make one gesture
-                                          out of two.
+                                          Its own address, reached from the
+                                          validation form: resolving an ambiguity
+                                          decides ONE line and publishes nothing,
+                                          and the ticks already set travel with it
+                                          instead of being lost when the screen is
+                                          redrawn.
                                         #}
                                         <div class="d-flex gap-2">
                                             <select class="form-select form-select-sm"
-                                                    form="attestations-assign-{{ line.id }}"
-                                                    name="member_id"
+                                                    name="member_id[{{ line.id }}]"
                                                     {# The accessible name starts with the option text a sighted
                                                        user reads (« Choisir un membre »), so voice control can say
                                                        what it sees — WCAG 2.5.3, Label in Name. #}
@@ -228,7 +238,8 @@
                                                 {% endfor %}
                                             </select>
                                             <button type="submit" class="btn btn-sm btn-outline-secondary flex-shrink-0"
-                                                    form="attestations-assign-{{ line.id }}">Rattacher</button>
+                                                    name="line_id" value="{{ line.id }}"
+                                                    formaction="/admin/attestations/{{ batch.id }}/rattacher">Rattacher</button>
                                         </div>
                                     {% else %}
                                         <span class="small text-body-secondary">Aucun membre correspondant</span>
@@ -256,6 +267,16 @@
                                     <i class="bi bi-eye" aria-hidden="true"></i>
                                     À vérifier — {{ check }}
                                     Non cochée d'avance : ouvrez le PDF découpé avant de la cocher.
+                                </p>
+                            {% endif %}
+
+                            {% if doubt %}
+                                <p class="small text-warning-emphasis mb-0 mt-2" data-line-doubt>
+                                    <i class="bi bi-question-circle" aria-hidden="true"></i>
+                                    Fonction indéterminée — {{ doubt }}
+                                    {% if batch.onlyAnimesTicked and not check %}
+                                        Non cochée d'avance : cochez-la si elle doit être distribuée.
+                                    {% endif %}
                                 </p>
                             {% endif %}
 
@@ -290,23 +311,6 @@
                 </div>
             {% endif %}
         </form>
-
-        {#
-          One tiny form per ambiguous line, OUTSIDE the validation form: HTML
-          forbids nesting them, and the `form=` attribute on each control is
-          what lets the select and its button live inside the row.
-        #}
-        {% if is_editable %}
-            {% for line in lines %}
-                {% if line.memberId is null and line.candidateMemberIds is not empty %}
-                    <form method="post" action="/admin/attestations/{{ batch.id }}/rattacher"
-                          id="attestations-assign-{{ line.id }}" class="d-none">
-                        {{ csrf_field()|raw }}
-                        <input type="hidden" name="line_id" value="{{ line.id }}">
-                    </form>
-                {% endif %}
-            {% endfor %}
-        {% endif %}
 
         {#
           « En cas d'erreur » — the way out of the one mistake that is only

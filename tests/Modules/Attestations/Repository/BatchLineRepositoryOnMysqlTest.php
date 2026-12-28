@@ -164,14 +164,14 @@ final class BatchLineRepositoryOnMysqlTest extends TestCase
             [$candidateId]
         );
 
-        $this->assertTrue($this->lines->assignMember($conflictId, $candidateId));
+        $this->assertTrue($this->lines->assignMember($conflictId, $candidateId, true));
         $this->assertSame($candidateId, $this->lines->findById($conflictId)?->memberId);
         $this->assertFalse($this->lines->isCandidate($conflictId, $candidateId), 'the candidates go with the decision');
 
         // A second resolution of the same line — another tab — loses and changes nothing.
         $this->assertFalse($this->lines->assignMember($conflictId, (int) $this->pdo->query(
             'SELECT id FROM members ORDER BY id LIMIT 1'
-        )->fetchColumn()));
+        )->fetchColumn(), true));
         $this->assertSame($candidateId, $this->lines->findById($conflictId)?->memberId);
     }
 
@@ -181,7 +181,7 @@ final class BatchLineRepositoryOnMysqlTest extends TestCase
         $otherId = (int) $this->pdo->lastInsertId();
         $before = $this->lines->findById($this->lineId)?->memberId;
 
-        $this->assertFalse($this->lines->assignMember($this->lineId, $otherId));
+        $this->assertFalse($this->lines->assignMember($this->lineId, $otherId, true));
         $this->assertSame($before, $this->lines->findById($this->lineId)?->memberId);
     }
 
@@ -386,11 +386,55 @@ final class BatchLineRepositoryOnMysqlTest extends TestCase
                 $lines,
                 $files,
                 $storage,
-                $journal
+                $journal,
+                AttestationsTestHelper::functionResolver($this->pdo)
             ),
             new MemberDocumentRepository($pdo),
             $scheduler ?? SchedulerService::forPdo($pdo),
             $journal
         );
+    }
+
+    /**
+     * The section named and the ticks (issue #2156), on the real columns.
+     */
+    public function testTheSectionAndTheTickAreStoredAsRead(): void
+    {
+        $line = $this->lines->findById($this->lineId);
+        $this->assertNull($line?->section()->code);
+        $this->assertFalse($line?->section()->several);
+        $this->assertFalse($this->batches->findById($this->batchId)?->onlyAnimesTicked);
+
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('D9')");
+        $memberId = (int) $this->pdo->lastInsertId();
+        $this->pdo->exec(
+            "INSERT INTO files (relative_path, original_name, mime_type, size_bytes, role_min)
+             VALUES ('a/c', 'y.pdf', 'application/pdf', 10, 'admin')"
+        );
+        $fileId = (int) $this->pdo->lastInsertId();
+        $create = fn(int $position, \Modules\Attestations\Value\SectionMention $section): int => $this->lines->create(
+            $this->batchId,
+            $position,
+            3,
+            4,
+            'AUTRE Nom',
+            $memberId,
+            \Modules\Attestations\Value\MatchState::Matched,
+            $fileId,
+            [],
+            null,
+            null,
+            $section,
+            false
+        );
+
+        $named = $this->lines->findById($create(2, \Modules\Attestations\Value\SectionMention::of(['SV025B1'])));
+        $this->assertSame('SV025B1', $named?->section()->code);
+        $this->assertFalse($named->isSelected);
+        $several = $this->lines->findById(
+            $create(3, \Modules\Attestations\Value\SectionMention::of(['SV025B1', 'SV025L1']))
+        );
+        $this->assertNull($several?->section()->code);
+        $this->assertTrue($several?->section()->several);
     }
 }

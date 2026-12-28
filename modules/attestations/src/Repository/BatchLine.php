@@ -11,6 +11,7 @@ namespace Modules\Attestations\Repository;
 use Modules\Attestations\Value\DeliveryState;
 use Modules\Attestations\Value\LineCheck;
 use Modules\Attestations\Value\MatchState;
+use Modules\Attestations\Value\SectionMention;
 
 /**
  * One certificate, already cut out of the deposited file and waiting for a
@@ -44,7 +45,8 @@ final class BatchLine
         public readonly DeliveryState $deliveryState = DeliveryState::Pending,
         public readonly ?string $sentAt = null,
         public readonly ?LineCheck $check = null,
-        public readonly ?int $checkPage = null
+        public readonly ?int $checkPage = null,
+        public readonly ?SectionMention $section = null
     ) {
     }
 
@@ -73,6 +75,12 @@ final class BatchLine
     public function pageCount(): int
     {
         return $this->lastPage - $this->firstPage + 1;
+    }
+
+    /** The section the certificate names; « none » for a line read before it was looked for. */
+    public function section(): SectionMention
+    {
+        return $this->section ?? SectionMention::none();
     }
 
     /** Why the line was not ticked in advance, or null when it was not held back. */

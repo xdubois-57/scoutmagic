@@ -64,6 +64,7 @@ final class AttestationsPersonalDataProvider implements PersonalDataProvider
                 'Lot' => $row['batch'],
                 'Type' => AttestationCategory::tryFrom($row['category'])?->label() ?? $row['category'],
                 'Nom lu sur l\'attestation' => $row['read_name'],
+                'Section citée par l\'attestation' => $row['section'],
                 'Pages du fichier de la fédération' => $row['pages'],
                 'Envoi par e-mail' => DeliveryState::tryFrom($row['delivery_state'])?->label()
                     ?? $row['delivery_state'],

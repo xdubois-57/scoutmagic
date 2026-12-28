@@ -947,4 +947,69 @@ class AttestationPdfReaderTest extends TestCase
         $this->assertLessThan(30.0, microtime(true) - $start);
         $this->assertLessThan(96 * 1024 * 1024, memory_get_peak_usage() - $before);
     }
+
+    // --- the section a certificate names (issue #2156) --------------------
+
+    /**
+     * @param list<list<string>> $extra fields added to each page of the first certificate
+     */
+    #[DataProvider('sectionProvider')]
+    public function testTheSectionIsReadFromTheCertificatesOwnPages(array $extra, ?string $code, bool $several): void
+    {
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            ['ATTESTATION', 'VANDENBRANDE Margaux', ...$extra[0]],
+            ['ANNEXE', 'VANDENBRANDE Margaux', ...$extra[1]],
+            ['ATTESTATION', 'Sacha MEUNIER', 'Section SV025L2'],
+            ['ANNEXE', 'Sacha MEUNIER'],
+        ]);
+        try {
+            [$first, $second] = $this->reader->analyze($path, $this->directory())->attestations;
+        } finally {
+            @unlink($path);
+        }
+
+        $this->assertSame([$code, $several], [$first->section?->code, $first->section?->several]);
+        $this->assertSame('SV025L2', $second->section?->code, 'the neighbour keeps its own');
+        $this->assertSame([1, null], [$first->matchedMemberId(), $first->check], 'the section changes no check');
+    }
+
+    /** @return array<string, array{list<list<string>>, ?string, bool}> */
+    public static function sectionProvider(): array
+    {
+        return [
+            'none' => [[[], []], null, false],
+            'on the first page only' => [[['Section : SV025B1'], []], 'SV025B1', false],
+            'on the annex only' => [[[], ['SV025B1']], 'SV025B1', false],
+            'repeated' => [[['SV025B1 et SV025B1'], ['(SV025B1)']], 'SV025B1', false],
+            'glued to the next column' => [[['SV025B1COTISATION'], []], 'SV025B1', false],
+            'without a number' => [[['SV025U'], []], 'SV025U', false],
+            'two of them' => [[['SV025B1'], ['SV025L1']], null, true],
+            'the unit alone names no section' => [[['Unité SV025', 'SV025 UNITE'], []], null, false],
+            'references that only look alike' => [
+                [['BE68539007547034', 'REF-XSV025B1', 'SV025UNITE', 'SV025B123', 'sv025b1'], []],
+                null,
+                false,
+            ],
+        ];
+    }
+
+    /** What every certificate prints belongs to none of them. */
+    public function testACodeOnACommonPageIsNobodysSection(): void
+    {
+        $pages = [];
+        foreach (['VANDENBRANDE Margaux', 'Sacha MEUNIER', 'Timéo ROSKAM'] as $name) {
+            array_push($pages, ['Chers parents,', $name], ['Cadre I', 'Exemple : SV025B1'], ['Cadre II', $name]);
+        }
+        $path = AttestationsTestHelper::writeTemporaryPdf($pages);
+        try {
+            $analysis = $this->reader->analyze($path, $this->directory());
+        } finally {
+            @unlink($path);
+        }
+
+        $this->assertSame(3, $analysis->commonPages);
+        foreach ($analysis->attestations as $attestation) {
+            $this->assertNull($attestation->section?->code);
+        }
+    }
 }

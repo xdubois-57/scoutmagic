@@ -70,7 +70,8 @@ class BatchVerificationServiceTest extends TestCase
             $this->lines,
             $this->files,
             $this->fileStorage,
-            new JournalService(new JournalRepository($this->pdo))
+            new JournalService(new JournalRepository($this->pdo)),
+            AttestationsTestHelper::functionResolver($this->pdo)
         );
 
         $this->seedBatch();
@@ -153,7 +154,56 @@ class BatchVerificationServiceTest extends TestCase
         $this->assertSame($this->memberIds['zoe_b'], $line->memberId);
         $this->assertSame(MatchState::Matched, $line->state);
         $this->assertSame([], $line->candidateMemberIds);
-        $this->assertTrue($line->isSelected);
+        $this->assertFalse($line->isSelected, 'no function that year: nothing says it is an animé\'s');
+    }
+
+    /** The rule of the deposit, applied to the member just chosen (issue #2156). */
+    public function testAResolvedLineIsTickedForAnAnimeAndForNobodyElse(): void
+    {
+        $scout = AttestationsTestHelper::createFunction($this->pdo, 'SCOUT', 'Scout');
+        $leader = AttestationsTestHelper::createFunction($this->pdo, 'ANIM', 'Animateur', 'chief');
+        AttestationsTestHelper::attachFunction(
+            $this->pdo, $this->memberIds['zoe_a'], $this->scoutYearId, $scout, null, true
+        );
+        AttestationsTestHelper::attachFunction(
+            $this->pdo, $this->memberIds['zoe_b'], $this->scoutYearId, $leader, null, true
+        );
+        $second = $this->lines->create(
+            $this->batchId, 4, 7, 8, 'HERREMANS Zoé',
+            null, MatchState::Ambiguous, $this->storeCertificate(null),
+            [$this->memberIds['zoe_a'], $this->memberIds['zoe_b']]
+        );
+
+        $this->service->assignMember($this->batchId, $this->lineIds['ambiguous'], $this->memberIds['zoe_a']);
+        $this->service->assignMember($this->batchId, $second, $this->memberIds['zoe_b']);
+
+        $this->assertTrue($this->lines->findById($this->lineIds['ambiguous'])?->isSelected);
+        $this->assertFalse($this->lines->findById($second)?->isSelected);
+    }
+
+    /** Ticks are kept as given, nothing is deleted, and no member means no tick. */
+    public function testSavingTheTicksKeepsEveryLine(): void
+    {
+        $this->service->saveSelection($this->batchId, [$this->lineIds['unmatched']]);
+
+        $this->assertCount(3, $this->lines->findByBatch($this->batchId));
+        $this->assertFalse($this->lines->findById($this->lineIds['matched'])?->isSelected);
+        $this->assertFalse($this->lines->findById($this->lineIds['unmatched'])?->isSelected);
+
+        $this->service->saveSelection($this->batchId, [$this->lineIds['matched']]);
+        $this->assertTrue($this->lines->findById($this->lineIds['matched'])?->isSelected);
+    }
+
+    public function testTheTicksOfAPublishedBatchAreNotTouched(): void
+    {
+        $this->pdo->exec("UPDATE attestation_batches SET status = 'published'");
+
+        try {
+            $this->service->saveSelection($this->batchId, []);
+            $this->fail('A published batch takes no decision.');
+        } catch (AttestationsException) {
+            $this->assertTrue($this->lines->findById($this->lineIds['matched'])?->isSelected);
+        }
     }
 
     /**
@@ -166,8 +216,8 @@ class BatchVerificationServiceTest extends TestCase
     {
         $lineId = $this->lineIds['ambiguous'];
 
-        $this->assertTrue($this->lines->assignMember($lineId, $this->memberIds['zoe_a']));
-        $this->assertFalse($this->lines->assignMember($lineId, $this->memberIds['zoe_b']));
+        $this->assertTrue($this->lines->assignMember($lineId, $this->memberIds['zoe_a'], true));
+        $this->assertFalse($this->lines->assignMember($lineId, $this->memberIds['zoe_b'], true));
 
         $this->assertSame($this->memberIds['zoe_a'], $this->lines->findById($lineId)?->memberId);
     }
@@ -426,7 +476,8 @@ class BatchVerificationServiceTest extends TestCase
             $this->lines,
             $this->files,
             $stubborn,
-            new JournalService(new JournalRepository($this->pdo))
+            new JournalService(new JournalRepository($this->pdo)),
+            AttestationsTestHelper::functionResolver($this->pdo)
         );
         $discardedLine = $this->lines->findById($this->lineIds['unmatched']);
         $this->assertNotNull($discardedLine);

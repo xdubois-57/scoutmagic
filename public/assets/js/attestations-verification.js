@@ -21,9 +21,11 @@
 //     and touches part of it. The label carries the count of visible rows,
 //     recomputed on every filter change.
 //
-//  3. UNRESOLVED ROWS ARE NEVER HIDDEN. A row with no member has no
-//     function, so any function filter would take it away — and it is
-//     exactly the row somebody still has to deal with.
+//  3. UNRESOLVED ROWS ARE NEVER HIDDEN. A row with no member, or whose
+//     function is in doubt, has no function to filter on, so any filter
+//     would take it away — and it is exactly the row somebody still has to
+//     deal with. The bulk command leaves it alone while a filter is on:
+//     « les Scouts » must not tick somebody who may not be one.
 //
 // The counters follow: « N affichées sur M » is about the filter, « N à
 // distribuer » is about the batch, and only the second one decides anything.
@@ -32,6 +34,7 @@
     var LIST_ID = 'attestations-lines';
     var VISIBLE_COUNT_ID = 'attestations-visible-count';
     var SELECTED_COUNT_ID = 'attestations-selected-count';
+    var PUBLISH_COUNT_ID = 'attestations-publish-count';
     var PENDING_COUNT_ID = 'attestations-pending-count';
     var TOGGLE_ID = 'attestations-toggle-visible';
     var HIDDEN_CLASS = 'd-none';
@@ -90,6 +93,8 @@
         var shown = 0;
         rows.forEach(function (row) {
             var show = shouldShow(row, selectedFunctions);
+            row.dataset.outsideFilter = selectedFunctions.length > 0
+                && !selectedFunctions.includes(row.dataset.function || '') ? '1' : '0';
             row.classList.toggle(HIDDEN_CLASS, !show);
             if (show) {
                 shown++;
@@ -107,9 +112,10 @@
      * @param {HTMLElement[]} rows
      * @param {HTMLElement|null} visibleEl
      * @param {HTMLElement|null} selectedEl
+     * @param {HTMLElement|null} [publishEl] the same number, in « Publier N »
      * @returns {void}
      */
-    function refreshCounters(rows, visibleEl, selectedEl) {
+    function refreshCounters(rows, visibleEl, selectedEl, publishEl) {
         var visible = rows.filter(isVisible).length;
         var total = rows.length;
         var selected = rows.filter(function (row) {
@@ -123,6 +129,9 @@
         }
         if (selectedEl) {
             selectedEl.textContent = String(selected);
+        }
+        if (publishEl) {
+            publishEl.textContent = String(selected);
         }
     }
 
@@ -145,7 +154,8 @@
     }
 
     /**
-     * The rows the bulk command acts on: shown, tickable, and — unless
+     * The rows the bulk command acts on: shown, of a chosen function when a
+     * filter is on, tickable, and — unless
      * already ticked by hand — not held back for a check. Ticking such a row
      * is a decision about that row, after opening its PDF (issue #2036).
      *
@@ -155,7 +165,7 @@
     function bulkRows(rows) {
         return rows.filter(function (row) {
             var box = checkboxOf(row);
-            return isVisible(row) && box !== null && !box.disabled
+            return isVisible(row) && row.dataset.outsideFilter !== '1' && box !== null && !box.disabled
                 && (row.dataset.needsCheck !== '1' || box.checked);
         });
     }
@@ -219,12 +229,13 @@
         var rows = rowsOf(/** @type {HTMLElement} */ (list));
         var visibleEl = document.getElementById(VISIBLE_COUNT_ID);
         var selectedEl = document.getElementById(SELECTED_COUNT_ID);
+        var publishEl = document.getElementById(PUBLISH_COUNT_ID);
         var pendingEl = document.getElementById(PENDING_COUNT_ID);
         var toggle = document.getElementById(TOGGLE_ID);
         var filter = document.getElementById(FILTER_ID);
 
         function refresh() {
-            refreshCounters(rows, visibleEl, selectedEl);
+            refreshCounters(rows, visibleEl, selectedEl, publishEl);
             refreshPending(rows, pendingEl);
             if (toggle) {
                 refreshToggleLabel(/** @type {HTMLElement} */ (toggle), rows);

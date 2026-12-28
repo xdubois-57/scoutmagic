@@ -72,7 +72,8 @@ class BatchDepositServiceTest extends TestCase
             new AttestationPdfReader(),
             new AttestationPdfSplitter(),
             $this->fileStorage,
-            new JournalService(new JournalRepository($this->pdo))
+            new JournalService(new JournalRepository($this->pdo)),
+            AttestationsTestHelper::functionResolver($this->pdo)
         );
 
         $this->seedRoster();
@@ -337,8 +338,9 @@ class BatchDepositServiceTest extends TestCase
         }
 
         $this->assertCount(3, $lines);
+        // The third is an animateur's: ready, and not ticked in advance.
+        $this->assertSame([true, true, false], array_map(static fn($line): bool => $line->isSelected, $lines));
         foreach ($lines as $line) {
-            $this->assertTrue($line->isSelected);
             $this->assertNull($line->check);
             $this->assertSame([$line->memberId, 'identified'], $this->ownerAndFloor($line->fileId));
         }
@@ -372,7 +374,7 @@ class BatchDepositServiceTest extends TestCase
 
         $line = $this->lines->findByBatch($batchId)[0];
         $this->assertNull($line->memberId);
-        $this->lines->assignMember($line->id, $this->memberIds['meunier'], MatchState::Matched);
+        $this->lines->assignMember($line->id, $this->memberIds['meunier'], true);
 
         $assigned = $this->lines->findByBatch($batchId)[0];
         $this->assertSame($this->memberIds['meunier'], $assigned->memberId);
@@ -551,7 +553,8 @@ class BatchDepositServiceTest extends TestCase
             new AttestationPdfReader(),
             new AttestationPdfSplitter(),
             new StubbornEncryptedFileStorage($this->files, $encryption, $this->storageRoot),
-            new JournalService(new JournalRepository($this->pdo))
+            new JournalService(new JournalRepository($this->pdo)),
+            AttestationsTestHelper::functionResolver($this->pdo)
         );
         $this->pdo->exec('DROP TABLE attestation_batch_lines');
 
@@ -592,4 +595,65 @@ class BatchDepositServiceTest extends TestCase
         return [$row['owner_member_id'] === null ? null : (int) $row['owner_member_id'], (string) $row['role_min']];
     }
 
+    // --- what is ticked in advance (issue #2156) --------------------------
+
+    /** Animés only: the golden fixture's third certificate is an animateur's. */
+    public function testOnlyTheCertificatesOfAnimesAreTicked(): void
+    {
+        $batchId = $this->deposit();
+
+        $this->assertSame(
+            [true, true, false, false, false],
+            array_map(static fn($line): bool => $line->isSelected, $this->lines->findByBatch($batchId))
+        );
+        $this->assertTrue($this->batches->findById($batchId)?->onlyAnimesTicked);
+    }
+
+    /** A role the site only guessed so far is not trusted with a tick. */
+    public function testAFunctionWhoseRoleIsNotConfirmedIsNotTicked(): void
+    {
+        $this->pdo->exec("UPDATE functions SET confirmed = 0 WHERE desk_code = 'SCOUT'");
+
+        foreach ($this->lines->findByBatch($this->deposit()) as $line) {
+            $this->assertFalse($line->isSelected);
+        }
+    }
+
+    /**
+     * The same member twice, in two sections: each certificate follows the
+     * section it names, so one is ticked and the other is not.
+     */
+    public function testEachCertificateFollowsTheSectionItNames(): void
+    {
+        $sectionA = AttestationsTestHelper::createSection($this->pdo, 'SV025E1', 'Troupe A');
+        $sectionB = AttestationsTestHelper::createSection($this->pdo, 'SV025L1');
+        $scout = (int) $this->pdo->query("SELECT id FROM functions WHERE desk_code = 'SCOUT'")->fetchColumn();
+        $helper = AttestationsTestHelper::createFunction($this->pdo, 'CINT', 'Candidat intendant', 'intendant');
+        $member = $this->memberIds['roskam'];
+        AttestationsTestHelper::attachFunction($this->pdo, $member, $this->scoutYearId, $scout, $sectionA);
+        AttestationsTestHelper::attachFunction($this->pdo, $member, $this->scoutYearId, $helper, $sectionB);
+
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            ['ATTESTATION FISCALE', 'Timéo ROSKAM', 'Section : SV025E1'],
+            ['ATTESTATION FISCALE', 'Timéo ROSKAM', 'Section : SV025L1'],
+            ['ATTESTATION FISCALE', 'Timéo ROSKAM'],
+            ['ATTESTATION FISCALE', 'Sacha MEUNIER', 'Section : SV025B9'],
+        ]);
+        try {
+            $lines = $this->lines->findByBatch($this->deposit($path));
+        } finally {
+            @unlink($path);
+        }
+
+        $this->assertSame(
+            ['SV025E1', 'SV025L1', null, 'SV025B9'],
+            array_map(static fn($line): ?string => $line->section()->code, $lines)
+        );
+        $this->assertSame(
+            [true, false, false, false],
+            array_map(static fn($line): bool => $line->isSelected, $lines)
+        );
+        // The section decides nothing about the person or the file.
+        $this->assertSame([$this->memberIds['meunier'], 'identified'], $this->ownerAndFloor($lines[3]->fileId));
+    }
 }

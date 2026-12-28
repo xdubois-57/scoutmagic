@@ -384,7 +384,7 @@ déposé par un chef. Destinataires : la famille du membre.
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
 | `attestation_batches` | A · auteur | non appliquée | auteur → NULL |
-| `attestation_batch_lines`, `attestation_line_candidates` | M · nom lu dans le PDF (chiffré), appariement | non appliquée ; lignes supprimées à la reprise d'un lot (`modules/attestations/src/Repository/BatchLineRepository.php:520-525`) | supprimées (cascades `modules/attestations/schema.sql:160`, `:184`) |
+| `attestation_batch_lines`, `attestation_line_candidates` | M · nom lu dans le PDF (chiffré), appariement, code de la section citée | non appliquée ; lignes supprimées à la reprise d'un lot (`modules/attestations/src/Repository/BatchLineRepository.php:560`) | supprimées (cascades `modules/attestations/schema.sql:180`, `:204`) |
 | documents produits | M · deviennent des `member_documents` du cœur | voir le cœur | voir le cœur |
 
 ### calendar

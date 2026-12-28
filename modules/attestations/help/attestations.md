@@ -23,11 +23,11 @@ lot.
 
 ## Ce que vous choisissez au dépôt
 
-**L'année scoute** vaut pour tout le lot. L'année en cours est
-préremplie, mais vérifiez-la : le site ne déduit rien du fichier lui-même.
-Une attestation fiscale portant sur 2025 se traite en général pendant
-2025-2026, mais un rattrapage tombe ailleurs, et une attestation de
-présence ne se rattache à aucune année civile.
+**L'année scoute** vaut pour tout le lot. L'année précédente est
+préremplie, car une attestation porte en général sur l'année écoulée ; si
+elle n'existe pas sur le site, c'est l'année en cours. Vérifiez-la : le site
+ne déduit rien du fichier lui-même, et c'est dans cette année-là qu'il
+cherche la fonction de chaque membre.
 
 **La catégorie** — fiscale, présence, autre — sert à rapprocher les lots
 entre eux, et à rien d'autre. C'est elle qui permet de répondre plus tard

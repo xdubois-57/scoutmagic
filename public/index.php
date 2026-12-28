@@ -9360,6 +9360,9 @@ if ($isEnabled('attestations')) {
         $connection,
         $encryptionService
     );
+    $attestationFunctionResolver = new \Modules\Attestations\Service\LineFunctionResolver(
+        new \Modules\Attestations\Repository\MemberFunctionRepository($connection)
+    );
 
     $frontController->registerController(
         \Modules\Attestations\Controller\AttestationsController::class,
@@ -9376,7 +9379,8 @@ if ($isEnabled('attestations')) {
                 new \Modules\Attestations\Service\AttestationPdfReader(),
                 new \Modules\Attestations\Service\AttestationPdfSplitter(),
                 $encryptedFileStorageService,
-                $journalService
+                $journalService,
+                $attestationFunctionResolver
             ),
             $storagePath
         )
@@ -9388,7 +9392,8 @@ if ($isEnabled('attestations')) {
         $attestationLineRepository,
         $fileRepository,
         $encryptedFileStorageService,
-        $journalService
+        $journalService,
+        $attestationFunctionResolver
     );
 
     $frontController->registerController(
@@ -9417,7 +9422,8 @@ if ($isEnabled('attestations')) {
                 $journalService
             ),
             new \Modules\Attestations\Service\DuplicateDetector($attestationLineRepository),
-            $scoutYearService
+            $scoutYearService,
+            $attestationFunctionResolver
         )
     );
 

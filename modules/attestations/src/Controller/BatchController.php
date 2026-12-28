@@ -25,8 +25,10 @@ use Modules\Attestations\Service\BatchPublicationService;
 use Modules\Attestations\Service\BatchResetService;
 use Modules\Attestations\Service\BatchVerificationService;
 use Modules\Attestations\Service\DuplicateDetector;
+use Modules\Attestations\Service\LineFunctionResolver;
 use Modules\Attestations\Value\DeliveryState;
 use Modules\Attestations\Value\BatchStatus;
+use Modules\Attestations\Value\LineFunction;
 use Modules\Attestations\Value\MatchState;
 use Twig\Environment;
 
@@ -43,6 +45,8 @@ use Twig\Environment;
  */
 class BatchController extends AbstractController
 {
+    private const UNREADABLE_SELECTION = 'La sélection n\'a pas pu être lue. Rechargez la page et réessayez.';
+
     public function __construct(
         protected Environment $twig,
         private BatchRepository $batches,
@@ -52,7 +56,8 @@ class BatchController extends AbstractController
         private BatchPublicationService $publication,
         private BatchResetService $reset,
         private DuplicateDetector $duplicates,
-        private ScoutYearService $scoutYears
+        private ScoutYearService $scoutYears,
+        private LineFunctionResolver $functions
     ) {
     }
 
@@ -94,13 +99,19 @@ class BatchController extends AbstractController
         FilePublicIds::prime(array_map(static fn(BatchLine $line): int => $line->fileId, $lines));
 
         $year = $this->scoutYears->findById($batch->scoutYearId);
+        $functions = $this->lineFunctions($batch->scoutYearId, $lines);
 
         return $this->render('@attestations/batch.html.twig', [
             'batch' => $batch,
             'lines' => $lines,
             'summaries' => $summaries,
             'warnings' => $this->duplicates->warningsFor($batch, $lines),
-            'functions' => $this->functionFilterItems($lines, $summaries),
+            'functions' => $this->functionFilterItems($functions),
+            'line_functions' => $functions,
+            'has_unconfirmed_roles' => array_filter(
+                $functions,
+                static fn(LineFunction $function): bool => $function->awaitsRoleConfirmation()
+            ) !== [],
             'scout_year_label' => $year['label'] ?? '',
             'selected_count' => $this->countSelected($lines),
             'pending_count' => $this->countPending($lines),
@@ -123,6 +134,10 @@ class BatchController extends AbstractController
     /**
      * POST /admin/attestations/{id}/rattacher — resolve one line.
      *
+     * The button belongs to the validation form, so the ticks come along
+     * with it and are kept first: the screen is redrawn afterwards, and a
+     * tick lost there is a certificate deleted at publication.
+     *
      * @param array<string, string> $params
      */
     public function assign(Request $request, array $params): Response
@@ -138,15 +153,24 @@ class BatchController extends AbstractController
         }
 
         $lineId = IntegerInput::id($request->getBody('line_id', ''));
-        $memberId = IntegerInput::id($request->getBody('member_id', ''));
+        $choices = $request->getBody('member_id', []);
+        $memberId = $lineId !== null && is_array($choices) ? IntegerInput::id($choices[$lineId] ?? null) : null;
 
-        if ($lineId === null || $memberId === null) {
-            FlashMessage::set('error', 'Choisissez un membre dans la liste proposée.');
+        $selected = IntegerInput::idList($request->getBody('line_ids', []));
+        if ($selected === null) {
+            FlashMessage::set('error', self::UNREADABLE_SELECTION);
 
             return $this->redirect($path);
         }
 
         try {
+            $this->verification->saveSelection($batchId, $selected);
+            if ($lineId === null || $memberId === null) {
+                FlashMessage::set('error', 'Choisissez un membre dans la liste proposée.');
+
+                return $this->redirect($path);
+            }
+
             $this->verification->assignMember($batchId, $lineId, $memberId);
             FlashMessage::set('success', 'Attestation rattachée.');
         } catch (\Throwable $e) {
@@ -194,7 +218,7 @@ class BatchController extends AbstractController
         // ::idList()'s own reasoning, SECURITY.md §35).
         $selected = IntegerInput::idList($request->getBody('line_ids', []));
         if ($selected === null) {
-            FlashMessage::set('error', 'La sélection n\'a pas pu être lue. Rechargez la page et réessayez.');
+            FlashMessage::set('error', self::UNREADABLE_SELECTION);
 
             return $this->redirect($path);
         }
@@ -395,6 +419,27 @@ class BatchController extends AbstractController
     }
 
     /**
+     * The function each certificate is about, in the batch's own year and in
+     * the section it names (issue #2156). Worked out once for the page: the
+     * filter, its counts and the rows all read this.
+     *
+     * @param list<BatchLine> $lines
+     * @return array<int, LineFunction> keyed by line id; a line without a
+     *                                  member is absent
+     */
+    private function lineFunctions(int $scoutYearId, array $lines): array
+    {
+        $matched = [];
+        foreach ($lines as $line) {
+            if ($line->memberId !== null) {
+                $matched[$line->id] = ['memberId' => $line->memberId, 'section' => $line->section()];
+            }
+        }
+
+        return $this->functions->resolve($scoutYearId, $matched);
+    }
+
+    /**
      * The function filter's items, in `partials/select_bar.html.twig`'s
      * shape.
      *
@@ -408,20 +453,16 @@ class BatchController extends AbstractController
      * filter naming a function no row carries hides everything and explains
      * nothing.
      *
-     * @param list<\Modules\Attestations\Repository\BatchLine> $lines
-     * @param array<int, \Modules\Attestations\Value\MemberSummary> $summaries
+     * @param array<int, LineFunction> $functions keyed by line id
      * @return list<array{id: string, label: string, badge: string, selected: bool}>
      */
-    private function functionFilterItems(array $lines, array $summaries): array
+    private function functionFilterItems(array $functions): array
     {
         $counts = [];
-        foreach ($lines as $line) {
-            $function = $line->memberId !== null
-                ? ($summaries[$line->memberId]->functionLabel ?? null)
-                : null;
-
-            if ($function !== null) {
-                $counts[$function] = ($counts[$function] ?? 0) + 1;
+        foreach ($functions as $line) {
+            $label = $line->function?->label;
+            if ($label !== null) {
+                $counts[$label] = ($counts[$label] ?? 0) + 1;
             }
         }
 

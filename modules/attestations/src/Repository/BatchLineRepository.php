@@ -15,6 +15,7 @@ use Modules\Attestations\Value\BatchStatus;
 use Modules\Attestations\Value\DeliveryState;
 use Modules\Attestations\Value\LineCheck;
 use Modules\Attestations\Value\MatchState;
+use Modules\Attestations\Value\SectionMention;
 
 /**
  * `attestation_batch_lines` and its candidate rows.
@@ -38,6 +39,9 @@ class BatchLineRepository
      *                                      could belong to; stored as rows
      *                                      so the server can later check a
      *                                      submitted answer against them
+     * @param bool $preselect whether the line may be ticked in advance, which
+     *                        only its function tells (LineFunction::isAnime());
+     *                        a line to check or without a member never is
      */
     public function create(
         int $batchId,
@@ -50,13 +54,16 @@ class BatchLineRepository
         int $fileId,
         array $candidateMemberIds = [],
         ?LineCheck $check = null,
-        ?int $checkPage = null
+        ?int $checkPage = null,
+        ?SectionMention $section = null,
+        bool $preselect = true
     ): int {
         $stmt = $this->connection->getPdo()->prepare(
             'INSERT INTO attestation_batch_lines
                  (batch_id, position, first_page, last_page, read_name_encrypted,
-                  member_id, state, file_id, is_selected, check_reason, check_page, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                  member_id, state, file_id, is_selected, check_reason, check_page,
+                  section_code, several_sections, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $batchId,
@@ -72,9 +79,11 @@ class BatchLineRepository
             // a promise the validation could not keep. A line to check is
             // not ticked either (issue #2036): a person ticks it after
             // opening the PDF.
-            $memberId !== null && $check === null ? 1 : 0,
+            $preselect && $memberId !== null && $check === null ? 1 : 0,
             $check?->value,
             $checkPage,
+            $section?->code,
+            $section?->several === true ? 1 : 0,
             AppClock::now()->format('Y-m-d H:i:s'),
         ]);
 
@@ -147,16 +156,19 @@ class BatchLineRepository
      * the file's owner, which would otherwise end up on a member the line
      * does not name.
      *
+     * @param bool $preselect whether the line may be ticked now, as in
+     *                        {@see create()}
+     *
      * @return bool false when the line already had a member
      */
-    public function assignMember(int $lineId, int $memberId): bool
+    public function assignMember(int $lineId, int $memberId, bool $preselect): bool
     {
         $stmt = $this->connection->getPdo()->prepare(
             'UPDATE attestation_batch_lines
-             SET member_id = ?, state = ?, is_selected = CASE WHEN check_reason IS NULL THEN 1 ELSE 0 END
+             SET member_id = ?, state = ?, is_selected = CASE WHEN check_reason IS NULL THEN ? ELSE 0 END
              WHERE id = ? AND member_id IS NULL'
         );
-        $stmt->execute([$memberId, MatchState::Matched->value, $lineId]);
+        $stmt->execute([$memberId, MatchState::Matched->value, $preselect ? 1 : 0, $lineId]);
 
         if ($stmt->rowCount() !== 1) {
             return false;
@@ -604,7 +616,11 @@ class BatchLineRepository
             ) ?? DeliveryState::Pending,
             sentAt: ($row['sent_at'] ?? null) !== null ? (string) $row['sent_at'] : null,
             check: LineCheck::tryFrom((string) ($row['check_reason'] ?? '')),
-            checkPage: ($row['check_page'] ?? null) !== null ? (int) $row['check_page'] : null
+            checkPage: ($row['check_page'] ?? null) !== null ? (int) $row['check_page'] : null,
+            section: SectionMention::fromStorage(
+                ($row['section_code'] ?? null) !== null ? (string) $row['section_code'] : null,
+                (bool) ($row['several_sections'] ?? false)
+            )
         );
     }
 
