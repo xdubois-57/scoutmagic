@@ -8,7 +8,10 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Repository;
 
+use Core\Database\TransactionScope;
+use Core\Security\DecryptionException;
 use Core\Security\EncryptionService;
+use Modules\Finance\Service\StructuredCommunicationService;
 
 class TransactionRepository
 {
@@ -197,8 +200,11 @@ class TransactionRepository
             $stmt->execute([$categoryId, Transaction::CATEGORY_SOURCE_MANUAL, $id]);
         }
         if ($comment !== null) {
-            $stmt = $this->pdo->prepare('UPDATE finance_transactions SET comment = ? WHERE id = ?');
-            $stmt->execute([$this->encryption->encrypt($comment, 'finance_transactions.comment'), $id]);
+            TransactionScope::run($this->pdo, function () use ($id, $comment): void {
+                $stmt = $this->pdo->prepare('UPDATE finance_transactions SET comment = ? WHERE id = ?');
+                $stmt->execute([$this->encryption->encrypt($comment, 'finance_transactions.comment'), $id]);
+                $this->reindexCommunications($id);
+            });
         }
     }
 
@@ -528,14 +534,13 @@ class TransactionRepository
         ?string $categorySource = null,
         ?string $structuredCommunication = null
     ): int {
-        $stmt = $this->pdo->prepare(
-            'INSERT INTO finance_transactions
-                (account_id, fiscal_year_id, bank_reference, transaction_date, label, amount, category_id, '
-                . 'category_source, comment, counterparty_name, counterparty_account, extra_details, source, '
-                . 'imported_at, structured_communication)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        $communications = StructuredCommunicationService::extractFrom(
+            $structuredCommunication,
+            $label,
+            $comment,
+            $extraDetails
         );
-        $stmt->execute([
+        $row = [
             $accountId,
             $fiscalYearId,
             $bankReference,
@@ -559,8 +564,128 @@ class TransactionRepository
             $structuredCommunication !== null
                 ? $this->encryption->encrypt($structuredCommunication, 'finance_transactions.structured_communication')
                 : null,
-        ]);
-        return (int) $this->pdo->lastInsertId();
+        ];
+
+        // The movement and its index entries, or neither (issue #2201).
+        return TransactionScope::run($this->pdo, function () use ($row, $communications): int {
+            $this->pdo->prepare(
+                'INSERT INTO finance_transactions
+                    (account_id, fiscal_year_id, bank_reference, transaction_date, label, amount, category_id, '
+                    . 'category_source, comment, counterparty_name, counterparty_account, extra_details, source, '
+                    . 'imported_at, structured_communication, communications_indexed)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)'
+            )->execute($row);
+            $id = (int) $this->pdo->lastInsertId();
+            $this->indexCommunications($id, $communications);
+
+            return $id;
+        });
+    }
+
+    /** The blind index a communication is looked up by, whatever its spelling. */
+    public static function communicationIndex(EncryptionService $encryption, string $communication): string
+    {
+        return $encryption->blindIndex(
+            preg_replace('/\D/', '', $communication) ?? '',
+            'finance_transactions.communication'
+        );
+    }
+
+    /** @param list<string> $communications */
+    private function indexCommunications(int $id, array $communications): void
+    {
+        foreach ($communications as $communication) {
+            $this->pdo->prepare(
+                'INSERT INTO finance_movement_communications (transaction_id, communication_index) VALUES (?, ?)'
+            )->execute([$id, self::communicationIndex($this->encryption, $communication)]);
+        }
+    }
+
+    /**
+     * Rewrites the index entries of one movement from what its text says
+     * now. Inside the transaction that changed the text, after the change.
+     */
+    private function reindexCommunications(int $id): void
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM finance_transactions WHERE id = ?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if ($row === false) {
+            return;
+        }
+        $movement = $this->hydrate($row);
+        $this->pdo->prepare('DELETE FROM finance_movement_communications WHERE transaction_id = ?')->execute([$id]);
+        $this->indexCommunications($id, StructuredCommunicationService::extractFrom(
+            $movement->structuredCommunication,
+            $movement->label,
+            $movement->comment,
+            $movement->extraDetails
+        ));
+        $this->markCommunicationsIndexed($id);
+    }
+
+    private function markCommunicationsIndexed(int $id): void
+    {
+        $this->pdo->prepare('UPDATE finance_transactions SET communications_indexed = 1 WHERE id = ?')
+            ->execute([$id]);
+    }
+
+    /** Whether some movements were not read for the index yet — imported before it existed. */
+    public function hasUnindexedCommunications(): bool
+    {
+        $stmt = $this->pdo->query('SELECT 1 FROM finance_transactions WHERE communications_indexed = 0 LIMIT 1');
+
+        return $stmt !== false && $stmt->fetchColumn() !== false;
+    }
+
+    /**
+     * Indexes the next movements not read yet, in ascending id order under
+     * their locks. One that cannot be decrypted is counted and left without
+     * an entry: it can be shown to nobody either, and must not hold the rest.
+     *
+     * @return array{read: int, unreadable: int}
+     */
+    public function indexNextCommunications(int $limit): array
+    {
+        return TransactionScope::run($this->pdo, function () use ($limit): array {
+            $stmt = $this->pdo->prepare(
+                'SELECT id FROM finance_transactions WHERE communications_indexed = 0 ORDER BY id ASC LIMIT ?'
+                . ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE')
+            );
+            $stmt->bindValue(1, $limit, \PDO::PARAM_INT);
+            $stmt->execute();
+            $ids = array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+
+            $unreadable = 0;
+            foreach ($ids as $id) {
+                try {
+                    $this->reindexCommunications($id);
+                } catch (DecryptionException) {
+                    $this->markCommunicationsIndexed($id);
+                    $unreadable++;
+                }
+            }
+
+            return ['read' => count($ids), 'unreadable' => $unreadable];
+        });
+    }
+
+    /**
+     * Every movement carrying this communication, on any account, however
+     * old, credit or debit, oldest first — one indexed read (issue #2201).
+     *
+     * @return Transaction[]
+     */
+    public function findCarrying(string $communication): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT t.* FROM finance_transactions t'
+            . ' INNER JOIN finance_movement_communications c ON c.transaction_id = t.id'
+            . ' WHERE c.communication_index = ? ORDER BY t.transaction_date ASC, t.id ASC'
+        );
+        $stmt->execute([self::communicationIndex($this->encryption, $communication)]);
+
+        return array_map([$this, 'hydrate'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
     }
 
     /**
@@ -683,8 +808,11 @@ class TransactionRepository
      */
     public function repairLabel(int $id, string $label): void
     {
-        $this->pdo->prepare('UPDATE finance_transactions SET label = ? WHERE id = ?')
-            ->execute([$this->encryption->encrypt($label, 'finance_transactions.label'), $id]);
+        TransactionScope::run($this->pdo, function () use ($id, $label): void {
+            $this->pdo->prepare('UPDATE finance_transactions SET label = ? WHERE id = ?')
+                ->execute([$this->encryption->encrypt($label, 'finance_transactions.label'), $id]);
+            $this->reindexCommunications($id);
+        });
     }
 
     /**
@@ -712,19 +840,23 @@ class TransactionRepository
      */
     public function updateEditableFields(int $id, ?int $categoryId, ?string $comment, int $fiscalYearId): void
     {
-        $stmt = $this->pdo->prepare(
-            'UPDATE finance_transactions SET category_id = ?, category_source = ?, comment = ?, '
-                . 'fiscal_year_by_hand = CASE WHEN fiscal_year_id <> ? THEN 1 ELSE fiscal_year_by_hand END, '
-                . 'fiscal_year_id = ? WHERE id = ?'
-        );
-        $stmt->execute([
-            $categoryId,
-            $categoryId !== null ? Transaction::CATEGORY_SOURCE_MANUAL : null,
-            $comment !== null ? $this->encryption->encrypt($comment, 'finance_transactions.comment') : null,
-            $fiscalYearId,
-            $fiscalYearId,
-            $id,
-        ]);
+        TransactionScope::run($this->pdo, function () use ($id, $categoryId, $comment, $fiscalYearId): void {
+            $stmt = $this->pdo->prepare(
+                'UPDATE finance_transactions SET category_id = ?, category_source = ?, comment = ?, '
+                    . 'fiscal_year_by_hand = CASE WHEN fiscal_year_id <> ? THEN 1 ELSE fiscal_year_by_hand END, '
+                    . 'fiscal_year_id = ? WHERE id = ?'
+            );
+            $stmt->execute([
+                $categoryId,
+                $categoryId !== null ? Transaction::CATEGORY_SOURCE_MANUAL : null,
+                $comment !== null ? $this->encryption->encrypt($comment, 'finance_transactions.comment') : null,
+                $fiscalYearId,
+                $fiscalYearId,
+                $id,
+            ]);
+            // The comment is free text a communication is read from too.
+            $this->reindexCommunications($id);
+        });
     }
 
     /**
@@ -971,7 +1103,7 @@ class TransactionRepository
     {
         try {
             return $this->encryption->decrypt($value, $context);
-        } catch (\Core\Security\DecryptionException) {
+        } catch (DecryptionException) {
             return $value;
         }
     }

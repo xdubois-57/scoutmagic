@@ -133,6 +133,54 @@ final class RestoreStateSnapshotTest extends TestCase
     }
 
     /**
+     * Issue #2201: a payment communication given since the restored date was
+     * promised to somebody. Another installation's archive is no exception.
+     */
+    public function testAModulesTableIsKeptOnTopOfWhatTheArchiveBrings(): void
+    {
+        $this->pdo->exec('CREATE TABLE demo_promises (code TEXT PRIMARY KEY, given_at TEXT)');
+        $this->pdo->exec("INSERT INTO demo_promises VALUES ('a', '2034-01-01'), ('b', '2034-09-02')");
+        $path = RestoreStateSnapshot::holdAside($this->pdo, $this->storagePath, ['demo_promises', 'demo_absent']);
+        $this->pdo->exec('DELETE FROM demo_promises');
+        $this->pdo->exec("INSERT INTO demo_promises VALUES ('a', '2033-12-31'), ('z', '2020-01-01')");
+
+        $kept = RestoreStateSnapshot::putBack($this->pdo, $path, 0, false, false);
+
+        $this->assertSame(1, $kept['module_rows']);
+        $this->assertSame(
+            ['a' => '2033-12-31', 'b' => '2034-09-02', 'z' => '2020-01-01'],
+            $this->pdo->query('SELECT code, given_at FROM demo_promises ORDER BY code')->fetchAll(\PDO::FETCH_KEY_PAIR)
+        );
+    }
+
+    public function testAModulesTableTheRestoredVersionLacksIsLeftOut(): void
+    {
+        $this->pdo->exec('CREATE TABLE demo_promises (code TEXT PRIMARY KEY)');
+        $this->pdo->exec("INSERT INTO demo_promises VALUES ('a')");
+        $path = RestoreStateSnapshot::holdAside($this->pdo, $this->storagePath, ['demo_promises']);
+        $this->pdo->exec('DROP TABLE demo_promises');
+
+        $this->assertSame(0, RestoreStateSnapshot::putBack($this->pdo, $path, 0, false)['module_rows']);
+    }
+
+    /** A held file is read back from the disk: a name in it is not trusted for having been written here. */
+    public function testATableNameThatIsNotAnIdentifierIsIgnored(): void
+    {
+        $path = RestoreStateSnapshot::holdAside($this->pdo, $this->storagePath, ['demo` WHERE 1; --']);
+
+        $this->assertSame(0, RestoreStateSnapshot::putBack($this->pdo, $path, 0, false)['module_rows']);
+    }
+
+    public function testTheTablesToKeepAreTheOnesTheModulesDeclare(): void
+    {
+        $this->assertContains(
+            'finance_issued_communications',
+            RestoreStateSnapshot::moduleTables(dirname(__DIR__, 3))
+        );
+        $this->assertSame([], RestoreStateSnapshot::moduleTables($this->storagePath));
+    }
+
+    /**
      * PR #1694 review: an archive of ANOTHER installation brings other
      * people under the same ids and other files under the same kind of
      * paths. Today's erasure list and pending deletions are not applied to

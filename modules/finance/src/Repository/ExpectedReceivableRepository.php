@@ -8,7 +8,10 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Repository;
 
+use Core\Database\ConstraintViolation;
+use Core\Database\TransactionScope;
 use Core\Security\EncryptionService;
+use Modules\Finance\Api\CommunicationAlreadyIssued;
 
 class ExpectedReceivableRepository
 {
@@ -21,11 +24,132 @@ class ExpectedReceivableRepository
     ) {
     }
 
+    /**
+     * Whether this canonical communication was ever given to a receivable of
+     * this site — deleted ones included (issue #2201). The receivables are
+     * read beside the registry: those raised before it existed are in it
+     * once Task\IndexCommunicationsHandler has run.
+     */
     public function communicationExists(string $communication): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT 1 FROM finance_issued_communications WHERE communication = ?'
+            . ' UNION ALL SELECT 1 FROM finance_expected_receivables WHERE communication = ?'
+        );
+        $stmt->execute([$communication, $communication]);
+        return $stmt->fetch() !== false;
+    }
+
+    /**
+     * Whether the site may make this communication up: never given to a
+     * receivable, and carried by no bank movement on file — whatever its
+     * account, its year and its direction (issue #2201). Such a movement
+     * answers somebody else's request, and would settle this one.
+     */
+    public function mayBeGenerated(string $communication): bool
+    {
+        if ($this->communicationExists($communication)) {
+            return false;
+        }
+        $stmt = $this->pdo->prepare('SELECT 1 FROM finance_movement_communications WHERE communication_index = ?');
+        $stmt->execute([TransactionRepository::communicationIndex($this->encryption, $communication)]);
+
+        return $stmt->fetch() === false;
+    }
+
+    /**
+     * Gives $communication to a receivable, for ever. The registry's unique
+     * key settles two creations at once: the second waits for the first to
+     * commit, then is refused.
+     *
+     * @throws CommunicationAlreadyIssued
+     */
+    private function reserveCommunication(string $communication): void
     {
         $stmt = $this->pdo->prepare('SELECT 1 FROM finance_expected_receivables WHERE communication = ?');
         $stmt->execute([$communication]);
-        return $stmt->fetch() !== false;
+        $taken = $stmt->fetch() !== false;
+
+        if (!$taken) {
+            try {
+                $this->register($communication, date('Y-m-d H:i:s'));
+            } catch (\PDOException $e) {
+                if (!ConstraintViolation::isDuplicateKey($e)) {
+                    throw $e;
+                }
+                $taken = true;
+            }
+        }
+        if ($taken) {
+            throw new CommunicationAlreadyIssued(
+                'Cette communication a déjà été attribuée par ce site à une autre demande de paiement : '
+                . 'elle ne peut pas servir deux fois.'
+            );
+        }
+    }
+
+    private function register(string $communication, string $at): void
+    {
+        $this->pdo->prepare('INSERT INTO finance_issued_communications (communication, first_issued_at) VALUES (?, ?)')
+            ->execute([$communication, $at]);
+    }
+
+    /**
+     * Enters in the registry the communications of the receivables that are
+     * not in it, each at the date of its first receivable.
+     *
+     * @return int how many were added
+     */
+    public function registerExistingCommunications(): int
+    {
+        $missing = $this->pdo->query(
+            'SELECT r.communication, MIN(r.created_at) AS first_at FROM finance_expected_receivables r'
+            . ' LEFT JOIN finance_issued_communications i ON i.communication = r.communication'
+            . ' WHERE i.communication IS NULL GROUP BY r.communication'
+        );
+
+        return $this->registerAll($missing !== false ? $missing->fetchAll(\PDO::FETCH_ASSOC) : []);
+    }
+
+    /** @param array<int, array<string, mixed>> $rows */
+    private function registerAll(array $rows): int
+    {
+        $added = 0;
+        foreach ($rows as $row) {
+            try {
+                $this->register((string) $row['communication'], (string) $row['first_at']);
+                $added++;
+            } catch (\PDOException $e) {
+                // Entered meanwhile by somebody else: it is there.
+                if (!ConstraintViolation::isDuplicateKey($e)) {
+                    throw $e;
+                }
+            }
+        }
+
+        return $added;
+    }
+
+    /**
+     * The receivables that share their communication with another — possible
+     * only for those raised before the registry (issue #2201). Nothing
+     * renumbers them.
+     *
+     * @return list<list<int>> the ids, one list per shared communication
+     */
+    public function findSharedCommunications(): array
+    {
+        $rows = $this->pdo->query(
+            'SELECT communication, id FROM finance_expected_receivables WHERE communication IN ('
+            . 'SELECT communication FROM finance_expected_receivables GROUP BY communication HAVING COUNT(*) > 1'
+            . ') ORDER BY id ASC'
+        );
+        $shared = [];
+        foreach ($rows !== false ? $rows->fetchAll(\PDO::FETCH_ASSOC) : [] as $row) {
+            $shared[(string) $row['communication']][] = (int) $row['id'];
+        }
+
+        return array_values($shared);
     }
 
     /**
@@ -61,6 +185,13 @@ class ExpectedReceivableRepository
         return $row !== false ? $this->hydrate($row) : null;
     }
 
+    /**
+     * The one insertion of a receivable: its communication is reserved in
+     * the same transaction, whoever creates it (issue #2201).
+     *
+     * @throws CommunicationAlreadyIssued when it already belongs to a
+     *         receivable, deleted ones included
+     */
     public function create(
         string $sourceModule,
         int $sourceReferenceId,
@@ -70,6 +201,41 @@ class ExpectedReceivableRepository
         ?string $label,
         ?int $memberId = null,
         ?int $categoryId = null
+    ): int {
+        return TransactionScope::run($this->pdo, function () use (
+            $sourceModule,
+            $sourceReferenceId,
+            $accountId,
+            $amountDueCents,
+            $communication,
+            $label,
+            $memberId,
+            $categoryId
+        ): int {
+            $this->reserveCommunication($communication);
+
+            return $this->insertRow(
+                $sourceModule,
+                $sourceReferenceId,
+                $accountId,
+                $amountDueCents,
+                $communication,
+                $label,
+                $memberId,
+                $categoryId
+            );
+        });
+    }
+
+    private function insertRow(
+        string $sourceModule,
+        int $sourceReferenceId,
+        int $accountId,
+        int $amountDueCents,
+        string $communication,
+        ?string $label,
+        ?int $memberId,
+        ?int $categoryId
     ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO finance_expected_receivables (source_module, source_reference_id, account_id, '
@@ -439,14 +605,30 @@ class ExpectedReceivableRepository
         return $stmt !== false ? array_map('strval', $stmt->fetchAll(\PDO::FETCH_COLUMN)) : [];
     }
 
-    /** @return int How many rows were deleted. */
+    /**
+     * Their communications stay in the registry: a payer may still use one
+     * (issue #2201). Entered here first when they predate it.
+     *
+     * @return int How many rows were deleted.
+     */
     public function deleteBySource(string $sourceModule, int $sourceReferenceId): int
     {
-        $stmt = $this->pdo->prepare('DELETE FROM finance_expected_receivables WHERE source_module = ? AND '
-            . 'source_reference_id = ?');
-        $stmt->execute([$sourceModule, $sourceReferenceId]);
+        return TransactionScope::run($this->pdo, function () use ($sourceModule, $sourceReferenceId): int {
+            $missing = $this->pdo->prepare(
+                'SELECT r.communication, MIN(r.created_at) AS first_at FROM finance_expected_receivables r'
+                . ' LEFT JOIN finance_issued_communications i ON i.communication = r.communication'
+                . ' WHERE i.communication IS NULL AND r.source_module = ? AND r.source_reference_id = ?'
+                . ' GROUP BY r.communication'
+            );
+            $missing->execute([$sourceModule, $sourceReferenceId]);
+            $this->registerAll($missing->fetchAll(\PDO::FETCH_ASSOC));
 
-        return $stmt->rowCount();
+            $stmt = $this->pdo->prepare('DELETE FROM finance_expected_receivables WHERE source_module = ? AND '
+                . 'source_reference_id = ?');
+            $stmt->execute([$sourceModule, $sourceReferenceId]);
+
+            return $stmt->rowCount();
+        });
     }
 
     /**

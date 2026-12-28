@@ -16,6 +16,7 @@ use Modules\Rental\Support;
 use Core\Journal\JournalService;
 use Modules\Finance\Api\ExpectedReceivableInterface;
 use Modules\Finance\Api\FinanceAccountInterface;
+use Modules\Finance\Api\NewCommunication;
 use Modules\Finance\Api\PaymentCandidate;
 use Modules\Finance\Api\ReceivableMovement;
 use Modules\Finance\Api\RefundCandidate;
@@ -394,23 +395,25 @@ class RentalPaymentService
         $securityCents = $settings->securityDepositAmount();
         $totalCents = $rentalCents + ($securityCents ?? 0);
 
-        $communication = $this->communications?->generate();
-        if ($communication === null) {
+        if ($this->communications === null) {
             return null;
         }
 
         try {
-            $receivableId = $this->receivables?->createReceivable(
-                self::SOURCE_MODULE,
-                $booking->id,
-                (int) $settings->financeAccountId,
-                $totalCents,
-                $communication,
-                // The label may identify the payer, and Finance encrypts it
-                // for exactly that reason — so the reference alone would be
-                // needlessly opaque to whoever reconciles the account.
-                $booking->reference . ' — ' . $booking->renterName,
-                (int) $settings->financeCategoryId
+            [$communication, $receivableId] = NewCommunication::issue(
+                $this->communications,
+                fn (string $new): ?int => $this->receivables?->createReceivable(
+                    self::SOURCE_MODULE,
+                    $booking->id,
+                    (int) $settings->financeAccountId,
+                    $totalCents,
+                    $new,
+                    // The label may identify the payer, and Finance encrypts it
+                    // for exactly that reason — so the reference alone would be
+                    // needlessly opaque to whoever reconciles the account.
+                    $booking->reference . ' — ' . $booking->renterName,
+                    (int) $settings->financeCategoryId
+                )
             );
         } catch (\Throwable $e) {
             // Finance's own refusals are written for the person in front of

@@ -2717,25 +2717,12 @@ class ReceivableAllocationService
      */
     private function communicationsOf(Transaction $transaction): array
     {
-        $found = [];
-        $fields = [
+        return StructuredCommunicationService::extractFrom(
             $transaction->structuredCommunication,
             $transaction->label,
             $transaction->comment,
-            $transaction->extraDetails,
-        ];
-        foreach ($fields as $field) {
-            if ($field === null) {
-                continue;
-            }
-            foreach (StructuredCommunicationService::extract($field) as $communication) {
-                if (!in_array($communication, $found, true)) {
-                    $found[] = $communication;
-                }
-            }
-        }
-
-        return $found;
+            $transaction->extraDetails
+        );
     }
 
     private static function digitsOnly(string $value): string

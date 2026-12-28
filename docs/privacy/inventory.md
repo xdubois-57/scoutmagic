@@ -450,11 +450,13 @@ s'il est configuré.
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
 | `finance_transactions` | T, C · libellé, contrepartie (nom, IBAN), communication, commentaire, chiffrés | **5 ans** après la fin de l'exercice (année scoute), `finance_retention_years` (2 au minimum), un exercice par mois (`modules/finance/src/Task/PurgeOldMovementsHandler.php:65-67`, `:110-114`, `:139-172`) | **conservée** (comptabilité) jusqu'à la purge de son exercice ; non recherchable par personne (compte `null` dans l'aperçu) |
+| `finance_movement_communications` | T, C · communications structurées d'un mouvement, en index aveugle | avec leur mouvement (clé étrangère) | conservée, même échéance |
+| `finance_issued_communications` | pas de personne : une communication structurée attribuée et sa date | sans limite, voulu : une communication ne sert jamais deux fois (#2201) | — |
 | `finance_attachments` + fichiers | justificatifs chiffrés, montants et libellés suggérés | supprimés quand plus aucun mouvement ne s'y rattache après la purge (même handler) ; un échec de suppression marque le reçu (`purge_failed_at`) et la suppression est retentée à chaque purge mensuelle (#1875) | conservée, même échéance |
 | `finance_receipt_mail_sources`, `finance_receipt_match_proposals`, `finance_transaction_attachments` | liens | avec leurs mouvements | conservés |
 | `finance_accounts` | titulaire et IBAN d'un compte de l'unité, chiffrés | non appliquée | hors périmètre (compte de l'unité) |
-| `finance_expected_receivables`, `finance_receivable_allocations` | M · id, libellé chiffré, montants | **non appliquée** : une créance est un historique qui reste (même handler, `:46-50`) | **anonymisée** : `member_id` → NULL (`modules/finance/schema.sql:484`), libellé effacé ; montants et imputations gardés — ne jamais supprimer une imputation (#1442) |
-| `finance_campaigns`, `finance_campaign_rows` | M · id, montant, colonnes du fichier (nom, adresse), note chiffrées ; fichier source chiffré | fichier et colonnes : 2 années scoutes, comme l'import Desk (`modules/finance/src/Task/PurgeCampaignFilesHandler.php:100-125`) ; ligne et note : **non appliquée** | **anonymisée** ; `member_id` est `NOT NULL` sans cascade (`modules/finance/schema.sql:624`, `:635`) : le schéma doit changer à l'IT-03 |
+| `finance_expected_receivables`, `finance_receivable_allocations` | M · id, libellé chiffré, montants | **non appliquée** : une créance est un historique qui reste (même handler, `:46-50`) | **anonymisée** : `member_id` → NULL (`modules/finance/schema.sql:496`), libellé effacé ; montants et imputations gardés — ne jamais supprimer une imputation (#1442) |
+| `finance_campaigns`, `finance_campaign_rows` | M · id, montant, colonnes du fichier (nom, adresse), note chiffrées ; fichier source chiffré | fichier et colonnes : 2 années scoutes, comme l'import Desk (`modules/finance/src/Task/PurgeCampaignFilesHandler.php:100-125`) ; ligne et note : **non appliquée** | **anonymisée** ; `member_id` est `NOT NULL` sans cascade (`modules/finance/schema.sql:684`, `:695`) : le schéma doit changer à l'IT-03 |
 | `finance_ai_category_suggestions`, `finance_categories`, `finance_category_rules`, `finance_balance_checkpoints`, `finance_statement_imports` | pas de personne (le nom de fichier d'un relevé : non vérifié) | — | — |
 
 ### gallery
@@ -672,7 +674,7 @@ concerné doit agir avant que le cœur ne supprime `members` :
 | `schema/core.sql:442` | `member_years.member_id` | le cœur supprime les années (leurs cascades suivent) |
 | `schema/core.sql:714` | `fees_roster_snapshot_members.member_id` | supprimer |
 | `modules/fees/schema.sql:184` | `fees_invoice_people.member_id` (nullable) | anonymiser |
-| `modules/finance/schema.sql:635` | `finance_campaign_rows.member_id` (`NOT NULL`) | rendre nullable puis anonymiser — **fait à l'IT-03** (`FinancePersonalDataProvider`) |
+| `modules/finance/schema.sql:695` | `finance_campaign_rows.member_id` (`NOT NULL`) | rendre nullable puis anonymiser — **fait à l'IT-03** (`FinancePersonalDataProvider`) |
 | `modules/mass_mail/schema.sql:67`, `:439` | `audience_rows.member_id` (nullable), `targets.member_id` (`NOT NULL`) | supprimer : la ligne d'audience porte aussi l'adresse et les données chiffrées de la personne |
 | `modules/registration/schema.sql:181`, `:208` | `linked_member_id`, `siblings.member_id` | supprimer la demande ou la ligne |
 

@@ -151,6 +151,7 @@ class ModuleManifest
      *     }
      * > $emails
      * @param string[] $helpAudiences
+     * @param list<string> $restoreKeeps
      */
     public function __construct(
         public readonly string $id,
@@ -233,8 +234,44 @@ class ModuleManifest
         // Core\Help\Discovery\HelpAudienceProvider the module's block of
         // the composition root registers. Same "last parameter with a
         // default" rule as above.
-        public readonly array $helpAudiences = []
+        public readonly array $helpAudiences = [],
+        // The tables of this module whose rows a restore must not lose
+        // (module.json's `restore_keeps`, issue #2201): what this server
+        // promised since the restored date, not the unit's data. Read by
+        // Core\Maintenance\Restore\RestoreStateSnapshot. Same "last
+        // parameter with a default" rule as above.
+        public readonly array $restoreKeeps = []
     ) {
+    }
+
+    /**
+     * A module names its own tables only, each once: the name ends up in a
+     * statement, and a restore must not be told to keep somebody else's rows.
+     *
+     * @return list<string>
+     * @throws ModuleException
+     */
+    private static function validateRestoreKeeps(string $id, mixed $tables): array
+    {
+        if (!is_array($tables) || !array_is_list($tables)) {
+            throw new ModuleException("Module '{$id}' restore_keeps must be a list of table names");
+        }
+        $kept = [];
+        foreach ($tables as $i => $table) {
+            if (!is_string($table) || preg_match('/^[a-z][a-z0-9_]*$/D', $table) !== 1
+                || !str_starts_with($table, $id . '_')
+            ) {
+                throw new ModuleException(
+                    "Module '{$id}' restore_keeps[{$i}] must be one of its own tables, prefixed '{$id}_'"
+                );
+            }
+            if (in_array($table, $kept, true)) {
+                throw new ModuleException("Module '{$id}' restore_keeps[{$i}] duplicates '{$table}'");
+            }
+            $kept[] = $table;
+        }
+
+        return $kept;
     }
 
     /**
@@ -554,7 +591,8 @@ class ModuleManifest
             $memberMergeStays,
             $privacyDeclarations,
             $privacyDataProvider,
-            $helpAudiences
+            $helpAudiences,
+            array_key_exists('restore_keeps', $data) ? self::validateRestoreKeeps($id, $data['restore_keeps']) : []
         );
     }
 

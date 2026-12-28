@@ -21,6 +21,7 @@ use Core\Url\ShortUrlService;
 use Modules\Finance\Api\ExpectedReceivableInterface;
 use Modules\Finance\Api\FinanceException;
 use Modules\Finance\Api\FinanceAccountInterface;
+use Modules\Finance\Api\NewCommunication;
 use Modules\Finance\Api\ReceivableStanding;
 use Modules\Finance\Api\SepaQrCodeInterface;
 use Modules\Finance\Api\StructuredCommunicationInterface;
@@ -1077,16 +1078,19 @@ class ResponseService
             $this->structuredCommunication !== null && $this->expectedReceivable !== null
             && $form->financeAccountId !== null && $form->financeCategoryId !== null
         );
-        $structuredCommunication = $this->structuredCommunication->generate();
+        $receivables = $this->expectedReceivable;
         try {
-            $receivableId = $this->expectedReceivable->createReceivable(
-                self::RECEIVABLE_SOURCE,
-                $form->id,
-                $form->financeAccountId,
-                (int) round($total * 100),
-                $structuredCommunication,
-                $contactEmail,
-                $form->financeCategoryId
+            return NewCommunication::issue(
+                $this->structuredCommunication,
+                static fn (string $communication): int => $receivables->createReceivable(
+                    self::RECEIVABLE_SOURCE,
+                    $form->id,
+                    $form->financeAccountId,
+                    (int) round($total * 100),
+                    $communication,
+                    $contactEmail,
+                    $form->financeCategoryId
+                )
             );
         } catch (FinanceException $e) {
             // The form's payment settings no longer hold — its Finances
@@ -1101,8 +1105,6 @@ class ResponseService
                 $e
             );
         }
-
-        return [$structuredCommunication, $receivableId];
     }
 
     /**

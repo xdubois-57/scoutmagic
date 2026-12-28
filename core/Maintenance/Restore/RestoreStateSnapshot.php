@@ -8,7 +8,10 @@ declare(strict_types=1);
 
 namespace Core\Maintenance\Restore;
 
+use Core\Database\ConstraintViolation;
 use Core\Maintenance\ConfigOnlyRestore;
+use Core\Module\ModuleException;
+use Core\Module\ModuleManifest;
 
 /**
  * What a restore must not take back (#847, part 3): the list of this
@@ -49,10 +52,12 @@ final class RestoreStateSnapshot
     /**
      * Writes today's state under `storage/temp` and returns its path.
      *
+     * @param list<string> $moduleTables the modules' own tables to keep too,
+     *        see {@see self::moduleTables()}
      * @throws \RuntimeException when it cannot be written: a restore that
      *         could not keep today's list must not go ahead and lose it
      */
-    public static function holdAside(\PDO $pdo, string $storagePath): string
+    public static function holdAside(\PDO $pdo, string $storagePath, array $moduleTables = []): string
     {
         $directory = $storagePath . '/temp';
         if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) {
@@ -94,6 +99,11 @@ final class RestoreStateSnapshot
             foreach (self::rows($pdo, 'SELECT * FROM privacy_pending_file_deletions ORDER BY id') as $row) {
                 self::write($handle, ['kind' => 'pending_file', 'row' => $row]);
             }
+            foreach ($moduleTables as $table) {
+                foreach (self::moduleRows($pdo, $table) as $row) {
+                    self::write($handle, ['kind' => 'module_row', 'table' => $table, 'row' => $row]);
+                }
+            }
             // Unbuffered where the driver can: the journal is the one table
             // here whose size nobody chose, and nothing else is asked of the
             // connection while it streams to the file.
@@ -122,6 +132,28 @@ final class RestoreStateSnapshot
         fclose($handle);
 
         return $path;
+    }
+
+    /**
+     * The tables the modules under $basePath ask to keep (module.json's
+     * `restore_keeps`, issue #2201) — of every module, enabled or not: a
+     * disabled one keeps its promises too. A manifest that cannot be read
+     * names none; the Modules page is where that shows.
+     *
+     * @return list<string>
+     */
+    public static function moduleTables(string $basePath): array
+    {
+        $tables = [];
+        foreach (glob($basePath . '/modules/*/module.json') ?: [] as $path) {
+            try {
+                array_push($tables, ...ModuleManifest::fromFile($path)->restoreKeeps);
+            } catch (ModuleException) {
+                continue;
+            }
+        }
+
+        return $tables;
     }
 
     /**
@@ -168,6 +200,11 @@ final class RestoreStateSnapshot
      *   delete its file. Its own list comes with it, and today's is left
      *   out — counted in `erasures_not_carried` and
      *   `pending_files_not_carried` for the caller to journal.
+     * - a module's `restore_keeps` tables: today's rows are added to the
+     *   restored ones, a row whose key is already there left as restored.
+     *   Whatever the origin of the archive: such a table holds what this
+     *   server promised (a payment communication never given twice), and
+     *   names nobody. Left out when the restored version has no such table.
      *
      * One transaction; it throws on any failure, and the caller rolls the
      * whole restore back — a list from the restored date would have lost
@@ -178,7 +215,8 @@ final class RestoreStateSnapshot
      *     events: int,
      *     erasures: int,
      *     erasures_not_carried: int,
-     *     pending_files_not_carried: int
+     *     pending_files_not_carried: int,
+     *     module_rows: int
      * }
      */
     public static function putBack(
@@ -217,6 +255,7 @@ final class RestoreStateSnapshot
             $erasures = 0;
             $erasuresNotCarried = 0;
             $pendingFilesNotCarried = 0;
+            $moduleRows = 0;
             // Null-safe on the creation stamp, written portably: two
             // subjects of the same kind and id erased in the same second
             // are two erasures when their records were created apart.
@@ -287,6 +326,9 @@ final class RestoreStateSnapshot
                             self::insert($pdo, 'privacy_pending_file_deletions', $row);
                         }
                         break;
+                    case 'module_row':
+                        $moduleRows += self::addModuleRow($pdo, (string) ($entry['table'] ?? ''), $row);
+                        break;
                     case 'event':
                         if ($row['user_account_id'] !== null && !$accountExists((int) $row['user_account_id'])) {
                             $row['user_account_id'] = null;
@@ -318,7 +360,61 @@ final class RestoreStateSnapshot
             'erasures' => $erasures,
             'erasures_not_carried' => $erasuresNotCarried,
             'pending_files_not_carried' => $pendingFilesNotCarried,
+            'module_rows' => $moduleRows,
         ];
+    }
+
+    /**
+     * Every row of a module's table — none when the table is not there: a
+     * module never migrated on this site has promised nothing.
+     *
+     * @return iterable<array<string, mixed>>
+     */
+    private static function moduleRows(\PDO $pdo, string $table): iterable
+    {
+        return self::columnsOfModuleTable($pdo, $table) === []
+            ? []
+            : self::rows($pdo, 'SELECT * FROM `' . $table . '`');
+    }
+
+    /** @param array<string, mixed> $row */
+    private static function addModuleRow(\PDO $pdo, string $table, array $row): int
+    {
+        $key = spl_object_id($pdo) . ':' . $table;
+        self::$columns[$key] ??= self::columnsOfModuleTable($pdo, $table);
+        if (self::$columns[$key] === []) {
+            return 0;
+        }
+        try {
+            self::insert($pdo, $table, $row);
+        } catch (\PDOException $e) {
+            if (!ConstraintViolation::isDuplicateKey($e)) {
+                throw $e;
+            }
+
+            return 0;
+        }
+
+        return 1;
+    }
+
+    /**
+     * Empty when the table does not exist. The name comes from a manifest
+     * ModuleManifest validated; checked again here because it is read back
+     * from a file.
+     *
+     * @return list<string>
+     */
+    private static function columnsOfModuleTable(\PDO $pdo, string $table): array
+    {
+        if (preg_match('/^[a-z][a-z0-9_]*$/D', $table) !== 1) {
+            return [];
+        }
+        try {
+            return self::columnNames($pdo->query('SELECT * FROM `' . $table . '` LIMIT 0'));
+        } catch (\PDOException) {
+            return [];
+        }
     }
 
     /**
@@ -416,7 +512,7 @@ final class RestoreStateSnapshot
     }
 
     /**
-     * @return iterable<array{kind: string, row: array<string, mixed>}>
+     * @return iterable<array{kind: string, row: array<string, mixed>, table?: string}>
      */
     private static function read(string $path): iterable
     {
@@ -434,7 +530,8 @@ final class RestoreStateSnapshot
                 if (!is_array($entry) || !is_string($entry['kind'] ?? null) || !is_array($entry['row'] ?? null)) {
                     throw new \RuntimeException('L\'état mis de côté avant la restauration est illisible.');
                 }
-                yield ['kind' => $entry['kind'], 'row' => $entry['row']];
+                yield ['kind' => $entry['kind'], 'row' => $entry['row']]
+                    + (is_string($entry['table'] ?? null) ? ['table' => $entry['table']] : []);
             }
         } finally {
             fclose($handle);
@@ -550,7 +647,7 @@ final class RestoreStateSnapshot
      * Inserts the columns the row and today's table share; a column the
      * held row lacks takes its default.
      *
-     * @param 'backups'|'files'|'event_log'|'settings'|'privacy_erasures'|'privacy_pending_file_deletions' $table
+     * @param string $table one of the core tables named in putBack(), or a module's `restore_keeps` table
      * @param array<string, mixed> $row
      */
     private static function insert(\PDO $pdo, string $table, array $row): void
@@ -565,7 +662,7 @@ final class RestoreStateSnapshot
     }
 
     /**
-     * @param 'backups'|'files'|'event_log'|'settings'|'privacy_erasures'|'privacy_pending_file_deletions' $table
+     * @param string $table one of the core tables named in putBack(), or a module's `restore_keeps` table
      * @return list<string>
      */
     private static function columnsOf(\PDO $pdo, string $table): array
@@ -577,7 +674,15 @@ final class RestoreStateSnapshot
             'settings' => $pdo->query('SELECT * FROM settings LIMIT 0'),
             'privacy_erasures' => $pdo->query('SELECT * FROM privacy_erasures LIMIT 0'),
             'privacy_pending_file_deletions' => $pdo->query('SELECT * FROM privacy_pending_file_deletions LIMIT 0'),
+            default => throw new \LogicException("Table non prévue : {$table}"),
         };
+
+        return self::columnNames($statement);
+    }
+
+    /** @return list<string> */
+    private static function columnNames(\PDOStatement|false $statement): array
+    {
         $columns = [];
         for ($i = 0; $statement !== false && $i < $statement->columnCount(); $i++) {
             $meta = $statement->getColumnMeta($i);

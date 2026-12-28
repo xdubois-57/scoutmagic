@@ -101,6 +101,7 @@ class FinanceTestHelper
             counterparty_account TEXT,
             extra_details TEXT,
             structured_communication TEXT,
+            communications_indexed INTEGER NOT NULL DEFAULT 0,
             not_a_receivable_at TEXT,
             not_a_receivable_by INTEGER,
             source TEXT NOT NULL,
@@ -110,6 +111,18 @@ class FinanceTestHelper
             FOREIGN KEY (account_id) REFERENCES finance_accounts(id),
             FOREIGN KEY (fiscal_year_id) REFERENCES scout_years(id),
             FOREIGN KEY (category_id) REFERENCES finance_categories(id)
+        )');
+
+        $pdo->exec('CREATE TABLE finance_movement_communications (
+            transaction_id INTEGER NOT NULL,
+            communication_index TEXT NOT NULL,
+            PRIMARY KEY (transaction_id, communication_index),
+            FOREIGN KEY (transaction_id) REFERENCES finance_transactions(id) ON DELETE CASCADE
+        )');
+
+        $pdo->exec('CREATE TABLE finance_issued_communications (
+            communication TEXT NOT NULL PRIMARY KEY,
+            first_issued_at TEXT NOT NULL
         )');
 
         $pdo->exec('CREATE TABLE finance_balance_checkpoints (

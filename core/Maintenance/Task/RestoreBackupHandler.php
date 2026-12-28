@@ -376,7 +376,11 @@ class RestoreBackupHandler implements TaskHandlerInterface
                     // And today's list of backups, journal and off-site
                     // settings, the same way (#847, part 3) — after the
                     // safety copy, so its row is part of them.
-                    $stateHold = RestoreStateSnapshot::holdAside($pdo, $context->storagePath);
+                    $stateHold = RestoreStateSnapshot::holdAside(
+                        $pdo,
+                        $context->storagePath,
+                        RestoreStateSnapshot::moduleTables(dirname($context->storagePath))
+                    );
                     $inProgress->remember(['state_hold' => $stateHold]);
                     $todaysTasks = $this->oneShotTasks($pdo);
 
@@ -789,7 +793,11 @@ class RestoreBackupHandler implements TaskHandlerInterface
             // installation's location 2 is not this one's.
             $bindingsHold = $this->holdStorageBindingsAside($context);
             $inProgress->remember(['bindings_hold' => $bindingsHold]);
-            $stateHold = RestoreStateSnapshot::holdAside($pdo, $context->storagePath);
+            $stateHold = RestoreStateSnapshot::holdAside(
+                $pdo,
+                $context->storagePath,
+                RestoreStateSnapshot::moduleTables(dirname($context->storagePath))
+            );
             $inProgress->remember(['state_hold' => $stateHold]);
             $todaysTasks = $this->oneShotTasks($pdo);
             $ownIdentity = $context->settings->get(InstallationIdentityService::INSTALLATION_ID_SETTING);
