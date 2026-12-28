@@ -1289,6 +1289,30 @@ class GalleryChiefControllerTest extends TestCase
         $this->assertSame(['album_id' => $albumId, 'count' => 1], $lines[0]['context']);
     }
 
+    /**
+     * A media no longer failed — a stale page, a second press after the
+     * first went through: the answer lets the page reload, and the journal
+     * records no retry that never happened.
+     */
+    public function testRetryMediaOnAMediaNoLongerFailedJournalsNothing(): void
+    {
+        $albumId = $this->createLocalAlbum();
+        $this->pdo->prepare("INSERT INTO files (relative_path, original_name, mime_type, size_bytes, role_min) "
+            . "VALUES ('gallery_done.jpg', 'done.jpg', 'image/jpeg', 8, 'identified')")->execute();
+        $mediaId = $this->mediaRepository->create($albumId, 'photo', (int) $this->pdo->lastInsertId(), 0, null);
+
+        $response = $this->controller->retryMedia(
+            $this->jsonRequest(['_csrf_token' => $this->csrfToken()]),
+            ['id' => (string) $albumId, 'media_id' => (string) $mediaId]
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame([], array_values(array_filter(
+            $this->galleryJournal(),
+            static fn(array $row): bool => $row['event_type'] === 'media_retried'
+        )));
+    }
+
     public function testCreatingAnAlbumWritesAnAlbumCreatedLineWithItsIdAndAuthorButNoTitle(): void
     {
         $token = $this->csrfToken();

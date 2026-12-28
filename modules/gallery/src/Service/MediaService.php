@@ -255,10 +255,12 @@ class MediaService
      * the media failed (`MediaRepository::requeueFailed()`), the second
      * one finds it waiting and does nothing.
      *
+     * @return bool whether a processing was queued — false when the media
+     *              was no longer failed, so the caller journals nothing
      * @throws GalleryException when the current chief does not manage the
      *                          album, it is being moved, or the original is gone
      */
-    public function retry(Media $media, Album $album, Role $role, string $email): void
+    public function retry(Media $media, Album $album, Role $role, string $email): bool
     {
         if ($album->isDelegated()) {
             throw new GalleryException('Album introuvable.');
@@ -268,13 +270,13 @@ class MediaService
         }
         $this->assertNotMigrating($album);
         if ($media->processingStatus !== Media::STATUS_FAILED) {
-            return;
+            return false;
         }
         if (!$this->originalAvailable($media)) {
             throw new GalleryException(self::ORIGINAL_MISSING_MESSAGE);
         }
         if (!$this->mediaRepository->requeueFailed($media->id)) {
-            return;
+            return false;
         }
         $taskKey = $media->mediaType === Media::TYPE_VIDEO ? 'process_video' : 'process_photo';
         try {
@@ -286,6 +288,8 @@ class MediaService
             $this->mediaRepository->markFailed($media->id, $media->processingError);
             throw $e;
         }
+
+        return true;
     }
 
     /**

@@ -574,16 +574,20 @@ class GalleryChiefController extends AbstractController
         [$role, $email] = $this->currentIdentity();
 
         try {
-            $this->mediaService->retry($media, $album, $role, $email);
+            $queued = $this->mediaService->retry($media, $album, $role, $email);
         } catch (GalleryException $e) {
             return $this->json(['success' => false, 'error' => $e->getMessage()], 422);
         }
 
-        $this->recordGesture(
-            'media_retried',
-            'Traitement d\'un média relancé',
-            ['album_id' => $album->id, 'count' => 1]
-        );
+        // Not failed any more — a stale page, a second press: the page reloads
+        // to show where it stands, and the journal records no retry.
+        if ($queued) {
+            $this->recordGesture(
+                'media_retried',
+                'Traitement d\'un média relancé',
+                ['album_id' => $album->id, 'count' => 1]
+            );
+        }
 
         return $this->json(['success' => true]);
     }

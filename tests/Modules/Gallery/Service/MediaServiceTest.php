@@ -867,8 +867,8 @@ class MediaServiceTest extends TestCase
         $media = $this->failedMediaWithOriginal(true, Media::TYPE_PHOTO);
         $album = $this->albumRepository->findById($this->albumId);
 
-        $this->service->retry($media, $album, Role::CHIEF, 'chief@test.com');
-        $this->service->retry($media, $album, Role::CHIEF, 'chief@test.com');
+        $this->assertTrue($this->service->retry($media, $album, Role::CHIEF, 'chief@test.com'));
+        $this->assertFalse($this->service->retry($media, $album, Role::CHIEF, 'chief@test.com'));
 
         $this->assertSame(1, $this->queuedProcessings($media->id));
     }
