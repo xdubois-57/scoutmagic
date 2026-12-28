@@ -183,4 +183,68 @@ class MarkdownRendererOptionsTest extends TestCase
         $this->assertStringNotContainsString('<a ', $html);
         $this->assertStringContainsString('Cliquez (https://x.example/a*b*c)', $html);
     }
+
+    // --- Pipe tables (issue #2158) ---
+
+    private const TABLES = ['tables' => true];
+
+    public function testByDefaultATableStaysTheHistoricalParagraph(): void
+    {
+        $this->assertSame('<p>| a | b | |---|---|</p>', MarkdownRenderer::toHtml("| a | b |\n|---|---|"));
+    }
+
+    public function testAFiveColumnInventoryRendersAsATableWithItsAlignments(): void
+    {
+        $html = MarkdownRenderer::toHtml(
+            "| Paquet | Version | Licence | Publié | Évaluation |\n"
+            . "|:---|:---:|---|---:|---|\n"
+            . "| `twig/twig` | 3.32 |  | 2026-12 | [avis](https://x.example/a) **bon** |",
+            self::TABLES
+        );
+
+        $this->assertSame(
+            '<div class="table-responsive markdown-table"><table class="table table-sm mb-2"><thead><tr>'
+            . '<th scope="col">Paquet</th><th scope="col" class="text-center">Version</th>'
+            . '<th scope="col">Licence</th><th scope="col" class="text-end">Publié</th>'
+            . '<th scope="col">Évaluation</th></tr></thead><tbody><tr>'
+            . '<td><code>twig/twig</code></td><td class="text-center">3.32</td><td></td>'
+            . '<td class="text-end">2026-12</td>'
+            . '<td><a href="https://x.example/a" target="_blank" rel="noopener">avis</a> <strong>bon</strong></td>'
+            . '</tr></tbody></table></div>',
+            $html
+        );
+    }
+
+    public function testTablesKeepTheTextAroundThemAndWorkWithoutOuterPipes(): void
+    {
+        $html = MarkdownRenderer::toHtml("Avant\na | b\n--|--\n1 | 2\nAprès\n\n| c |\n|---|", self::TABLES);
+
+        $this->assertStringStartsWith('<p>Avant</p><div class="table-responsive markdown-table">', $html);
+        $this->assertStringContainsString('<tbody><tr><td>1</td><td>2</td></tr></tbody></table></div><p>Après</p>', $html);
+        $this->assertStringEndsWith('<thead><tr><th scope="col">c</th></tr></thead></table></div>', $html);
+    }
+
+    public function testAShortRowIsPaddedAndAnExtraCellDropped(): void
+    {
+        $html = MarkdownRenderer::toHtml("| a | b |\n|---|---|\n| 1 |\n| 1 | 2 | 3 |", self::TABLES);
+
+        $this->assertStringContainsString(
+            '<tbody><tr><td>1</td><td></td></tr><tr><td>1</td><td>2</td></tr></tbody>',
+            $html
+        );
+    }
+
+    public function testAnEscapedPipeIsTextInsideItsCell(): void
+    {
+        $html = MarkdownRenderer::toHtml("| a |\n|---|\n| x \\| `y\\|z` <script> \\|", self::TABLES);
+
+        $this->assertStringContainsString('<td>x | <code>y|z</code> &lt;script&gt; |</td>', $html);
+    }
+
+    public function testPipesInProseAreNotATable(): void
+    {
+        foreach (['Choisir a | b | c.', "a | b\n---", "| a | b |\n|---|", "a | b\nc | d"] as $markdown) {
+            $this->assertStringNotContainsString('<table', MarkdownRenderer::toHtml($markdown, self::TABLES), $markdown);
+        }
+    }
 }

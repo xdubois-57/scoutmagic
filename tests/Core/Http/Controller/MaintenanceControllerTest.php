@@ -2063,6 +2063,23 @@ class MaintenanceControllerTest extends TestCase
         $this->assertStringContainsString('https://github.com/x/y/releases/tag/v0.0.0', $response->getBody());
     }
 
+    /** Issue #2158: both cards of the page go through the same filter. */
+    public function testIndexRendersATableOfTheReleaseNotesInsideTheClampedBlock(): void
+    {
+        $this->fakeReleaseClient->releaseByTag = new ReleaseInfo(
+            'v0.0.0',
+            "| Paquet | Version |\n|---|---|\n| twig | 3.32 |",
+            'https://github.com/x/y/releases/tag/v0.0.0',
+            null
+        );
+
+        $body = $this->pageResponse('updatePage')->getBody();
+
+        $this->assertStringContainsString('<tr><td>twig</td><td>3.32</td></tr>', $body);
+        $this->assertStringContainsString('data-notes-clamp=', $body);
+        $this->assertStringNotContainsString('|---|', $body);
+    }
+
     /**
      * GitHub unreachable while the page loads: the installed version's
      * notes are left out, the page is served all the same, and nothing is
@@ -3719,7 +3736,7 @@ class MaintenanceControllerTest extends TestCase
 
     public function testCheckForUpdatesNowReturnsUpdateAvailableForANewRelease(): void
     {
-        $this->fakeReleaseClient->release = new ReleaseInfo('v99.0.0', 'Notes', 'https://github.com/x/y/releases/tag/v99.0.0', 'https://example.test/artifact.zip');
+        $this->fakeReleaseClient->release = new ReleaseInfo('v99.0.0', "| Paquet |\n|---|\n| twig |", 'https://github.com/x/y/releases/tag/v99.0.0', 'https://example.test/artifact.zip');
         $token = $this->csrfToken();
 
         $response = $this->controller->checkForUpdatesNow($this->jsonRequest(['_csrf_token' => $token]), []);
@@ -3729,6 +3746,7 @@ class MaintenanceControllerTest extends TestCase
         $this->assertSame('release', $decoded['channel']);
         $this->assertTrue($decoded['update_available']);
         $this->assertSame('99.0.0', $decoded['version']);
+        $this->assertStringContainsString('<td>twig</td>', $decoded['notes_html']);
 
         $this->settingService->clearCache();
         $this->assertSame('99.0.0', $this->settingService->get('update_latest_version'));
