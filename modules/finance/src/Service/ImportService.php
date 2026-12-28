@@ -554,20 +554,25 @@ class ImportService
             return;
         }
 
-        $late = [];
+        // One reference twice in a file is written from its first line only.
+        $seen = [];
+        $count = 0;
         foreach ($lines as $line) {
+            if (isset($seen[$line->bankReference])) {
+                continue;
+            }
+            $seen[$line->bankReference] = true;
             if (
                 $line->transactionDate->format('Y-m-d') <= $reference
                 && $this->transactionRepository->findKnown($account->id, $line->bankReference) === null
             ) {
-                $late[$line->bankReference] = true;
+                $count++;
             }
         }
-        if ($late === []) {
+        if ($count === 0) {
             return;
         }
 
-        $count = count($late);
         $several = $count > 1;
 
         throw new StatementImportRefused(

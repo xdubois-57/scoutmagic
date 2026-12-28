@@ -1528,6 +1528,17 @@ class ImportServiceTest extends TestCase
         $this->assertSame(970.0, $this->balanceAt('2026-10-31'));
     }
 
+    /** A reference repeated in one file is written from its first line, so only that line's day counts. */
+    public function testARepeatedReferenceIsJudgedOnItsFirstLineOnly(): void
+    {
+        $this->importedThroughFifthOfOctober();
+        $this->parserFactory->lines[] = $this->line('R2', '2026-10-06', -30.0, 'Achat');
+        $this->parserFactory->lines[] = $this->line('R2', '2026-10-03', -30.0, 'Achat');
+
+        $this->assertSame(1, $this->import(null)->linesNew());
+        $this->assertSame(970.0, $this->balanceAt('2026-10-31'));
+    }
+
     /** The day the file reaches counts the lines it left out, as a typed balance's day does. */
     public function testAFileReachingTheReferenceDayThroughALineLeftOutNeedsTheBalance(): void
     {

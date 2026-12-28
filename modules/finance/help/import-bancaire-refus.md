@@ -30,8 +30,10 @@ related: importer-extraits, import-bancaire-lignes
   « Solde après ce relevé » : c'est le solde final de l'extrait, celui qui suit
   la dernière opération, et non le solde d'ouverture.
 - **Le solde après ce relevé manque** alors que le fichier apporte une nouvelle
-  opération datée du jour du dernier solde de référence, ou d'avant (CSV BNP) :
-  choisissez de nouveau le fichier et indiquez le solde de la banque.
+  opération datée du jour du dernier solde de référence, ou d'avant, et va
+  jusqu'à ce jour ou plus loin (CSV BNP) : choisissez de nouveau le fichier et
+  indiquez le solde de la banque. Un relevé plus ancien, terminé avant ce jour,
+  s'importe sans solde.
 - **Un solde saisi alors qu'il n'a pas lieu d'être** : le fichier le donne
   déjà (CODA) ou il couvre plusieurs comptes. Laissez le champ vide.
 - **Un solde illisible** : écrivez-le `1234,56`. `1.234` peut se lire de deux
