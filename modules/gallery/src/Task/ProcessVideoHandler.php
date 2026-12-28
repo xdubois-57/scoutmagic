@@ -13,7 +13,6 @@ use Core\File\TemporaryDirectory;
 use Core\File\FileRepository;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\AbandonAwareTaskHandler;
-use Core\Scheduler\SchedulerRepository;
 use Core\Storage\Location\FileTransfer;
 use Modules\Gallery\Api\GalleryException;
 use Modules\Gallery\Repository\AlbumRepository;
@@ -55,26 +54,13 @@ class ProcessVideoHandler implements AbandonAwareTaskHandler
      */
     public function onAbandoned(array $payload, TaskContext $context): void
     {
-        $mediaId = (int) ($payload['media_id'] ?? 0);
-        if ($mediaId <= 0) {
-            return;
-        }
-        $pdo = $context->connection->getPdo();
-        // Another row has taken the media over — a deferral during a move,
-        // a retry: it is not this row's to fail.
-        if (isset((new SchedulerRepository($pdo))->liveIdsInPayload('gallery', ['process_photo', 'process_video'], 'media_id')[$mediaId])) {
-            return;
-        }
-        $failed = (new MediaRepository($pdo))->failIfUnfinished($mediaId, self::INTERRUPTED_MESSAGE);
-        if ($failed) {
-            $context->journal->log(
-                'gallery',
-                'video_processing_failed',
-                'error',
-                'Traitement d\'une vidéo abandonné : il a été interrompu plusieurs fois.',
-                ['media_id' => $mediaId, 'error' => 'abandoned']
-            );
-        }
+        AbandonedMediaProcessing::fail(
+            $payload,
+            $context,
+            self::INTERRUPTED_MESSAGE,
+            'video_processing_failed',
+            'Traitement d\'une vidéo abandonné : il a été interrompu plusieurs fois.'
+        );
     }
 
     /**
