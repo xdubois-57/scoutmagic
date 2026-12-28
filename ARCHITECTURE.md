@@ -8045,6 +8045,20 @@ And the creation calls `$claim->created($id)` **as soon as the object exists**: 
 - **A BNP file goes through `bareCents()`**, by way of Finance's `EuroAmount`: the same rule without the spaces and the « € » a machine never writes. A CODA file has its own fixed format, read by `CodaParser`.
 - **A spreadsheet cell that holds a number is that number**, and never comes here (`CampaignImportService::cellAmountCents()`, #1472).
 
+### 8.136 Old links of this site (`Core\Url\Redirect`, issue #2201)
+
+A superadmin points an old address of this site at one of its pages: **Configuration > Redirections d'URL**, table `url_redirects`. **A page of the site always wins over a redirection**, and everything below follows from that.
+
+**The last resort, and only that.** `FrontController::handle()` asks `RedirectResolver` when the router found no route for the request, and nowhere else: a controller's 404, the guard's 403 and the sign-in page stay what they are. GET and HEAD only; a 302 with `Cache-Control: no-store` to `base_url` + destination. The destination is a new request, so its own access rules apply. The firewall and the maintenance page come before, unchanged: an old address that is also a probe address (`/wp-login.php`) never gets here.
+
+**« Is this address taken? » has one answer**, `OccupiedPaths::occupantOf()`, asked when a rule is written (refused), when the screen lists the rules (« Conflit ») and again when a visitor arrives (so a row inserted by hand hides nothing). Taken means: a declared route **whatever its method** (`Router::declaredPathFor()`), a route of any module on disk **enabled or not** (`ModuleManager::declaredRoutes()`), a text page even hidden, a file the web server serves, or one of the technical prefixes the class lists. **A new technical prefix that has no route of its own goes in that list.**
+
+**A rule is an exact comparison.** `AddressParts` reads an address the same way in both places; the path stays raw, as it is for the router. The required parameters must be there once with the right value, in any order; every other parameter is ignored and never passed on. The query string is read raw, because `$_GET` keeps only the last of two values. Two rules of one path must share a parameter whose values differ (`RedirectRule::overlaps()`); if two match anyway, neither answers.
+
+**A destination is a page of this site**: a GET route with a breadcrumb label (`Router::pageServing()`), never a file, a download, or a private link (`{token}`, `{code}`, a query parameter named like a secret). Checked on saving and on following, which is also what makes a loop, a chain and an open redirect impossible. The server does not know whether `/news/999` is an existing article: the form reads the page's title in the superadmin's browser and says so when it answers 404.
+
+**The counter** (`use_count`, `last_used_on`, a day) is written by `RedirectResolver::recordUse()` after the answer has left, and never throws. It records nothing about the visitor.
+
 ## 9. Installation / bootstrap
 
 ### 9.1 First install: bootstrap.php
