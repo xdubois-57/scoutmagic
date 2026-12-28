@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Database;
 
 use Core\Security\EncryptionService;
+use Core\Security\UserAccountRepository;
 
 /**
  * What `/setup` needs to know about a database before it uses it (issue
@@ -86,23 +87,11 @@ final class InstallationDatabase
         }
 
         try {
-            $statement = $this->pdo->query('SELECT email_encrypted FROM user_accounts');
+            return (new UserAccountRepository($this->pdo, $encryption))->holdsAnAddressTheseKeysOpen();
         } catch (\PDOException) {
             // Another application's table of the same name.
             return false;
         }
-        while ($statement !== false && ($email = $statement->fetchColumn()) !== false) {
-            try {
-                $encryption->decrypt((string) $email, 'user_accounts.email');
-                $statement->closeCursor();
-
-                return true;
-            } catch (\Throwable) {
-                // Another site's row, or a damaged one: the next may open.
-            }
-        }
-
-        return false;
     }
 
     /** One account or one member is enough. */

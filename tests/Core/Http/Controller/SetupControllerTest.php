@@ -848,6 +848,9 @@ class SetupControllerTest extends TestCase
         yield 'a database that does not exist' => [
             ['db_name' => 'une_base_qui_n_existe_pas'], 'unreachable', 'n\'existe pas sur ce serveur',
         ];
+        yield 'a database name that redirects the connection' => [
+            ['db_name' => 'x;host=ailleurs.invalid'], 'unreachable', 'a échoué',
+        ];
         yield 'another account without its password' => [
             ['db_user' => 'personne_ici'], 'password_required', 'mot de passe',
         ];
@@ -963,6 +966,54 @@ class SetupControllerTest extends TestCase
         $this->assertSame('Mon Unité', $settings->get('site_name'), 'the database being left is not touched');
         $context = $copy->query("SELECT context FROM event_log WHERE event_type = 'setup_completed'")->fetchColumn();
         $this->assertSame(['database_changed' => true], json_decode((string) $context, true));
+    }
+
+    /** A copy whose structure cannot be brought up to date is not moved to. */
+    public function testAChangedDatabaseThatRefusesTheMigrationIsNotMovedTo(): void
+    {
+        $this->initialisedSiteSecrets(['db_name' => 'la_base_quittee']);
+        mkdir($this->tempDir . '/schema', 0755, true);
+        file_put_contents(
+            $this->tempDir . '/schema/core.sql',
+            "CREATE TABLE refused_probe (\n    id INT UNSIGNED NOT NULL AUTO_INCREMENT,\n    PRIMARY KEY (id),\n"
+            . "    CONSTRAINT fk_refused FOREIGN KEY (id) REFERENCES nowhere_at_all(id)\n) ENGINE=InnoDB;\n"
+        );
+        $before = file_get_contents($this->tempDir . '/config/secrets.enc');
+        $controller = new SetupController(
+            $this->twig,
+            $this->secretManager,
+            $this->dkimManager,
+            $this->tempDir . '/schema/core.sql'
+        );
+
+        $response = $this->postConfigUpdate($controller, 'Mon Unité renommée');
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('refuse la mise à jour de sa structure', $response->getBody());
+        $this->assertSame($before, file_get_contents($this->tempDir . '/config/secrets.enc'));
+    }
+
+    /** « Kept » is the password on file when the save writes, not when it began. */
+    public function testAPasswordChangedByAnotherSaveMeanwhileIsNotPutBack(): void
+    {
+        $this->initialisedSiteSecrets();
+        $racing = new class (
+            $this->tempDir . '/keys/master.key',
+            $this->tempDir . '/config/secrets.enc'
+        ) extends SecretManager {
+            public function updateSecrets(callable $change): void
+            {
+                parent::updateSecrets(static fn(array $current): array => ['db_password' => 'le-nouveau'] + $current);
+                parent::updateSecrets($change);
+            }
+        };
+
+        $this->postConfigUpdate(
+            new SetupController($this->twig, $racing, $this->dkimManager, $this->schemaPath),
+            'Mon Unité renommée'
+        );
+
+        $this->assertSame('le-nouveau', $this->secretManager->readSecrets()['db_password']);
     }
 
     /** The secrets that cannot be written, last: the names go back with them. */
@@ -1668,7 +1719,7 @@ class SetupControllerTest extends TestCase
         $this->installWith($databaseFields);
 
         $message = (string) (\Core\Http\FlashMessage::get()['message'] ?? '');
-        $this->assertStringContainsString('storage/keys/master.key', $message);
+        $this->assertStringContainsString('master.key', $message);
         $this->assertStringNotContainsString('base de données', $message);
         $this->assertSame('trop court', file_get_contents($this->tempDir . '/keys/master.key'));
     }

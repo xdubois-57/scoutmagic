@@ -38,7 +38,7 @@ Toutes les anciennes connexions sont invalidées : après la nouvelle installati
 
 Juste avant, le site prend une copie de sécurité : une sauvegarde
 portable, laissée sur le serveur dans `storage/maintenance/`, à
-récupérer par FTP. Son mot de passe est effacé avec tout le reste :
+récupérer puis à supprimer par FTP : elle contient les clés du site. Son mot de passe est effacé avec tout le reste :
 affichez-le, notez-le, puis cochez « J'ai noté le mot de passe ». C'est
 la phrase de passe que l'assistant d'installation demande pour la
 restaurer. Si la copie ne peut pas être créée ou relue, rien n'est

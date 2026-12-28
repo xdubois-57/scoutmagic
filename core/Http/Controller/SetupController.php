@@ -1697,7 +1697,7 @@ class SetupController extends AbstractController
                 // Nothing here has reached the database yet: not its fault.
                 throw new MasterKeyException(
                     'les clés du site n\'ont pas pu être enregistrées. Vérifiez l\'espace disque et les droits '
-                    . 'd\'écriture sur storage/config/, puis réessayez.',
+                    . 'd\'écriture sur le dossier « config » du stockage, puis réessayez.',
                     0,
                     $e
                 );
@@ -1892,13 +1892,24 @@ class SetupController extends AbstractController
             // already running: a remainder is picked up by the boot
             // sequence's migration-in-progress page (public/index.php).
             // Before the writes, so that a schema that refuses costs nothing.
-            (new MigrationRunner(
+            $migration = (new MigrationRunner(
                 $connection,
                 new SchemaIntrospector($connection->getPdo()),
                 new SchemaComparator(),
                 new SqlParser(),
                 journal: $journal
             ))->migrate($this->schemaFileSet());
+            // A slice out of time resumes by itself; a refused statement —
+            // an account without the right to ALTER — is not a database to
+            // move to. Where the site already runs, it changes nothing.
+            if ($databaseChanged && !$migration->converged) {
+                return $this->refuseConfigUpdate(
+                    $data,
+                    'schema_refused',
+                    'La nouvelle base de données refuse la mise à jour de sa structure. Vérifiez que '
+                    . 'l\'utilisateur a tous les droits sur elle, puis réessayez.'
+                );
+            }
 
             // Write non-secret settings to settings table — before the
             // secrets, which are one atomic replacement: whatever fails up
@@ -1954,7 +1965,18 @@ class SetupController extends AbstractController
             // secrets as they are now: only these five keys move.
             try {
                 $this->secretManager->updateSecrets(
-                    static fn(array $current): array => array_merge($current, $credentials)
+                    static function (array $current) use ($data, $credentials): array {
+                        if ($data['db_password'] === '') {
+                            // Kept means kept as it is NOW: another save may
+                            // have changed it since the checks above.
+                            if (!self::sameDatabaseServer($current, $credentials)) {
+                                throw new \RuntimeException('The stored credentials changed during the save.');
+                            }
+                            $credentials['db_password'] = (string) ($current['db_password'] ?? '');
+                        }
+
+                        return array_merge($current, $credentials);
+                    }
                 );
             } catch (\Throwable $e) {
                 $this->putSettingsBack($settings, $previousValues);

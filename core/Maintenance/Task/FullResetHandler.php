@@ -68,6 +68,9 @@ class FullResetHandler implements TaskHandlerInterface
     /** Payload key: somebody confirmed a reset that leaves no copy behind. */
     public const WITHOUT_COPY_ACCEPTED = 'without_copy_accepted';
 
+    /** How the copy is recognised once no row knows it any more. */
+    private const COPY_PREFIX = 'full_reset_copy_';
+
     private const NOTHING_ERASED = ' Rien n\'a été effacé.';
 
     // What the reset was doing when it stopped, for the journal.
@@ -188,6 +191,24 @@ class FullResetHandler implements TaskHandlerInterface
     }
 
     /**
+     * When the oldest copy a reset left on this server was written, or null
+     * when there is none. Read from the disk: the reset empties `backups`,
+     * and restoring the copy replaces it, so no row names this file — while
+     * it holds the site's keys like any portable backup, and nobody but
+     * {@see \Core\Alert\Check\PortableBackupLingerCheck} would say so.
+     */
+    public static function oldestCopyWrittenAt(string $storagePath): ?int
+    {
+        $pattern = $storagePath . '/' . BackupService::STAGING_SUBDIR . '/' . self::COPY_PREFIX . '*.zip';
+        $times = array_filter(array_map(
+            static fn(string $path): int|false => @filemtime($path),
+            glob($pattern) ?: []
+        ), is_int(...));
+
+        return $times === [] ? null : min($times);
+    }
+
+    /**
      * The portable copy, written and checked, or null when this host can
      * make none and the person asking for the reset accepted that.
      *
@@ -240,6 +261,11 @@ class FullResetHandler implements TaskHandlerInterface
                 is_string($origin) && $origin !== '' ? $origin : null
             );
             $archive = $result['zipPath'];
+            $named = dirname($archive) . '/' . self::COPY_PREFIX . basename($archive);
+            if (!@rename($archive, $named)) {
+                throw new BackupException('La copie de sécurité n\'a pas pu être enregistrée.');
+            }
+            $archive = $named;
 
             $step = self::STEP_CHECK;
             // The archive holds the database; its export in clear does not
@@ -400,6 +426,26 @@ class FullResetHandler implements TaskHandlerInterface
     }
 
     /**
+     * Compared by what the path really is: a link inside storage/ reaches
+     * the copy, or a kept location, under another name.
+     *
+     * @param string[] $preserve
+     */
+    private static function isPreserved(string $path, array $preserve): bool
+    {
+        $real = realpath($path);
+        foreach ($preserve as $kept) {
+            $keptReal = realpath($kept);
+            if ($path === $kept || ($real !== false && $keptReal !== false
+                && ($real === $keptReal || str_starts_with($real, $keptReal . '/')))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param string[] $preserve absolute paths never deleted
      */
     private function removeTreeExcept(string $dir, array $preserve): void
@@ -413,7 +459,7 @@ class FullResetHandler implements TaskHandlerInterface
                 continue;
             }
             $path = $dir . '/' . $entry;
-            if (in_array($path, $preserve, true)) {
+            if (self::isPreserved($path, $preserve)) {
                 continue;
             }
 

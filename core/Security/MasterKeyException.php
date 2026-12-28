@@ -14,8 +14,8 @@ use Core\Exception\UserFacingException;
  * The master key cannot be created or used (issue #2138).
  *
  * Its own class so that the installation wizard says so, instead of
- * blaming the database for it: every message built with it is French, names
- * the file, and says what to do.
+ * blaming the database for it: every message built with it is French, says
+ * which key is concerned and what to do, and carries no path.
  */
 class MasterKeyException extends \RuntimeException implements UserFacingException
 {

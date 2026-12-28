@@ -51,8 +51,8 @@ class SecretManager
         if (@file_put_contents($this->masterKeyPath, random_bytes(self::KEY_LENGTH)) !== self::KEY_LENGTH) {
             @unlink($this->masterKeyPath);
             throw new MasterKeyException(
-                'la clé de chiffrement du site (storage/keys/master.key) n\'a pas pu être écrite. Vérifiez '
-                . 'l\'espace disque et les droits d\'écriture sur storage/keys/, puis réessayez.'
+                'la clé de chiffrement du site (master.key) n\'a pas pu être écrite. Vérifiez '
+                . 'l\'espace disque et les droits d\'écriture sur le dossier « keys » du stockage, puis réessayez.'
             );
         }
 
@@ -85,14 +85,14 @@ class SecretManager
         $key = @file_get_contents($this->masterKeyPath);
         if ($key === false) {
             throw new MasterKeyException(
-                'le fichier storage/keys/master.key existe, mais le site ne peut pas le lire. Vérifiez ses '
+                'le fichier master.key existe, mais le site ne peut pas le lire. Vérifiez ses '
                 . 'droits, puis réessayez.'
             );
         }
         if (strlen($key) !== self::KEY_LENGTH) {
             throw new MasterKeyException(sprintf(
-                'le fichier storage/keys/master.key n\'est pas une clé valide : il fait %d octets au lieu de %d. '
-                . 'Retirez-le de l\'hébergement par FTP, puis relancez l\'installation.',
+                'le fichier master.key n\'est pas une clé valide : il fait %d octets au lieu de %d. '
+                . 'Retirez-le par FTP du dossier « keys » du stockage, puis relancez l\'installation.',
                 strlen($key),
                 self::KEY_LENGTH
             ));

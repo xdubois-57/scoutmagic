@@ -92,7 +92,7 @@ class SecretManagerTest extends TestCase
             (new SecretManager($this->masterKeyPath, $this->secretsPath))->ensureMasterKey();
             $this->fail('a five-byte key was accepted');
         } catch (MasterKeyException $e) {
-            $this->assertStringContainsString('storage/keys/master.key', $e->getMessage());
+            $this->assertStringContainsString('master.key', $e->getMessage());
             $this->assertStringContainsString('5 octets au lieu de 32', $e->getMessage());
         }
         $this->assertSame('court', file_get_contents($this->masterKeyPath));

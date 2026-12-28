@@ -13,6 +13,7 @@ use Core\Alert\AlertThresholds;
 use Core\Alert\OperationalCheck;
 use Core\Maintenance\BackupRepository;
 use Core\Maintenance\Task\FetchRemoteBackupHandler;
+use Core\Maintenance\Task\FullResetHandler;
 use Core\Service\DateInput;
 
 /**
@@ -48,7 +49,8 @@ final class PortableBackupLingerCheck implements OperationalCheck
         private readonly ?\DateTimeImmutable $now = null,
         // Where an off-site copy kept after a wrong phrase sits (#847,
         // part 4): a portable archive too, deleted after a day — and said
-        // here the moment it outlives that.
+        // here the moment it outlives that. And the copy a full reset left
+        // (#2138), which no row of `backups` names.
         private readonly ?string $storagePath = null
     ) {
     }
@@ -78,6 +80,27 @@ final class PortableBackupLingerCheck implements OperationalCheck
                     . 'être supprimée au bout d\'un jour. Elle contient les clés de chiffrement du site.',
                 actionUrl: '/config/maintenance/sauvegardes-recentes',
                 actionLabel: 'Voir les copies hors site'
+            );
+        }
+
+        $resetCopyAt = $this->storagePath !== null ? FullResetHandler::oldestCopyWrittenAt($this->storagePath) : null;
+        $resetCopyDays = $resetCopyAt === null ? 0 : (int) floor(
+            (($this->now ?? new \DateTimeImmutable())->getTimestamp() - $resetCopyAt) / 86400
+        );
+        if ($resetCopyDays >= AlertThresholds::PORTABLE_LINGER_TRIGGER_DAYS) {
+            return new AlertReading(
+                overTrigger: true,
+                underRearm: false,
+                value: $resetCopyDays . ' jours',
+                title: sprintf(
+                    'La copie de sécurité d\'une réinitialisation est sur le serveur depuis %d jours.',
+                    $resetCopyDays
+                ),
+                why: 'Cette archive contient les clés de chiffrement et toutes les données du site d\'avant la '
+                    . 'réinitialisation. Elle n\'apparaît dans aucune liste : récupérez-la par FTP dans '
+                    . 'storage/maintenance/ si vous en avez besoin, puis supprimez-la du serveur.',
+                actionUrl: '/config/maintenance/reinitialisation',
+                actionLabel: 'Voir la réinitialisation'
             );
         }
 

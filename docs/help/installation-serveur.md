@@ -37,7 +37,8 @@ tant qu'un test n'a pas réussi.
 
 Sur un site installé, si la base ne répond pas ou n'est pas celle de ce
 site, rien n'est modifié. Pour en changer, copiez d'abord l'actuelle
-dans la nouvelle, chez votre hébergeur. Retapez le mot de passe si
+dans la nouvelle, chez votre hébergeur, cron arrêté et sans rien
+modifier entre-temps ; gardez l'ancienne jusqu'à vérification. Retapez le mot de passe si
 l'hôte, le port ou l'utilisateur change.
 
 > Changer l'adresse du site casse les liens des e-mails déjà envoyés.
@@ -62,15 +63,14 @@ Le bloc « Tâche cron » donne la ligne exacte à installer chez votre
 hébergeur pour que les tâches de fond (sauvegardes, mises à jour,
 notifications, rappels) tournent chaque minute. Elle n'est pas
 recommandée, elle est **obligatoire** : c'est le seul mécanisme qui
-fait travailler le site. Sans elle, rien ne part — jamais, pas même à
-la visite suivante.
+fait travailler le site. Sans elle, rien ne part.
 
 Le mot `php` au début de la ligne n'est pas facultatif. Certains
 panneaux d'hébergement proposent un champ « Adresse du script » et
 acceptent un simple chemin de fichier : dans ce cas, rien ne
 s'exécute, et aucun message ne le signale.
 
-Un indicateur affiche l'état détecté et se met à jour tout seul.
+Un indicateur affiche l'état détecté.
 Lors de la toute première installation, le bouton « Installer » reste
 bloqué tant qu'il n'est pas passé au vert. Sur un site déjà
 configuré, l'indicateur avertit mais n'empêche jamais d'enregistrer.

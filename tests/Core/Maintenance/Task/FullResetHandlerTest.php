@@ -273,6 +273,7 @@ class FullResetHandlerTest extends TestCase
 
         $copy = $this->safetyCopy();
         $this->assertSame([[$copy, filesize($copy)]], $seen);
+        $this->assertSame(filemtime($copy), FullResetHandler::oldestCopyWrittenAt($this->storagePath));
         $this->assertSame(['safety_copy_kept' => true], $this->journalContext('full_reset_performed', 'security'));
     }
 
@@ -367,6 +368,19 @@ class FullResetHandlerTest extends TestCase
             $this->pdo,
             new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
         ))->create(StorageLocationType::Local, $label, new LocalLocationConfig($path), null);
+    }
+
+    /** A link inside storage/ is another name for the same copy, not another file. */
+    public function testALinkToTheCopysFolderDoesNotCostTheCopy(): void
+    {
+        @mkdir($this->storagePath . '/maintenance', 0755, true);
+        symlink($this->storagePath . '/maintenance', $this->storagePath . '/alias');
+
+        (new FullResetHandler($this->fakeBackupService()))->handle([], $this->context);
+
+        $this->safetyCopy();
+        $this->assertSame(['safety_copy_kept' => true], $this->journalContext('full_reset_performed', 'security'));
+        @unlink($this->storagePath . '/alias');
     }
 
     /**
@@ -624,7 +638,7 @@ class FullResetHandlerTest extends TestCase
 
         $this->assertSame('0', (string) $this->pdo->query('SELECT COUNT(*) FROM user_accounts')->fetchColumn());
         $this->assertFileDoesNotExist($this->storagePath . '/config/secrets.enc');
-        $this->assertCount(1, glob($this->storagePath . '/maintenance/backup_*.zip') ?: []);
+        $this->assertCount(1, glob($this->storagePath . '/maintenance/full_reset_copy_*.zip') ?: []);
         $this->assertSame('0', (string) $this->pdo->query('SELECT COUNT(*) FROM event_log')->fetchColumn());
     }
 }
