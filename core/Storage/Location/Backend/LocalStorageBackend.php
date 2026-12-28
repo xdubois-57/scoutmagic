@@ -139,7 +139,11 @@ class LocalStorageBackend implements
         // bytes in front of the new ones.
         $path = $this->fullPath($key . self::PARTIAL_SUFFIX);
         if ($totalBytes !== 0) {
-            @unlink($path);
+            // A leftover that cannot be removed would end up in front of
+            // the new bytes, and the file be published wrong: refuse.
+            if (file_exists($path) && !@unlink($path) && file_exists($path)) {
+                throw new \RuntimeException("Stale partial upload could not be removed: {$key}");
+            }
 
             return;
         }

@@ -154,20 +154,28 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
         TemporaryDirectory::sweepOlderThan($context->storagePath . '/temp', 'gallery_migration_', 6 * 3600);
 
         try {
+            $copiedThisPass = false;
+            $lastDone = $afterMediaId;
             foreach ($medias as $media) {
-                if ($media->id <= $afterMediaId) {
+                // **The cursor is a hint, never a proof** (#2148 review).
+                // Between two passes the target's folder can change under
+                // the same location, or the row can be an earlier move's,
+                // replayed by the scheduler against a later one. So a media
+                // the cursor calls done is skipped only if each of its files
+                // is still on the target at the source's size; otherwise it
+                // is copied and verified again, like any other.
+                if (
+                    $media->id <= $afterMediaId
+                    && $this->stillOnTarget($media, $sourceBackend, $targetBackend)
+                ) {
                     continue;
                 }
-                if ($afterMediaId > 0 && microtime(true) >= $deadline) {
-                    $this->continueLater($context, $albumId, $afterMediaId);
+                if ($copiedThisPass && microtime(true) >= $deadline) {
+                    $this->continueLater($context, $albumRepository, $albumId, $lastDone);
 
                     return;
                 }
                 foreach ($this->pathsOf($media) as $path) {
-                    $tempDir ??= TemporaryDirectory::createIn(
-                        $context->storagePath . '/temp',
-                        'gallery_migration_' . $albumId . '_'
-                    );
                     $copied = $this->copyOneFile(
                         $context,
                         $albumRepository,
@@ -182,7 +190,8 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
                         return;
                     }
                 }
-                $afterMediaId = $media->id;
+                $copiedThisPass = true;
+                $lastDone = $media->id;
             }
         } finally {
             if ($tempDir !== null) {
@@ -412,12 +421,20 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
         string $path,
         StorageBackendInterface $sourceBackend,
         StorageBackendInterface $targetBackend,
-        string $tempDir
+        ?string &$tempDir
     ): bool {
-        $localCopy = $tempDir . '/file';
+        $localCopy = null;
         try {
             $sourceFile = $sourceBackend->localPath($path);
             if ($sourceFile === null) {
+                // Staged only for a source that is not on this disk, and a
+                // staging folder that cannot be made fails the move like
+                // any unreadable file — the album is released either way.
+                $tempDir ??= TemporaryDirectory::createIn(
+                    $context->storagePath . '/temp',
+                    'gallery_migration_' . $album->id . '_'
+                );
+                $localCopy = $tempDir . '/file';
                 FileTransfer::download($sourceBackend, $path, $localCopy);
                 $sourceFile = $localCopy;
             }
@@ -427,7 +444,9 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
                 throw new \RuntimeException("Source file could not be read: {$path}");
             }
         } catch (\Throwable $e) {
-            @unlink($localCopy);
+            if ($localCopy !== null) {
+                @unlink($localCopy);
+            }
             $this->failOnAFile(
                 $context,
                 $albumRepository,
@@ -460,7 +479,9 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
 
             return false;
         } finally {
-            @unlink($localCopy);
+            if ($localCopy !== null) {
+                @unlink($localCopy);
+            }
         }
 
         if ($matches) {
@@ -495,15 +516,66 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
     }
 
     /** Queues the rest of the move for the next pass, after $afterMediaId. */
-    private function continueLater(TaskContext $context, int $albumId, int $afterMediaId): void
-    {
-        (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))->scheduleAfter(
-            'gallery',
-            'migrate_album_storage',
-            0,
-            ['album_id' => $albumId, 'after_media_id' => $afterMediaId],
-            'album_migration_' . $albumId
-        );
+    /**
+     * Queues the next pass. A refused hand-off fails the move rather than
+     * leaving the album « en cours » with nothing left to finish it: the
+     * album stays at its origin, usable, and the move can be started again.
+     */
+    private function continueLater(
+        TaskContext $context,
+        AlbumRepository $albumRepository,
+        int $albumId,
+        int $afterMediaId
+    ): bool {
+        try {
+            (new SchedulerService(new SchedulerRepository($context->connection->getPdo())))->scheduleAfter(
+                'gallery',
+                'migrate_album_storage',
+                0,
+                ['album_id' => $albumId, 'after_media_id' => $afterMediaId],
+                'album_migration_' . $albumId
+            );
+
+            return true;
+        } catch (\Throwable $e) {
+            $albumRepository->failMigration(
+                $albumId,
+                "Le déplacement de l'album n'a pas pu se poursuivre : l'album reste à son emplacement "
+                    . "d'origine, relancez le déplacement."
+            );
+            $context->journal->log(
+                'gallery',
+                'album_storage_migration_failed',
+                'warning',
+                "Migration de l'album #{$albumId} interrompue : la passe suivante n'a pas pu être planifiée.",
+                ['album_id' => $albumId, 'side' => 'scheduler', 'error' => $e::class]
+            );
+
+            return false;
+        }
+    }
+
+    /**
+     * Whether every file of a media is on the target at its size at the
+     * source. A size either side cannot give is a no.
+     */
+    private function stillOnTarget(
+        Media $media,
+        StorageBackendInterface $sourceBackend,
+        StorageBackendInterface $targetBackend
+    ): bool {
+        try {
+            foreach ($this->pathsOf($media) as $path) {
+                $size = $sourceBackend->size($path);
+                if ($size === null || $targetBackend->size($path) !== $size) {
+                    return false;
+                }
+            }
+        } catch (\Throwable) {
+            return false;
+        }
+
+        return true;
     }
 
     private function removeDirectory(string $dir): void

@@ -257,6 +257,7 @@ class MediaService
                     }
                 }
             }
+            $this->removeFromMigrationTarget($media, $album);
         }
 
         if ($album->coverMediaId === $media->id) {
@@ -419,6 +420,31 @@ class MediaService
             $location->label,
             StorageCapability::RangeRead->frenchDescription()
         ));
+    }
+
+    /**
+     * A move copies the album over several passes (#2148), so a media
+     * deleted between two of them — which a delegated album's owner can
+     * still do — may already have its files at the target. Its row goes,
+     * so no pass will ever name those files again: they are removed here,
+     * best effort, since the deletion at the origin is what was asked.
+     */
+    private function removeFromMigrationTarget(Media $media, Album $album): void
+    {
+        $target = $this->galleryLocationService->migrationTargetFor($album);
+        if ($target === null) {
+            return;
+        }
+        try {
+            $backend = $this->storageBackendFactory->create($target);
+            foreach ([$media->thumbPath, $media->mediumPath, $media->largePath, $media->originalPath] as $path) {
+                if ($path !== null) {
+                    $backend->delete($path);
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('Gallery: a deleted media could not be removed from the move target: ' . $e::class);
+        }
     }
 
     /**

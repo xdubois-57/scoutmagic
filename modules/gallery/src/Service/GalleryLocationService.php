@@ -105,6 +105,19 @@ class GalleryLocationService
      * Null only for an album that hosts nothing (external), or on an
      * installation with no location at all.
      */
+    /**
+     * Where a move in flight is copying this album to, or null when none
+     * is. A media deleted mid-move may already be there (#2148).
+     */
+    public function migrationTargetFor(Album $album): ?StorageLocation
+    {
+        if (!$album->isMigrating() || $album->migrationTargetId === null) {
+            return null;
+        }
+
+        return $this->locations->findById($album->migrationTargetId);
+    }
+
     public function effectiveLocationId(Album $album): ?int
     {
         if ($album->locationId !== null) {

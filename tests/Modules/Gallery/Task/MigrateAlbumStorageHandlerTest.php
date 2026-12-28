@@ -431,9 +431,9 @@ class MigrateAlbumStorageHandlerTest extends TestCase
         $target = new LocalStorageBackend($this->storagePath . '/target');
         $this->assertTrue($target->exists("{$this->albumId}/thumb_{$first}.jpg"));
         $this->assertFalse($target->exists("{$this->albumId}/thumb_{$second}.jpg"));
-        $queued = $this->pdo
-            ->query("SELECT payload FROM scheduled_actions WHERE task_key = 'migrate_album_storage'")
-            ->fetchColumn();
+        $statement = $this->pdo->prepare('SELECT payload FROM scheduled_actions WHERE task_key = ?');
+        $statement->execute(['migrate_album_storage']);
+        $queued = $statement->fetchColumn();
         $payload = json_decode((string) $queued, true);
         $this->assertSame(['album_id' => $this->albumId, 'after_media_id' => $first], $payload);
 
@@ -444,6 +444,77 @@ class MigrateAlbumStorageHandlerTest extends TestCase
         $this->assertSame($this->targetId, $album->locationId);
         $this->assertSame("large-bytes-{$second}", $target->get("{$this->albumId}/lg_{$second}.jpg"));
         $this->assertSame("large-bytes-{$first}", $target->get("{$this->albumId}/lg_{$first}.jpg"));
+    }
+
+    /**
+     * The cursor is a hint (#2148 review): the target's folder emptied
+     * between two passes — reattached elsewhere under the same location —
+     * and the media the cursor covers is copied again, not skipped.
+     */
+    public function testAResumedMoveCopiesAgainWhatTheTargetNoLongerHas(): void
+    {
+        $first = $this->createMediaWithFiles();
+        $second = $this->createMediaWithFiles();
+        $this->startMigration();
+        (new MigrateAlbumStorageHandler(null, 0.0))->handle(['album_id' => $this->albumId], $this->buildContext());
+        $this->removeRecursively($this->storagePath . '/target');
+
+        (new MigrateAlbumStorageHandler())->handle(
+            ['album_id' => $this->albumId, 'after_media_id' => $first],
+            $this->buildContext()
+        );
+
+        $album = $this->albumRepository->findById($this->albumId);
+        $this->assertSame($this->targetId, $album->locationId);
+        $target = new LocalStorageBackend($this->storagePath . '/target');
+        $this->assertSame("large-bytes-{$first}", $target->get("{$this->albumId}/lg_{$first}.jpg"));
+        $this->assertSame("large-bytes-{$second}", $target->get("{$this->albumId}/lg_{$second}.jpg"));
+    }
+
+    /**
+     * A next pass the scheduler refuses to queue fails the move: the album
+     * is not left « en cours » with nothing to finish it.
+     */
+    public function testAHandOffTheSchedulerRefusesFailsTheMove(): void
+    {
+        $this->createMediaWithFiles();
+        $this->createMediaWithFiles();
+        $this->startMigration();
+        $this->pdo->exec('DROP TABLE scheduled_actions');
+
+        (new MigrateAlbumStorageHandler(null, 0.0))->handle(['album_id' => $this->albumId], $this->buildContext());
+
+        $album = $this->albumRepository->findById($this->albumId);
+        $this->assertSame(Album::MIGRATION_FAILED, $album->migrationStatus);
+        $this->assertSame($this->sourceId, $album->locationId);
+    }
+
+    /** A source on this disk is read where it is: nothing is staged. */
+    public function testALocalSourceNeedsNoStagingFolder(): void
+    {
+        $this->createMediaWithFiles();
+        $this->startMigration();
+        // A staging folder could not be made here at all.
+        file_put_contents($this->storagePath . '/temp', 'not a directory');
+
+        (new MigrateAlbumStorageHandler())->handle(['album_id' => $this->albumId], $this->buildContext());
+
+        $this->assertSame($this->targetId, $this->albumRepository->findById($this->albumId)->locationId);
+    }
+
+    /** A staging folder that cannot be made releases the album, failed. */
+    public function testAStagingFolderThatCannotBeMadeFailsTheMove(): void
+    {
+        $this->createMediaWithFiles();
+        $this->startMigration();
+        file_put_contents($this->storagePath . '/temp', 'not a directory');
+
+        (new MigrateAlbumStorageHandler($this->factorySourceRefusingToPrune()))
+            ->handle(['album_id' => $this->albumId], $this->buildContext());
+
+        $album = $this->albumRepository->findById($this->albumId);
+        $this->assertSame(Album::MIGRATION_FAILED, $album->migrationStatus);
+        $this->assertSame($this->sourceId, $album->locationId);
     }
 
     /**
