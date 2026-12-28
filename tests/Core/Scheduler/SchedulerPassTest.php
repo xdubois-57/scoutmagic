@@ -10,6 +10,7 @@ use Core\Database\Connection;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
+use Core\Scheduler\AbandonAwareTaskHandler;
 use Core\Scheduler\PassEnd;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerRunner;
@@ -78,6 +79,40 @@ class SchedulerPassTest extends TestCase
                 $this->calls++;
             }
         };
+    }
+
+    /** A handler that says it was told, or throws when told (#2148). */
+    private function abandonAwareHandler(bool $throws = false): AbandonAwareTaskHandler
+    {
+        return new class ($throws) implements AbandonAwareTaskHandler {
+            /** @var array<int, array<string, mixed>> */
+            public array $told = [];
+
+            public function __construct(private bool $throws)
+            {
+            }
+
+            public function handle(array $payload, TaskContext $context): void
+            {
+            }
+
+            public function onAbandoned(array $payload, TaskContext $context): void
+            {
+                $this->told[] = $payload;
+                if ($this->throws) {
+                    throw new \RuntimeException('hook broke');
+                }
+            }
+        };
+    }
+
+    /** Takes a task to the abandon ceiling, then runs the pass that gives up on it. */
+    private function abandonForGood(int $id): void
+    {
+        for ($cycle = 1; $cycle <= SchedulerRepository::ABANDON_AFTER_ATTEMPTS; $cycle++) {
+            $this->abandonWhileRunning($id);
+            $this->runner->processOverdue();
+        }
     }
 
     private function queue(int $count): void
@@ -596,5 +631,71 @@ class SchedulerPassTest extends TestCase
         $claimed = array_map('intval', array_column($this->repo->claimOverdue(), 'id'));
 
         $this->assertSame([$earlier, $later, $sameTime], $claimed);
+    }
+    /**
+     * #2148: the handler of a task given up on is told, once, with its
+     * payload — so what it was processing is failed rather than left
+     * « en cours » for good. Never at a reclaim before the ceiling.
+     */
+    public function testTheHandlerOfAnAbandonedTaskIsToldOnceWithItsPayload(): void
+    {
+        $handler = $this->abandonAwareHandler();
+        $this->runner->registerHandler('core', 'aware_task', $handler);
+        $id = $this->repo->create('core', 'aware_task', '2099-01-01 00:00:00', '{"media_id":42}', null);
+
+        for ($cycle = 1; $cycle < SchedulerRepository::ABANDON_AFTER_ATTEMPTS; $cycle++) {
+            $this->abandonWhileRunning($id);
+            $this->runner->processOverdue();
+        }
+        $this->assertSame([], $handler->told, 'a reclaim before the ceiling tells nothing');
+
+        $this->abandonWhileRunning($id);
+        $this->runner->processOverdue();
+        $this->runner->processOverdue();
+
+        $this->assertSame([['media_id' => 42]], $handler->told);
+        $this->assertSame('failed', $this->repo->findById($id)['status']);
+    }
+
+    /** A hook that throws is journaled; the pass goes on and the other tasks run. */
+    public function testAHookThatThrowsIsJournaledAndThePassGoesOn(): void
+    {
+        $this->runner->registerHandler('core', 'aware_task', $this->abandonAwareHandler(true));
+        $ordinary = $this->countingHandler();
+        $this->runner->registerHandler('core', 'test_task', $ordinary);
+        $id = $this->repo->create('core', 'aware_task', '2099-01-01 00:00:00', '{"media_id":7}', null);
+        for ($cycle = 1; $cycle < SchedulerRepository::ABANDON_AFTER_ATTEMPTS; $cycle++) {
+            $this->abandonWhileRunning($id);
+            $this->runner->processOverdue();
+        }
+        $this->queue(1);
+
+        $this->abandonWhileRunning($id);
+        $this->runner->processOverdue();
+
+        $this->assertSame(1, $ordinary->calls, 'the pass ran the other task');
+        $line = $this->pdo->query(
+            "SELECT level, description FROM event_log WHERE event_type = 'scheduler_task_abandon_hook_failed'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $line);
+        $this->assertSame('error', $line[0]['level']);
+        $this->assertStringContainsString('aware_task', (string) $line[0]['description']);
+    }
+
+    /** An ordinary handler is not asked anything: the abandon stays as it was. */
+    public function testAnOrdinaryHandlerIsNotAskedAnything(): void
+    {
+        $this->runner->registerHandler('core', 'test_task', $this->countingHandler());
+        $id = $this->repo->create('core', 'test_task', '2099-01-01 00:00:00', null, null);
+
+        $this->abandonForGood($id);
+
+        $this->assertSame('failed', $this->repo->findById($id)['status']);
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM event_log WHERE event_type = 'scheduler_task_abandon_hook_failed'"
+            )->fetchColumn()
+        );
     }
 }

@@ -242,6 +242,39 @@ describe('gallery.js media actions', () => {
         expect(document.querySelector('.gallery-media-item')).not.toBeNull();
     });
 
+    // « Réessayer » on a failed media (#2148): one request however many
+    // presses, and the server's reason — the original gone — shown.
+    it('sends one retry for two presses and shows the reason it was refused', async () => {
+        document.querySelector('.gallery-media-item').insertAdjacentHTML(
+            'beforeend',
+            '<button class="gallery-media-retry" data-url="/gallery/5/media/11/retry"></button>'
+        );
+        /** @type {(value: unknown) => void} */
+        let answer = () => {};
+        global.fetch = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+        await loadGallery();
+
+        const retry = /** @type {HTMLButtonElement} */ (document.querySelector('.gallery-media-retry'));
+        retry.click();
+        retry.click();
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(fetch.mock.calls[0][0]).toBe('/gallery/5/media/11/retry');
+        expect(JSON.parse(fetch.mock.calls[0][1].body)._csrf_token).toBe('tok');
+
+        answer({
+            ok: false,
+            status: 422,
+            json: () => Promise.resolve({
+                success: false,
+                error: "Le fichier d'origine n'est plus disponible : supprimez ce média et renvoyez-le.",
+            }),
+        });
+        await vi.waitFor(() => expect(lastToastText()).not.toBeNull());
+
+        expect(lastToastText()).toContain("n'est plus disponible");
+        expect(retry.disabled).toBe(false);
+    });
+
     // And the fallback only when there is nothing to show, so the spec above
     // cannot pass by accident on a toast that ignores `error` entirely.
     it('falls back to its own sentence only when the server names no reason', async () => {

@@ -378,6 +378,34 @@ class AlbumRepository
     }
 
     /**
+     * Every album a move is in progress for (#2148, `Service\StuckMediaRepair`).
+     *
+     * @return Album[]
+     */
+    public function findMigrating(): array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM gallery_albums WHERE migration_status = ? ORDER BY id');
+        $stmt->execute([Album::MIGRATION_IN_PROGRESS]);
+
+        return array_map([$this, 'hydrate'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * Fails a move only if it is still in progress.
+     *
+     * @return bool whether this call failed it
+     */
+    public function failMigrationIfInProgress(int $id, string $error): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE gallery_albums SET migration_status = ?, migration_error = ? WHERE id = ? AND migration_status = ?'
+        );
+        $stmt->execute([Album::MIGRATION_FAILED, $error, $id, Album::MIGRATION_IN_PROGRESS]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    /**
      * Aborts a migration on any failure — location_id is
      * deliberately left untouched by this statement, still pointing at the
      * (fully intact) source.

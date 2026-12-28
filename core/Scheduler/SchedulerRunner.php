@@ -156,6 +156,7 @@ class SchedulerRunner
                         'attempts' => $abandoned['attempts'],
                     ]
                 );
+                $this->tellHandlerItWasAbandoned($abandoned);
                 continue;
             }
 
@@ -210,26 +211,10 @@ class SchedulerRunner
 
             $started++;
             $handlerKey = $task['module_id'] . '::' . $task['task_key'];
-            $handler = $this->handlers[$handlerKey] ?? null;
             $taskStart = microtime(true);
             $doneInMs = null;
             RequestTimeline::mark('scheduler_task_start:' . $handlerKey, ['task_id' => $task['id']]);
-
-            // A registered factory builds the handler on first use, with
-            // the context, and the instance serves the rest of the pass.
-            if ($handler === null && isset($this->handlerFactories[$handlerKey])) {
-                $handler = ($this->handlerFactories[$handlerKey])($this->taskContext ?? $this->createFallbackContext());
-                $this->handlers[$handlerKey] = $handler;
-            }
-
-            // Try to resolve via ModuleManager if no directly registered handler
-            if ($handler === null && $this->moduleManager !== null) {
-                $handlerClass = $this->moduleManager->getTaskHandler($task['module_id'], $task['task_key']);
-                if ($handlerClass !== null && class_exists($handlerClass)) {
-                    /** @var TaskHandlerInterface $handler */
-                    $handler = new $handlerClass();
-                }
-            }
+            $handler = $this->resolveHandler((string) $task['module_id'], (string) $task['task_key']);
 
             if ($handler === null) {
                 $this->repository->markFailed(
@@ -458,6 +443,69 @@ class SchedulerRunner
     {
         // Should never be called in production — TaskContext must be set during boot
         throw new \RuntimeException('TaskContext not set on SchedulerRunner');
+    }
+
+    /**
+     * The handler for a task: one registered directly, else one a registered
+     * factory builds on first use (the instance then serves the rest of the
+     * pass), else the class the module declares.
+     */
+    private function resolveHandler(string $moduleId, string $taskKey): ?TaskHandlerInterface
+    {
+        $handlerKey = $moduleId . '::' . $taskKey;
+        $handler = $this->handlers[$handlerKey] ?? null;
+
+        if ($handler === null && isset($this->handlerFactories[$handlerKey])) {
+            $handler = ($this->handlerFactories[$handlerKey])($this->taskContext ?? $this->createFallbackContext());
+            $this->handlers[$handlerKey] = $handler;
+        }
+
+        if ($handler === null && $this->moduleManager !== null) {
+            $handlerClass = $this->moduleManager->getTaskHandler($moduleId, $taskKey);
+            if ($handlerClass !== null && class_exists($handlerClass)) {
+                /** @var TaskHandlerInterface $handler */
+                $handler = new $handlerClass();
+            }
+        }
+
+        return $handler;
+    }
+
+    /**
+     * A task given up on tells its handler, when the handler has something
+     * to put right (#2148): the video it was converting, the album it was
+     * moving. Whatever goes wrong here is journaled and the pass goes on —
+     * the row is already failed, and the next task must still run.
+     *
+     * @param array{
+     *     id: int, module_id: string, task_key: string, attempts: int, abandoned: bool, payload: ?string
+     * } $abandoned
+     */
+    private function tellHandlerItWasAbandoned(array $abandoned): void
+    {
+        try {
+            $handler = $this->resolveHandler($abandoned['module_id'], $abandoned['task_key']);
+            if (!$handler instanceof AbandonAwareTaskHandler) {
+                return;
+            }
+            $payload = $abandoned['payload'] !== null ? json_decode($abandoned['payload'], true) : [];
+            $handler->onAbandoned(
+                is_array($payload) ? $payload : [],
+                $this->taskContext ?? $this->createFallbackContext()
+            );
+        } catch (\Throwable $e) {
+            $this->journalSafely(
+                'scheduler_task_abandon_hook_failed',
+                'error',
+                "Tâche planifiée « {$abandoned['task_key']} » abandonnée : ce qu'elle traitait n'a pas pu être "
+                    . 'marqué en échec.',
+                [
+                    'task_id' => $abandoned['id'],
+                    'module_id' => $abandoned['module_id'],
+                    'error' => $e::class,
+                ]
+            );
+        }
     }
 
     /**
