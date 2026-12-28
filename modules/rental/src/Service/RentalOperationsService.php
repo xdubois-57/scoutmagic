@@ -139,7 +139,7 @@ class RentalOperationsService
         // One transaction under the asset's lock: the status and the end of
         // a modification in progress land together or not at all (#927,
         // chantier §2.3) — a project must never outlive its booking.
-        $this->occupancy->onAsset($booking->assetId, function () use (
+        $move = function () use (
             $booking,
             $target,
             $actorMemberId,
@@ -150,6 +150,18 @@ class RentalOperationsService
             if ($target === BookingStatus::CLOSED && $this->closureService !== null) {
                 $refusal = $this->closureService->whyNotClosable(
                     $this->bookingRepository->findById($booking->id) ?? $booking
+                );
+                if ($refusal !== null) {
+                    throw new RentalException($refusal);
+                }
+            }
+
+            // Under the same lock, for the same reason: an inventory signed or
+            // a settlement validated since the page was rendered decides.
+            if ($target === BookingStatus::CANCELLED && $this->closureService !== null) {
+                $refusal = $this->closureService->whyNotCancellable(
+                    $this->bookingRepository->findById($booking->id) ?? $booking,
+                    $now
                 );
                 if ($refusal !== null) {
                     throw new RentalException($refusal);
@@ -186,7 +198,17 @@ class RentalOperationsService
             if ($target->isAbandoned()) {
                 $this->paymentService?->expectReceivableAt($booking->id, 0);
             }
-        });
+        };
+
+        // A cancellation also holds the booking's row, inside the asset's
+        // (`AssetLock` order): an arrival inventory or a settlement being
+        // validated is over before the cancellation judges it (#2140).
+        $this->occupancy->onAsset(
+            $booking->assetId,
+            $target === BookingStatus::CANCELLED
+                ? fn() => $this->bookingRepository->withBookingLocked($booking->id, $move)
+                : $move
+        );
 
         // Refused, cancelled or expired: nothing is owed any more, and what
         // came in is owed back — the receivable goes to 0 and stays, with

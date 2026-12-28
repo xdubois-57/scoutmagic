@@ -41,6 +41,18 @@ class BalanceCheckpointRepository
         return $row !== false ? $this->hydrate($row) : null;
     }
 
+    /** The date of the newest reference balance, whatever its source; null when the account has none. */
+    public function latestDate(int $accountId): ?string
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT MAX(checkpoint_date) FROM finance_balance_checkpoints WHERE account_id = ?'
+        );
+        $stmt->execute([$accountId]);
+        $date = $stmt->fetchColumn();
+
+        return $date === false || $date === null ? null : (string) $date;
+    }
+
     /**
      * The very earliest checkpoint on record — Service\BalanceService's
      * fallback anchor for a "lowest balance over the last N months" query

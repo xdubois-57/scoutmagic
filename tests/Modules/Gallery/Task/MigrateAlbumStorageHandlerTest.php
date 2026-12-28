@@ -263,6 +263,11 @@ class MigrateAlbumStorageHandlerTest extends TestCase
 
         $sourceBackend = new LocalStorageBackend($this->storagePath . '/source');
         $this->assertSame("thumb-bytes-{$mediaId}", $sourceBackend->get("{$this->albumId}/thumb_{$mediaId}.jpg"));
+        // The copy that did not match is gone (#2148): a later attempt never
+        // meets it as finished.
+        $this->assertFalse(
+            (new LocalStorageBackend($this->storagePath . '/target'))->exists($context['path'])
+        );
     }
 
     /**
@@ -405,6 +410,135 @@ class MigrateAlbumStorageHandlerTest extends TestCase
         $this->assertFalse(
             (bool) $this->pdo->query("SELECT 1 FROM event_log WHERE event_type = 'album_storage_migrated'")->fetch()
         );
+    }
+
+    /**
+     * A move is bounded per pass (#2148): out of time after a media, the
+     * task queues the rest, carrying the last media done, and the album
+     * stays « en cours » at its origin. The next pass resumes there.
+     */
+    public function testAMoveOutOfTimeResumesAtTheNextMediaOnTheNextPass(): void
+    {
+        $first = $this->createMediaWithFiles();
+        $second = $this->createMediaWithFiles();
+        $this->startMigration();
+
+        (new MigrateAlbumStorageHandler(null, 0.0))->handle(['album_id' => $this->albumId], $this->buildContext());
+
+        $album = $this->albumRepository->findById($this->albumId);
+        $this->assertSame(Album::MIGRATION_IN_PROGRESS, $album->migrationStatus);
+        $this->assertSame($this->sourceId, $album->locationId);
+        $target = new LocalStorageBackend($this->storagePath . '/target');
+        $this->assertTrue($target->exists("{$this->albumId}/thumb_{$first}.jpg"));
+        $this->assertFalse($target->exists("{$this->albumId}/thumb_{$second}.jpg"));
+        $statement = $this->pdo->prepare('SELECT payload FROM scheduled_actions WHERE task_key = ?');
+        $statement->execute(['migrate_album_storage']);
+        $queued = $statement->fetchColumn();
+        $payload = json_decode((string) $queued, true);
+        $this->assertSame(['album_id' => $this->albumId, 'after_media_id' => $first], $payload);
+
+        (new MigrateAlbumStorageHandler())->handle($payload, $this->buildContext());
+
+        $album = $this->albumRepository->findById($this->albumId);
+        $this->assertSame(Album::MIGRATION_NONE, $album->migrationStatus);
+        $this->assertSame($this->targetId, $album->locationId);
+        $this->assertSame("large-bytes-{$second}", $target->get("{$this->albumId}/lg_{$second}.jpg"));
+        $this->assertSame("large-bytes-{$first}", $target->get("{$this->albumId}/lg_{$first}.jpg"));
+    }
+
+    /**
+     * The cursor is a hint (#2148 review): the target's folder emptied
+     * between two passes — reattached elsewhere under the same location —
+     * and the media the cursor covers is copied again, not skipped.
+     */
+    public function testAResumedMoveCopiesAgainWhatTheTargetNoLongerHas(): void
+    {
+        $first = $this->createMediaWithFiles();
+        $second = $this->createMediaWithFiles();
+        $this->startMigration();
+        (new MigrateAlbumStorageHandler(null, 0.0))->handle(['album_id' => $this->albumId], $this->buildContext());
+        $this->removeRecursively($this->storagePath . '/target');
+
+        (new MigrateAlbumStorageHandler())->handle(
+            ['album_id' => $this->albumId, 'after_media_id' => $first],
+            $this->buildContext()
+        );
+
+        $album = $this->albumRepository->findById($this->albumId);
+        $this->assertSame($this->targetId, $album->locationId);
+        $target = new LocalStorageBackend($this->storagePath . '/target');
+        $this->assertSame("large-bytes-{$first}", $target->get("{$this->albumId}/lg_{$first}.jpg"));
+        $this->assertSame("large-bytes-{$second}", $target->get("{$this->albumId}/lg_{$second}.jpg"));
+    }
+
+    /**
+     * A next pass the scheduler refuses to queue fails the move: the album
+     * is not left « en cours » with nothing to finish it.
+     */
+    public function testAHandOffTheSchedulerRefusesFailsTheMove(): void
+    {
+        $this->createMediaWithFiles();
+        $this->createMediaWithFiles();
+        $this->startMigration();
+        $this->pdo->exec('DROP TABLE scheduled_actions');
+
+        (new MigrateAlbumStorageHandler(null, 0.0))->handle(['album_id' => $this->albumId], $this->buildContext());
+
+        $album = $this->albumRepository->findById($this->albumId);
+        $this->assertSame(Album::MIGRATION_FAILED, $album->migrationStatus);
+        $this->assertSame($this->sourceId, $album->locationId);
+    }
+
+    /** A source on this disk is read where it is: nothing is staged. */
+    public function testALocalSourceNeedsNoStagingFolder(): void
+    {
+        $this->createMediaWithFiles();
+        $this->startMigration();
+        // A staging folder could not be made here at all.
+        file_put_contents($this->storagePath . '/temp', 'not a directory');
+
+        (new MigrateAlbumStorageHandler())->handle(['album_id' => $this->albumId], $this->buildContext());
+
+        $this->assertSame($this->targetId, $this->albumRepository->findById($this->albumId)->locationId);
+    }
+
+    /** A staging folder that cannot be made releases the album, failed. */
+    public function testAStagingFolderThatCannotBeMadeFailsTheMove(): void
+    {
+        $this->createMediaWithFiles();
+        $this->startMigration();
+        file_put_contents($this->storagePath . '/temp', 'not a directory');
+
+        (new MigrateAlbumStorageHandler($this->factorySourceRefusingToPrune()))
+            ->handle(['album_id' => $this->albumId], $this->buildContext());
+
+        $album = $this->albumRepository->findById($this->albumId);
+        $this->assertSame(Album::MIGRATION_FAILED, $album->migrationStatus);
+        $this->assertSame($this->sourceId, $album->locationId);
+    }
+
+    /**
+     * A pass killed in the middle of a file leaves its copy in
+     * storage/temp; the next move sweeps it once it is old, and leaves a
+     * recent one — possibly another pass's — alone.
+     */
+    public function testACopyLeftByAKilledPassIsSweptOnceOld(): void
+    {
+        $old = $this->storagePath . '/temp/gallery_migration_77_abcdef';
+        $recent = $this->storagePath . '/temp/gallery_migration_78_abcdef';
+        foreach ([$old, $recent] as $dir) {
+            mkdir($dir, 0700, true);
+            file_put_contents($dir . '/file', 'une copie interrompue');
+        }
+        touch($old . '/file', time() - 24 * 3600);
+        touch($old, time() - 24 * 3600);
+        $this->createMediaWithFiles();
+        $this->startMigration();
+
+        (new MigrateAlbumStorageHandler())->handle(['album_id' => $this->albumId], $this->buildContext());
+
+        $this->assertDirectoryDoesNotExist($old);
+        $this->assertDirectoryExists($recent);
     }
 
     public function testIsANoOpWhenMigrationStatusIsNone(): void

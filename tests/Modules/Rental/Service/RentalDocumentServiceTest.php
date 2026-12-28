@@ -18,7 +18,9 @@ use Core\Security\Role;
 use Core\View\EditableContentRepository;
 use Core\View\EditableContentService;
 use Modules\Rental\Booking\RentalBooking;
+use Modules\Rental\Document\DocumentKeywords;
 use Modules\Rental\Document\DocumentType;
+use Modules\Rental\Document\StandardTemplates;
 use Modules\Rental\File\RentalDocumentOwnershipChecker;
 use Modules\Rental\Payment\PaymentSettings;
 use Modules\Rental\Repository\RentalAsset;
@@ -144,7 +146,8 @@ class RentalDocumentServiceTest extends TestCase
         string $renterName = 'Jeanne Martin',
         ?string $organisation = null,
         string $reference = 'LOC-K7Q2M4',
-        ?string $renterAddress = 'Rue Haute 12, 1000 Bruxelles'
+        ?string $renterAddress = 'Rue Haute 12, 1000 Bruxelles',
+        bool $priced = true
     ): RentalBooking {
         $created = $this->bookingRepository->create(
             $this->assetId,
@@ -162,14 +165,14 @@ class RentalDocumentServiceTest extends TestCase
                 'purpose' => null,
                 'comment' => null,
             ],
-            new \Modules\Rental\Pricing\PriceQuote(
+            $priced ? new \Modules\Rental\Pricing\PriceQuote(
                 lines: [new \Modules\Rental\Pricing\PriceLine('Séjour', 3, 12000, 36000, 'base')],
                 totalCents: 36000,
                 nights: 3,
                 persons: 20,
                 quantity: 3,
                 billingUnit: \Modules\Rental\Pricing\BillingUnit::PER_NIGHT
-            ),
+            ) : null,
             null,
             null,
             'v1',
@@ -2767,5 +2770,143 @@ class RentalDocumentServiceTest extends TestCase
             1
         );
         $this->assertStringContainsString('Décompte final validé : 390,00 €', $read($supplement->id));
+    }
+
+    // ── What an invoice says of the money (issue #2140) ─────────────────
+
+    /** @return array<string, ?string> the values the invoice was rendered from */
+    private function invoiceValues(
+        RentalBooking $booking,
+        ?\Modules\Rental\Stay\Settlement $settlement,
+        bool $defaultTemplate = true
+    ): array {
+        $document = $this->service->generate(
+            $booking,
+            $this->asset(),
+            DocumentType::INVOICE,
+            $this->settings(),
+            '+++123/4567/89012+++',
+            null,
+            $settlement
+        );
+        $this->assertSame(
+            $settlement?->keptCents() ?? $booking->effectiveTotalCents(),
+            $document->billedKeptCents,
+            'the amount recorded as billed is the one printed'
+        );
+
+        $snapshot = $this->documentRepository->findSnapshot($document->id);
+        $text = (string) preg_replace('/\s+/u', ' ', $this->renderedTextOf($document->id));
+        $this->assertStringNotContainsString('annexe', $text);
+        // The default template prints the charge lines. Its conclusion is a
+        // justified paragraph the text layer does not give back whole, so
+        // that one is read from the values it was rendered from.
+        if ($defaultTemplate) {
+            $this->assertStringContainsString((string) $snapshot['detail_facture'], $text);
+            $this->assertStringContainsString('{{ conclusion_facture }}', StandardTemplates::invoice());
+        }
+
+        return $snapshot;
+    }
+
+    public function testAnInvoiceAfterTheSettlementBillsItsLinesAndRealTotal(): void
+    {
+        $booking = $this->createBooking();
+        $settlement = $this->settlement(
+            1,
+            1,
+            [['Séjour', 36000, 'agreed'], ['Électricité', 7995, 'meter']],
+            balanceCents: 43995,
+            bookingId: $booking->id
+        );
+
+        $values = $this->invoiceValues($booking, $settlement);
+
+        $this->assertSame('439,95 €', $values['prix_total']);
+        $this->assertStringContainsString('Électricité : 79,95 €', (string) $values['detail_facture']);
+        $conclusion = (string) $values['conclusion_facture'];
+        $this->assertStringStartsWith('Reste à payer : 439,95 €', $conclusion);
+        $this->assertStringContainsString('au plus tard le 19/08/2027', $conclusion);
+        $this->assertStringContainsString('+++123/4567/89012+++', $conclusion);
+    }
+
+    public function testAnInvoiceOwingTheRenterSaysSoAndAsksNothing(): void
+    {
+        $booking = $this->createBooking();
+        $settlement = $this->settlement(
+            1,
+            1,
+            [['Séjour', 36000, 'agreed']],
+            balanceCents: -20000,
+            bookingId: $booking->id
+        );
+
+        $this->assertStringStartsWith(
+            'À vous rembourser : 200,00 €',
+            (string) $this->invoiceValues($booking, $settlement)['conclusion_facture']
+        );
+    }
+
+    public function testAnInvoiceFullyPaidSaysThereIsNothingToPay(): void
+    {
+        $booking = $this->createBooking();
+        $settlement = $this->settlement(
+            1,
+            1,
+            [['Séjour', 36000, 'agreed']],
+            bookingId: $booking->id
+        );
+
+        $this->assertStringStartsWith(
+            'Rien à payer',
+            (string) $this->invoiceValues($booking, $settlement)['conclusion_facture']
+        );
+    }
+
+    public function testAnInvoiceBeforeAnySettlementStatesWhatIsLeft(): void
+    {
+        $values = $this->invoiceValues($this->createBooking(), null);
+
+        $this->assertSame('360,00 €', $values['prix_total']);
+        $this->assertNull($values['montant_recu']);
+        $this->assertStringStartsWith('Reste à payer : 360,00 €', (string) $values['conclusion_facture']);
+        $this->assertStringContainsString('à communiquer par écrit', (string) $values['conclusion_facture']);
+    }
+
+    public function testAnInvoiceForAnUnpricedBookingPrintsNoDashForTheMoney(): void
+    {
+        $document = $this->service->generate(
+            $this->createBooking(priced: false),
+            $this->asset(),
+            DocumentType::INVOICE,
+            $this->settings(),
+            '+++123/4567/89012+++'
+        );
+
+        $values = $this->documentRepository->findSnapshot($document->id);
+        $this->assertNull($values['detail_facture']);
+        $this->assertSame(
+            'Le montant à payer vous sera communiqué par le bailleur.',
+            $values['conclusion_facture']
+        );
+        $this->assertSame('', DocumentKeywords::substitute('{{ detail_facture }}', ['detail_facture' => null]));
+    }
+
+    public function testAUnitsOwnTemplatePrintsTheRealTotalOnAnInvoice(): void
+    {
+        $booking = $this->createBooking();
+        $this->setTemplate('<p>Total : {{ prix_total }} ({{ participants }})</p>', DocumentType::INVOICE);
+        $settlement = $this->settlement(
+            1,
+            1,
+            [['Séjour', 43995, 'agreed']],
+            balanceCents: 43995,
+            bookingId: $booking->id
+        );
+
+        $values = $this->invoiceValues($booking, $settlement, defaultTemplate: false);
+
+        $this->assertSame('439,95 €', $values['prix_total']);
+        $this->assertSame('20', $values['participants']);
     }
 }

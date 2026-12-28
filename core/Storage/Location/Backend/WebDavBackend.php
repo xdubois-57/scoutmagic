@@ -36,7 +36,11 @@ use Core\Storage\Location\StoredObject;
  * second one invented here. Every byte therefore passes through PHP,
  * which is what the location's own card says in as many words.
  */
-final class WebDavBackend implements RangeReadableBackend, QuotaReportingBackend, EmptinessProbingBackend
+final class WebDavBackend implements
+    RangeReadableBackend,
+    QuotaReportingBackend,
+    EmptinessProbingBackend,
+    StreamWritableBackend
 {
     /**
      * How many entries one listing page asks for.
@@ -97,6 +101,32 @@ final class WebDavBackend implements RangeReadableBackend, QuotaReportingBackend
     public function supports(StorageCapability $capability): bool
     {
         return in_array($capability, self::declaredCapabilities(), true);
+    }
+
+    /**
+     * As {@see put()}, the body read from $stream as it is sent (#2148).
+     *
+     * @param resource $stream
+     */
+    public function putStream(string $key, $stream, int $sizeBytes, string $mimeType): void
+    {
+        $this->ensureCollectionsFor($key);
+        $start = ftell($stream);
+
+        try {
+            $this->client->putStream($this->urlFor($key), $this->auth(), $stream, $sizeBytes, $mimeType);
+        } catch (WebDavAccessException $e) {
+            if (!$e->isNotFound() || $start === false) {
+                throw $e;
+            }
+
+            // The same missing parent as in put(), read again from where
+            // the stream started.
+            $this->knownCollections = [];
+            $this->ensureCollectionsFor($key);
+            fseek($stream, $start);
+            $this->client->putStream($this->urlFor($key), $this->auth(), $stream, $sizeBytes, $mimeType);
+        }
     }
 
     public function put(string $key, string $contents, string $mimeType): void

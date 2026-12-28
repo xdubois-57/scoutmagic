@@ -1205,4 +1205,16 @@ class BookingJourneyTest extends TestCase
             $this->assertFalse($booking->occupiesTheAsset(new \DateTimeImmutable('2027-01-10')), $status->value);
         }
     }
+
+    public function testCancellingIsNoLongerOfferedOnceTheStayIsTooFarAlong(): void
+    {
+        $milestones = $this->milestones(BookingStatus::CONFIRMED, [], null);
+        $decisions = static fn(bool $cancellable): array => array_map(
+            static fn($a) => $a->transition,
+            BookingJourney::of($milestones, BookingStatus::CONFIRMED, cancellable: $cancellable)->otherDecisions()
+        );
+
+        $this->assertContains(BookingStatus::CANCELLED, $decisions(true));
+        $this->assertNotContains(BookingStatus::CANCELLED, $decisions(false));
+    }
 }

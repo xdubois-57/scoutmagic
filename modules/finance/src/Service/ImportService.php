@@ -54,7 +54,9 @@ use Modules\Finance\Repository\TransactionRepository;
  * the file whenever the format states it (CODA) — a file covering three
  * accounts could never ask a form for three — and is typed by hand for a
  * format that does not (the BNP CSV): required on an account's first import,
- * optional afterwards, where it corrects the balance (issue #2113).
+ * optional afterwards, where it corrects the balance (issue #2113) — save for
+ * a file bringing new lines dated on or before the latest reference balance,
+ * which needs it (issue #2147).
  *
  * What follows the commit — matching the new credits to receivables and to
  * pending receipts, scheduling the categorization pass — is protected step
@@ -112,7 +114,8 @@ class ImportService
      *
      * $balance is a balance typed by hand, accepted only for a format that
      * states none, for the single account the file covers. The account's
-     * first import needs one.
+     * first import needs one, and so does a file bringing new lines dated on
+     * or before its latest reference balance (issue #2147).
      *
      * Every refusal is journaled (`statement_import_refused`, its reason
      * code only), and so is every import that went through
@@ -121,8 +124,8 @@ class ImportService
      * @param \Closure(Account): bool $mayImportInto
      * @throws StatementFormatNotRecognized when detection finds no format
      * @throws FinanceException on a malformed file, a date no scout year
-     *                           covers, a missing opening balance, or a
-     *                           typed balance the file does not need
+     *                           covers, a missing balance, or a typed balance
+     *                           the file does not need
      */
     public function import(
         ?string $bankCode,
@@ -191,6 +194,14 @@ class ImportService
                 $this->accountRepository->lockAll(
                     array_values(array_map(static fn (Account $account): int => $account->id, $targets))
                 );
+                if ($balance === null && !$parser->statesBalances() && count($targets) === 1) {
+                    $iban = (string) array_key_first($targets);
+                    $this->assertNoLateLineNeedsABalance(
+                        $targets[$iban],
+                        $linesByIban[$iban],
+                        $unimportedByIban[$iban]
+                    );
+                }
                 foreach ($targets as $iban => $account) {
                     $written[] = $this->importAccountLines(
                         $account,
@@ -353,24 +364,14 @@ class ImportService
         $linesDuplicate = 0;
         $labelsRepaired = 0;
         $labelsToCheck = 0;
-        $latestDate = null;
         /** @var list<array{id: int, from: string, to: string, amount: float}> $redated */
         $redated = [];
         $seen = [];
 
-        // A line without a reference is not written, but it happened: a
-        // typed balance includes it, and the day of the statement's last
-        // line may be its own. Anchored earlier, that balance would count
-        // the line a second time once it comes back with its reference.
-        foreach ($unimported as $line) {
-            $latestDate = max($latestDate, $line->date?->format('Y-m-d'));
-        }
+        $latestDate = self::latestDate($lines, $unimported);
 
         foreach ($lines as $line) {
             $dateStr = $line->transactionDate->format('Y-m-d');
-            if ($latestDate === null || $dateStr > $latestDate) {
-                $latestDate = $dateStr;
-            }
 
             // Checked for every line before the transaction opened.
             $fiscalYear = $this->fiscalYearRepository->findForDate($dateStr);
@@ -509,6 +510,80 @@ class ImportService
             $labelsRepaired,
             $labelsToCheck,
         ];
+    }
+
+    /**
+     * The day of the statement's last line, lines left out included: a line
+     * without a reference is not written, but it happened — a typed balance
+     * includes it, and that day may be its own. Anchored earlier, that balance
+     * would count the line a second time once it comes back with its reference.
+     *
+     * @param StatementLine[] $lines
+     * @param list<UnimportedLine> $unimported
+     */
+    private static function latestDate(array $lines, array $unimported): ?string
+    {
+        $latest = null;
+        foreach ($unimported as $line) {
+            $latest = max($latest, $line->date?->format('Y-m-d'));
+        }
+        foreach ($lines as $line) {
+            $latest = max($latest, $line->transactionDate->format('Y-m-d'));
+        }
+
+        return $latest;
+    }
+
+    /**
+     * A balance counts what is dated after the newest reference balance, so a
+     * new line dated that day or before would show among the movements and be
+     * left out of the balance, with no way to tell whether the reference
+     * already counted it (issue #2147). Such a file must come with its
+     * balance. An older statement, ending before that day, only completes the
+     * past and needs none. To be called inside the transaction, account
+     * locked, before anything is written.
+     *
+     * @param StatementLine[] $lines
+     * @param list<UnimportedLine> $unimported
+     * @throws StatementImportRefused
+     */
+    private function assertNoLateLineNeedsABalance(Account $account, array $lines, array $unimported): void
+    {
+        $reference = $this->checkpointRepository->latestDate($account->id);
+        if ($reference === null || self::latestDate($lines, $unimported) < $reference) {
+            return;
+        }
+
+        // One reference twice in a file is written from its first line only.
+        $seen = [];
+        $count = 0;
+        foreach ($lines as $line) {
+            if (isset($seen[$line->bankReference])) {
+                continue;
+            }
+            $seen[$line->bankReference] = true;
+            if (
+                $line->transactionDate->format('Y-m-d') <= $reference
+                && $this->transactionRepository->findKnown($account->id, $line->bankReference) === null
+            ) {
+                $count++;
+            }
+        }
+        if ($count === 0) {
+            return;
+        }
+
+        $several = $count > 1;
+
+        throw new StatementImportRefused(
+            'Ce relevé contient ' . $count
+            . ($several ? ' nouvelles opérations datées' : ' nouvelle opération datée')
+            . ' du ' . DateInput::requireFromStorage($reference, 'checkpoint date')->format('d/m/Y')
+            . " ou d'avant, jour du dernier solde de référence du compte « {$account->name} »."
+            . ' Le site ne peut pas savoir si ce solde ' . ($several ? 'les' : 'la') . ' comptait déjà.'
+            . ' Choisissez de nouveau le fichier et indiquez le « Solde après ce relevé ». Rien n\'a été importé.',
+            StatementImportRefused::REASON_BALANCE_REQUIRED_FOR_LATE_LINES
+        );
     }
 
     /**

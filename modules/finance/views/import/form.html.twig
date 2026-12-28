@@ -46,7 +46,7 @@
                     field_id: 'import-balance', field_name: 'balance',
                     label: 'Solde après ce relevé', placeholder: '1234,56',
                     size: 'sm', wrapper_class: '',
-                    help: "Pour un fichier qui n'indique pas le solde (le CSV BNP) : obligatoire au premier import d'un compte, facultatif ensuite. Le solde saisi remplace celui que le site calcule à la date de la dernière ligne du fichier. Un fichier CODA donne lui-même le solde de chaque compte : laissez le champ vide.",
+                    help: "Pour un fichier qui n'indique pas le solde (le CSV BNP) : obligatoire au premier import d'un compte, et quand le fichier va jusqu'au jour du dernier solde de référence ou plus loin et apporte de nouvelles opérations datées de ce jour ou d'avant ; facultatif sinon. Le solde saisi remplace celui que le site calcule à la date de la dernière ligne du fichier. Un fichier CODA donne lui-même le solde de chaque compte : laissez le champ vide.",
                 } only %}
             </div>
             <div class="col-12">

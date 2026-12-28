@@ -19,7 +19,10 @@ après lui. Un fichier CODA donne ce solde lui-même : laissez le champ vide. Un
 CSV BNP ne le donne pas ; le champ « Solde après ce relevé » est alors :
 
 - **obligatoire** au premier import d'un compte ;
-- **facultatif** ensuite : sans lui, le solde se recalcule depuis les
+- **obligatoire** aussi quand le fichier apporte une nouvelle opération datée
+  du jour du dernier solde de référence, ou d'avant, et va jusqu'à ce jour ou
+  plus loin : le site ne peut pas savoir si ce solde la comptait déjà ;
+- **facultatif** sinon : sans lui, le solde se recalcule depuis les
   mouvements.
 
 C'est le solde final du relevé, celui qui suit sa dernière opération. Il fait
@@ -34,9 +37,11 @@ référence suivant s'il y en a un. Pour corriger le solde d'aujourd'hui, prenez
 donc votre relevé le plus récent.
 
 La page de résultat affiche l'écart avec le solde calculé. S'il vous surprend,
-cherchez une période qui manque. Pensez aussi au dernier jour d'un relevé : un
-paiement arrivé ce jour-là après l'export est considéré comme déjà compris dans
-le solde saisi. Indiquez le solde à l'import suivant pour rattraper l'écart.
+cherchez une période qui manque.
+
+Si un solde est déjà faux, par exemple parce qu'un paiement arrivé le dernier
+jour d'un relevé n'y est pas compté, le site ne peut pas le deviner : réimportez
+votre relevé le plus récent en indiquant le solde que la banque affiche.
 
 ## Importer un ancien relevé après coup
 

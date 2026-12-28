@@ -767,6 +767,29 @@ class MediaServiceTest extends TestCase
         $this->assertNull($this->mediaRepository->findById($media->id));
     }
 
+    /**
+     * A media its owner deletes while the album is being moved is also
+     * removed from the target, where an earlier pass may have copied it.
+     */
+    public function testAMediaDeletedMidMoveIsRemovedFromTheTargetToo(): void
+    {
+        $albumId = $this->createDelegatedAlbum();
+        $album = $this->albumRepository->findById($albumId);
+        $uploaded = $this->service->addWithoutAuthorisationCheck($album, $this->fakeUploadedImage(), $this->authorId);
+        $thumb = "{$albumId}/thumb_{$uploaded->id}.jpg";
+        $this->mediaRepository->markPhotoDone($uploaded->id, $thumb, "{$albumId}/md.jpg", "{$albumId}/lg.jpg", 4, 3);
+        $media = $this->mediaRepository->findById($uploaded->id);
+        $targetId = $this->otherLocationId();
+        $target = $this->storageBackendFactory->create($this->storageLocationRepository->findById($targetId));
+        $target->put($thumb, 'copie déjà faite', 'image/jpeg');
+        $this->albumRepository->startMigration($albumId, $targetId);
+
+        $this->service->deleteWithoutAuthorisationCheck($media, $this->albumRepository->findById($albumId));
+
+        $this->assertNull($this->mediaRepository->findById($media->id));
+        $this->assertFalse($target->exists($thumb));
+    }
+
     public function testReorderThrowsForADelegatedAlbum(): void
     {
         $album = $this->albumRepository->findById($this->createDelegatedAlbum());

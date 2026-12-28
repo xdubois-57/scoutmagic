@@ -73,6 +73,9 @@ final class FakeWebDavServer
      */
     public bool $announcesChecksums = false;
 
+    /** How many PUTs arrived as a stream rather than a string (#2148). */
+    public int $streamedPuts = 0;
+
     public function __construct(
         public readonly string $baseUrl = 'https://cloud.example.org/dav/scoutmagic'
     ) {
@@ -89,9 +92,15 @@ final class FakeWebDavServer
             string $method,
             string $url,
             array $headers,
-            ?string $body,
+            mixed $body,
             int $ceilingSeconds
         ): array {
+            if (is_resource($body)) {
+                // A streamed PUT: read the way cURL would, no further than
+                // the length announced.
+                $body = (string) stream_get_contents($body, (int) ($headers['Content-Length'] ?? -1));
+                $this->streamedPuts++;
+            }
             $this->calls[] = ['method' => $method, 'url' => $url, 'ceiling' => $ceilingSeconds];
             $this->lastAuth = $headers['Authorization'] ?? '';
 

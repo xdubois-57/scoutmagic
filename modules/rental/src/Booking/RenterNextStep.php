@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Rental\Booking;
 
+use Modules\Rental\Payment\InvoiceBalance;
 use Core\Service\DateInput;
 use Modules\Rental\Payment\SecurityDepositStatus;
 
@@ -252,10 +253,26 @@ final class RenterNextStep
         );
     }
 
-    /** An invoice calls for its payment, whatever the journey says next. */
-    public static function payInvoice(): self
+    /**
+     * An invoice calls for its payment, whatever the journey says next —
+     * unless nothing is left to pay, when it says what the invoice says
+     * (issue #2140).
+     */
+    public static function payInvoice(?InvoiceBalance $balance = null): self
     {
+        if ($balance !== null && $balance->hasNothingToPay()) {
+            return self::nothingToPay($balance);
+        }
+
         return new self('À vous : réglez la facture selon les modalités qu\'elle indique.', isPayment: true);
+    }
+
+    /** The one sentence for a booking whose money is settled, or owed back. */
+    public static function nothingToPay(InvoiceBalance $balance): self
+    {
+        return new self($balance->announcedCents > 0
+            ? 'Rien à payer : le bailleur vous remboursera le montant versé en trop.'
+            : 'Rien à faire de votre côté : rien ne reste à payer.');
     }
 
     /**
