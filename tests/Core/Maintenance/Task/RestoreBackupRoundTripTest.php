@@ -1914,6 +1914,28 @@ class RestoreBackupRoundTripTest extends TestCase
         $this->assertSame('failed', $status->fetchColumn());
     }
 
+    public function testALockThatCannotBeOpenedNeverStopsThePass(): void
+    {
+        $this->inProgress()->begin($this->record(
+            $this->storagePath . '/backups/auto_restore_absent.sql',
+            $this->storagePath . '/backups/auto_restore_absent.zip'
+        ));
+        $this->inProgress()->release();
+        $lock = $this->storagePath . '/temp/restore_in_progress.lock';
+        @unlink($lock);
+        mkdir($lock);
+        $previous = ini_set('error_log', $this->storagePath . '/php_errors.log');
+        try {
+            $handler = new RestoreBackupHandler();
+            $this->assertFalse($handler->recoverInterrupted($this->contextOn($this->connection)));
+            $handler->announceRecovery($this->contextOn($this->connection));
+        } finally {
+            ini_set('error_log', (string) $previous);
+            rmdir($lock);
+        }
+        $this->assertSame(RestoreInProgress::PHASE_REPLACING, $this->inProgress()->read()['phase'] ?? null);
+    }
+
     public function testARestoreReallyInProgressIsLeftAlone(): void
     {
         $this->setUnitName('Unité du Chêne');

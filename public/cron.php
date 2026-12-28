@@ -177,19 +177,15 @@ $encryptionService = EncryptionService::fromEncodedKeys(
 // record under storage/temp, its lock free — is rolled back to the safety
 // copy it took, here: before anything below reads a database that may be
 // half one date, half the other, or lack `settings` or `scheduled_actions`
-// altogether. Hence a context built from the connection alone, which sends
-// nothing: the pass after tells the requester. A restore still running
+// altogether. Hence from the connection alone, sending nothing: the pass
+// after tells the requester. A restore still running
 // holds the lock and is left alone. The rollback replaced the database:
 // this pass ends there, as after any task that did.
-if ((new \Core\Maintenance\Task\RestoreBackupHandler())->recoverInterrupted(new \Core\Scheduler\TaskContext(
+if (\Core\Maintenance\Task\RestoreBackupHandler::recoverInterruptedAtStartup(
     $connection,
     $encryptionService,
-    new \Core\Mail\MailService('local', '', '', '', new DkimManager(dirname(__DIR__) . '/storage'), ''),
-    new JournalService(new JournalRepository($pdo)),
-    new SettingService(new SettingRepository($pdo)),
-    new UserAccountRepository($pdo, $encryptionService),
     dirname(__DIR__) . '/storage'
-))) {
+)) {
     exit(0);
 }
 

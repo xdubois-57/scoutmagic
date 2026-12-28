@@ -1710,6 +1710,31 @@ class RestoreBackupHandler implements TaskHandlerInterface
     }
 
     /**
+     * {@see recoverInterrupted()} from `public/cron.php`, before its
+     * bootstrap: a context built here from the connection alone — the
+     * entry points never build their own (PrivacyCompositionParityTest).
+     * Its mailer is local and never used: the rollback of an interrupted
+     * restore sends nothing, and reads no setting nor privacy provider.
+     */
+    public static function recoverInterruptedAtStartup(
+        \Core\Database\Connection $connection,
+        EncryptionService $encryption,
+        string $storagePath
+    ): bool {
+        $pdo = $connection->getPdo();
+
+        return (new self())->recoverInterrupted(new TaskContext(
+            $connection,
+            $encryption,
+            new \Core\Mail\MailService('local', '', '', '', new \Core\Mail\DkimManager($storagePath), ''),
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($pdo)),
+            new \Core\Config\SettingService(new \Core\Config\SettingRepository($pdo)),
+            new \Core\Security\UserAccountRepository($pdo, $encryption),
+            $storagePath
+        ));
+    }
+
+    /**
      * The next scheduler pass's half of issue #2139: a restore whose
      * process died after its first write — its record on the disk, its
      * lock free — is rolled back to the safety copy it took, at once and
@@ -1728,7 +1753,16 @@ class RestoreBackupHandler implements TaskHandlerInterface
     public function recoverInterrupted(TaskContext $context): bool
     {
         $inProgress = new RestoreInProgress($context->storagePath);
-        $record = $inProgress->takeOverIfAbandoned();
+        try {
+            $record = $inProgress->takeOverIfAbandoned();
+        } catch (\Throwable $lockError) {
+            // A lock that cannot even be opened must not stop every pass:
+            // the record stays, for a pass that can.
+            error_log('ScoutMagic : la reprise d\'une restauration interrompue est impossible : '
+                . $lockError->getMessage());
+
+            return false;
+        }
         if ($record === null) {
             return false;
         }
@@ -1818,7 +1852,12 @@ class RestoreBackupHandler implements TaskHandlerInterface
     public function announceRecovery(TaskContext $context): void
     {
         $inProgress = new RestoreInProgress($context->storagePath);
-        $record = $inProgress->takeRecovered();
+        try {
+            $record = $inProgress->takeRecovered();
+        } catch (\Throwable) {
+            // Best effort: the pass goes on; a later one tells the requester.
+            return;
+        }
         if ($record === null) {
             return;
         }
