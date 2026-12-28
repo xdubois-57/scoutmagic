@@ -99,9 +99,11 @@ test('one button saves the answers of all three children of a family, on a phone
         await expect(page.getByText(/Réponses enregistrées pour .*Merci !/)).toBeVisible();
         await expect(page.locator('main .badge', { hasText: 'Sans réponse' })).toHaveCount(0);
         await expect(cards).toHaveCount(3);
-        expect(failures).toEqual([]);
     } finally {
         await setCampaign(admin, false);
         await adminContext.close();
     }
+
+    // After the clean-up, so that an error raised while closing the campaign counts too.
+    expect(failures).toEqual([]);
 });
