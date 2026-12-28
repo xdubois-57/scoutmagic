@@ -246,6 +246,24 @@ final class StuckMediaRepairTest extends TestCase
         );
     }
 
+    /**
+     * Once done, a request reads the flag from the settings it already
+     * loaded: the repair runs on every request, and reloading every setting
+     * each time would cost every page a query for nothing. Only the read
+     * taken under the lock goes back to the database.
+     */
+    public function testOnceDoneARequestDoesNotReloadTheSettings(): void
+    {
+        $this->repair()->runOnce();
+        $this->settings->get(StuckMediaRepair::SETTING, 'gallery', '0');
+        // Behind the cache's back: a reload would see '0' and repair again.
+        $this->pdo->prepare('UPDATE settings SET setting_value = ? WHERE setting_key = ?')
+            ->execute(['0', StuckMediaRepair::SETTING]);
+        $this->mediaWith(true);
+
+        $this->assertSame(['requeued' => 0, 'failed' => 0, 'albums' => 0], $this->repair()->runOnce());
+    }
+
     /** An installation with nothing stuck journals nothing. */
     public function testNothingStuckJournalsNothing(): void
     {

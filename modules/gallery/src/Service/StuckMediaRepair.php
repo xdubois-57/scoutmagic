@@ -39,8 +39,9 @@ use Modules\Gallery\Repository\MediaRepository;
  * The shape of `Modules\Rental\Service\InfoRequestedMigration`: run from
  * the composition root behind an internal `settings` flag. One repair runs
  * at a time, under an advisory lock, and reads the flag again once it holds
- * it; every request goes through here before its route, so no move is
- * started while a repair is deciding which albums are stuck. A failure is
+ * it; every request goes through here before its route, so a move is not
+ * started while a repair is deciding which albums are stuck — unless that
+ * repair outlasts the bounded wait, the residual window #2195 tracks. A failure is
  * conditional on the state it repairs, so a run interrupted half-way fails
  * each row at most once. The journal gives the counts.
  */
@@ -86,7 +87,7 @@ final class StuckMediaRepair
             false
         );
         $done = ['requeued' => 0, 'failed' => 0, 'albums' => 0];
-        if ($this->alreadyDone()) {
+        if ((string) $this->settingService->get(self::SETTING, 'gallery', '0') === '1') {
             return $done;
         }
         // One repair at a time, and the flag read again under the lock: a
@@ -109,8 +110,9 @@ final class StuckMediaRepair
     }
 
     /**
-     * Read from the database every time: another request may have just
-     * finished the repair.
+     * Read from the database, under the lock only: another request may have
+     * just finished the repair. Every other request takes the cached read
+     * above, so the settings are not reloaded on each page.
      *
      * @phpstan-impure
      */
@@ -141,8 +143,12 @@ final class StuckMediaRepair
             }
         }
 
+        // The albums first, the live tasks after: a move started meanwhile
+        // queues its task right after its status, so the later snapshot is
+        // the one more likely to see it.
+        $migrating = $this->albumRepository->findMigrating();
         $liveAlbums = $scheduler->liveIdsInPayload('gallery', ['migrate_album_storage'], 'album_id');
-        foreach ($this->albumRepository->findMigrating() as $album) {
+        foreach ($migrating as $album) {
             if (!isset($liveAlbums[$album->id]) && $this->albumRepository->failMigrationIfInProgress(
                 $album->id,
                 self::ALBUM_MESSAGE
