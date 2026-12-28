@@ -238,6 +238,10 @@ class MediaService
     public const ORIGINAL_MISSING_MESSAGE =
         'Le fichier d\'origine n\'est plus disponible : supprimez ce média et renvoyez-le.';
 
+    /** What the tile says once « Réessayer » was used Media::MAX_RETRIES times (#2148). */
+    public const RETRIES_EXHAUSTED_MESSAGE =
+        'Ce média a déjà été relancé plusieurs fois sans succès : supprimez-le et renvoyez-le.';
+
     /**
      * Whether a failed media can be processed again: its original is still
      * on the server. A processed media's original is removed (#2148).
@@ -274,6 +278,9 @@ class MediaService
         }
         if (!$this->originalAvailable($media)) {
             throw new GalleryException(self::ORIGINAL_MISSING_MESSAGE);
+        }
+        if (!$media->hasRetriesLeft()) {
+            throw new GalleryException(self::RETRIES_EXHAUSTED_MESSAGE);
         }
         if (!$this->mediaRepository->requeueFailed($media->id)) {
             return false;

@@ -786,6 +786,8 @@ class GalleryChiefController extends AbstractController
                     // « Réessayer » only while there is an original to process again (#2148).
                     'original_available' => $m->processingStatus === Media::STATUS_FAILED
                         && $this->mediaService->originalAvailable($m),
+                    // … and at most Media::MAX_RETRIES times.
+                    'retries_left' => $m->hasRetriesLeft(),
                 ],
                 $media
             ) : [],

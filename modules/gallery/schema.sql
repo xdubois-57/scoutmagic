@@ -163,6 +163,11 @@ CREATE TABLE IF NOT EXISTS gallery_media (
     -- by Task\ProcessPhotoHandler, cleared when processing starts again.
     -- No file name, no path: the tile is visible to whoever sees the album.
     processing_error VARCHAR(255) NULL,
+    -- How many times « Réessayer » queued this media again (#2148). Capped at
+    -- Repository\Media::MAX_RETRIES: a file whose processing kills the
+    -- scheduler pass would otherwise be re-queueable for ever, each retry a
+    -- new task row whose attempts start again at zero.
+    retry_count TINYINT UNSIGNED NOT NULL DEFAULT 0,
     width INT UNSIGNED NULL,
     height INT UNSIGNED NULL,
     duration_seconds INT UNSIGNED NULL,

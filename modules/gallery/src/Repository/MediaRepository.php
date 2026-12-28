@@ -168,17 +168,18 @@ class MediaRepository
 
     /**
      * Puts a failed media back in the queue, once: of two « Réessayer » sent
-     * together, only the first finds it failed (#2148).
+     * together, only the first finds it failed (#2148). Counts the retry, and
+     * refuses once Media::MAX_RETRIES is reached.
      *
      * @return bool whether this call put it back
      */
     public function requeueFailed(int $id): bool
     {
         $stmt = $this->pdo->prepare(
-            'UPDATE gallery_media SET processing_status = ?, processing_error = NULL WHERE id = ? '
-                . 'AND processing_status = ?'
+            'UPDATE gallery_media SET processing_status = ?, processing_error = NULL, retry_count = retry_count + 1 '
+                . 'WHERE id = ? AND processing_status = ? AND retry_count < ?'
         );
-        $stmt->execute([Media::STATUS_PENDING, $id, Media::STATUS_FAILED]);
+        $stmt->execute([Media::STATUS_PENDING, $id, Media::STATUS_FAILED, Media::MAX_RETRIES]);
 
         return $stmt->rowCount() === 1;
     }
@@ -322,7 +323,8 @@ class MediaRepository
             sortOrder: (int) $row['sort_order'],
             originalFilename: $row['original_filename'] !== null ? (string) $row['original_filename'] : null,
             createdAt: (string) $row['created_at'],
-            processingError: isset($row['processing_error']) ? (string) $row['processing_error'] : null
+            processingError: isset($row['processing_error']) ? (string) $row['processing_error'] : null,
+            retryCount: (int) ($row['retry_count'] ?? 0)
         );
     }
 }

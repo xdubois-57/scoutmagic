@@ -861,6 +861,36 @@ class MediaServiceTest extends TestCase
         $this->assertSame(1, $this->queuedProcessings($media->id));
     }
 
+    /**
+     * A file whose processing kills the scheduler pass fails again each
+     * time; each retry is a new task whose attempts start at zero. So a
+     * media is queued again at most Media::MAX_RETRIES times, and the next
+     * press says to delete it and send it again — the pass is not handed the
+     * same file for ever.
+     */
+    public function testRetryStopsAfterTheMaximumNumberOfRetries(): void
+    {
+        $media = $this->failedMediaWithOriginal();
+        $album = $this->albumRepository->findById($this->albumId);
+        for ($i = 0; $i < Media::MAX_RETRIES; $i++) {
+            $this->assertTrue($this->service->retry($media, $album, Role::CHIEF, 'chief@test.com'));
+            $this->mediaRepository->markFailed($media->id, 'Interrompu.');
+            $media = $this->mediaRepository->findById($media->id);
+        }
+        $this->assertFalse($media->hasRetriesLeft());
+
+        try {
+            $this->service->retry($media, $album, Role::CHIEF, 'chief@test.com');
+            $this->fail('a retry beyond the maximum must be refused');
+        } catch (GalleryException $e) {
+            $this->assertSame(MediaService::RETRIES_EXHAUSTED_MESSAGE, $e->getMessage());
+        }
+        $this->assertSame(Media::STATUS_FAILED, $this->mediaRepository->findById($media->id)->processingStatus);
+        $this->assertSame(Media::MAX_RETRIES, $this->queuedProcessings($media->id));
+        // The repository holds the line too, for a caller that skips the service.
+        $this->assertFalse($this->mediaRepository->requeueFailed($media->id));
+    }
+
     /** Pressed twice, « Réessayer » queues one processing: the second press finds it waiting. */
     public function testRetryPressedTwiceQueuesOneProcessing(): void
     {
