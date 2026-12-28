@@ -16,7 +16,6 @@ use Modules\Rental\Support;
 use Core\Journal\JournalService;
 use Modules\Finance\Api\ExpectedReceivableInterface;
 use Modules\Finance\Api\FinanceAccountInterface;
-use Modules\Finance\Api\NewCommunication;
 use Modules\Finance\Api\PaymentCandidate;
 use Modules\Finance\Api\ReceivableMovement;
 use Modules\Finance\Api\RefundCandidate;
@@ -400,8 +399,7 @@ class RentalPaymentService
         }
 
         try {
-            [$communication, $receivableId] = NewCommunication::issue(
-                $this->communications,
+            [$communication, $receivableId] = $this->communications->issue(
                 fn (string $new): ?int => $this->receivables?->createReceivable(
                     self::SOURCE_MODULE,
                     $booking->id,

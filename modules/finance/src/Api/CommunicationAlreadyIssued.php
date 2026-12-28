@@ -13,7 +13,7 @@ namespace Modules\Finance\Api;
  * today's, or one deleted since (issue #2201). A communication names at most
  * one receivable for the whole life of the installation.
  *
- * Apart from its parent so that {@see NewCommunication} retries on this
+ * Apart from its parent so that {@see StructuredCommunicationInterface::issue()} retries on this
  * refusal, and on this one only.
  */
 class CommunicationAlreadyIssued extends FinanceException

@@ -25,7 +25,6 @@ use Modules\Finance\Api\FinanceAccountInterface;
 use Modules\Finance\Api\ImposedCommunicationInterface;
 use Modules\Finance\Api\ImposedCommunicationRefused;
 use Modules\Finance\Api\ImposedReceivable;
-use Modules\Finance\Api\NewCommunication;
 use Modules\Finance\Api\ReceivableStanding;
 use Modules\Finance\Api\SepaQrCodeInterface;
 use Modules\Finance\Api\StructuredCommunicationInterface;
@@ -1261,8 +1260,7 @@ class ResponseService
         );
         $receivables = $this->expectedReceivable;
         try {
-            return NewCommunication::issue(
-                $this->structuredCommunication,
+            return $this->structuredCommunication->issue(
                 static fn (string $communication): int => $receivables->createReceivable(
                     self::RECEIVABLE_SOURCE,
                     $form->id,

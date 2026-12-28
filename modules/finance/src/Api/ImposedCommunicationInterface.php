@@ -33,7 +33,7 @@ interface ImposedCommunicationInterface
      * exceeds it stays on the movement.
      *
      * @return array{0: string, 1: int} the canonical communication, and the
-     *         receivable's id — as NewCommunication::issue() returns them
+     *         receivable's id — as StructuredCommunicationInterface::issue() returns them
      * @throws ImposedCommunicationRefused when the communication is not
      *         valid, or when the movements are no longer those of the check
      * @throws CommunicationAlreadyIssued when it was given meanwhile

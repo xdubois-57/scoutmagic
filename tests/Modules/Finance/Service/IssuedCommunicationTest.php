@@ -15,8 +15,7 @@ use Modules\Finance\Api\FinanceException;
 use Modules\Finance\Api\ImposedCommunication;
 use Modules\Finance\Api\ImposedCommunicationRefused;
 use Modules\Finance\Api\ImposedReceivable;
-use Modules\Finance\Api\NewCommunication;
-use Modules\Finance\Api\StructuredCommunicationInterface;
+use Modules\Finance\Service\StructuredCommunicationService;
 use Modules\Finance\Repository\Account;
 use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\ExpectedReceivableRepository;
@@ -148,11 +147,9 @@ final class IssuedCommunicationTest extends TestCase
     public function testAGeneratedCommunicationTakenMeanwhileIsReplacedByAnother(): void
     {
         $this->raise('news', $this->accountId, self::COMMUNICATION);
-        $generator = $this->createStub(StructuredCommunicationInterface::class);
-        $generator->method('generate')->willReturn(self::COMMUNICATION, self::OTHER);
+        $communications = $this->communicationsProposing(self::COMMUNICATION, self::OTHER);
 
-        [$used, $id] = NewCommunication::issue(
-            $generator,
+        [$used, $id] = $communications->issue(
             fn (string $communication): int => $this->raise('news', $this->accountId, $communication)
         );
 
@@ -162,12 +159,11 @@ final class IssuedCommunicationTest extends TestCase
 
     public function testTheRetryIsBoundedAndForThatRefusalOnly(): void
     {
-        $generator = $this->createStub(StructuredCommunicationInterface::class);
-        $generator->method('generate')->willReturn(self::COMMUNICATION);
+        $communications = $this->communicationsProposing(...array_fill(0, 6, self::COMMUNICATION));
         foreach ([[new CommunicationAlreadyIssued('prise'), 5], [new FinanceException('autre'), 1]] as [$refusal, $times]) {
             $tries = 0;
             try {
-                NewCommunication::issue($generator, static function () use (&$tries, $refusal): never {
+                $communications->issue(static function () use (&$tries, $refusal): never {
                     $tries++;
                     throw $refusal;
                 });
@@ -176,6 +172,23 @@ final class IssuedCommunicationTest extends TestCase
             }
             $this->assertSame($times, $tries);
         }
+    }
+
+    /** The real service, whose proposals are these, in this order. */
+    private function communicationsProposing(string ...$proposals): StructuredCommunicationService
+    {
+        return new class ($this->receivables, array_values($proposals)) extends StructuredCommunicationService {
+            /** @param list<string> $proposals */
+            public function __construct(ExpectedReceivableRepository $repository, private array $proposals)
+            {
+                parent::__construct($repository);
+            }
+
+            public function generate(): string
+            {
+                return array_shift($this->proposals) ?? throw new \LogicException('asked for one more');
+            }
+        };
     }
 
     /** @return iterable<string, array{0: float, 1: string, 2: ?string, 3: ?string, 4: ?string, 5: bool}> */

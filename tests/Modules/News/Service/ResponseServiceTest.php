@@ -419,7 +419,9 @@ class ResponseServiceTest extends TestCase
         );
 
         $structuredCommunication = $this->createStub(StructuredCommunicationInterface::class);
-        $structuredCommunication->method('generate')->willReturn('+++100/0000/00034+++');
+        $structuredCommunication->method('issue')->willReturnCallback(
+            static fn (callable $create): array => ['+++100/0000/00034+++', $create('+++100/0000/00034+++')]
+        );
 
         $expectedReceivable = $this->createMock(ExpectedReceivableInterface::class);
         $expectedReceivable->expects($this->once())->method('createReceivable')
@@ -500,7 +502,9 @@ class ResponseServiceTest extends TestCase
         );
 
         $structuredCommunication = $this->createStub(StructuredCommunicationInterface::class);
-        $structuredCommunication->method('generate')->willReturn('+++100/0000/00034+++');
+        $structuredCommunication->method('issue')->willReturnCallback(
+            static fn (callable $create): array => ['+++100/0000/00034+++', $create('+++100/0000/00034+++')]
+        );
         $expectedReceivable = $this->createStub(ExpectedReceivableInterface::class);
         $expectedReceivable->method('createReceivable')
             ->willThrowException(new FinanceException('Choisissez une catégorie Finances active pour cette créance.'));
@@ -964,7 +968,9 @@ class ResponseServiceTest extends TestCase
         ?JournalService $journalService = null
     ): ResponseService {
         $structuredCommunication = $this->createStub(StructuredCommunicationInterface::class);
-        $structuredCommunication->method('generate')->willReturn('+++100/0000/00034+++');
+        $structuredCommunication->method('issue')->willReturnCallback(
+            static fn (callable $create): array => ['+++100/0000/00034+++', $create('+++100/0000/00034+++')]
+        );
         $sepaQrCode = $this->createStub(SepaQrCodeInterface::class);
         $sepaQrCode->method('generatePng')->willReturn('png-bytes');
         $financeAccount = $this->createStub(FinanceAccountInterface::class);
