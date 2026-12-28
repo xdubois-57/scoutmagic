@@ -1758,7 +1758,7 @@ class RestoreBackupHandler implements TaskHandlerInterface
         } catch (\Throwable $lockError) {
             // A lock that cannot even be opened must not stop every pass:
             // the record stays, for a pass that can.
-            error_log('ScoutMagic : la reprise d\'une restauration interrompue est impossible : '
+            error_log('ScoutMagic: resuming an interrupted restore is not possible: '
                 . $lockError->getMessage());
 
             return false;
@@ -1835,7 +1835,7 @@ class RestoreBackupHandler implements TaskHandlerInterface
             // The one channel that needs no database: the site's pages may
             // be down with it. Paths from the site root, no password.
             error_log(
-                'ScoutMagic : une restauration interrompue n\'a pas pu être annulée. Copie de sécurité : '
+                'ScoutMagic: an interrupted restore could not be rolled back. Safety copy: '
                 . InterruptedRestoreAttentionProvider::copyLocation($record, $context->storagePath)
             );
         }
