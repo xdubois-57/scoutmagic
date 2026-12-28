@@ -975,11 +975,12 @@ class RentalDocumentService
         $balance = InvoiceBalance::of($status, $settlement, $instructions);
 
         $lines = $settlement !== null ? $settlement->lines : (self::agreedLines($booking) ?? []);
+        $billed = array_map(
+            static fn(SettlementLine $line): string => $line->label . ' : ' . Support::euros($line->amountCents),
+            $lines
+        );
         $values = [
-            'detail_facture' => $lines === [] ? null : implode(' ; ', array_map(
-                static fn(SettlementLine $line): string => $line->label . ' : ' . Support::euros($line->amountCents),
-                $lines
-            )) . '.',
+            'detail_facture' => $billed === [] ? null : implode(' ; ', $billed) . '.',
             'montant_recu' => $balance->receivedCents !== null
                 ? 'Déjà reçu : ' . Support::euros($balance->receivedCents) . '.'
                 : null,

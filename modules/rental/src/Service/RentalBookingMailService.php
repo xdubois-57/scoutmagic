@@ -660,13 +660,14 @@ class RentalBookingMailService
         // resend, which again no fixed `default_subject` could state: the
         // manifest declares `{{ document_subject }}` and gets the same
         // string this e-mail has always carried.
+        $nextStep = $type === \Modules\Rental\Document\DocumentType::INVOICE
+            ? RenterNextStep::payInvoice($this->invoiceBalance($booking, $asset))
+            : null;
         $email = $this->renderFor($booking, $asset, 'rental.document', [
             'document_subject' => ($isResend ? 'À nouveau : ' : '') . $documentLabel,
             'document_label' => $documentLabel,
             'document_description' => self::documentDescription($type),
-        ], $type === \Modules\Rental\Document\DocumentType::INVOICE
-            ? RenterNextStep::payInvoice($this->invoiceBalance($booking, $asset))
-            : null);
+        ], $nextStep);
 
         $this->deliver(
             $booking,
