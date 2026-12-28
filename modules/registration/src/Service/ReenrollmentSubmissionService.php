@@ -177,7 +177,7 @@ class ReenrollmentSubmissionService
      * @param Card $card
      * @param Entry $entry
      */
-    private static function conflicts(array $card, array $entry): bool
+    public static function conflicts(array $card, array $entry): bool
     {
         if ($entry['seen'] === '' || !self::hasDecision($entry)) {
             return false;

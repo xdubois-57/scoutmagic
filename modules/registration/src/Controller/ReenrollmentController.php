@@ -259,12 +259,19 @@ class ReenrollmentController extends AbstractController
             $stored = ReenrollmentSubmissionService::fingerprint($card);
             $typed = $submitted[$card['member_id']] ?? null;
             $cards[$index]['seen'] = $stored;
-            if ($typed === null || $typed['seen'] === '' || isset($errors[$card['member_id']])) {
+            if ($typed === null || $typed['seen'] === '') {
+                continue;
+            }
+            // A conflict just reported: the next press replaces the answer
+            // shown to have changed. Any other error reported nothing of the
+            // kind, so the card keeps what it was drawn with.
+            $refused = isset($errors[$card['member_id']]);
+            if ($refused && ReenrollmentSubmissionService::conflicts($card, $typed)) {
                 continue;
             }
             // An untouched card that somebody else saved meanwhile shows
             // their answer; any other keeps the fingerprint it was drawn with.
-            if (ReenrollmentSubmissionService::untouched($card, $typed)) {
+            if (!$refused && ReenrollmentSubmissionService::untouched($card, $typed)) {
                 unset($submitted[$card['member_id']]);
             } else {
                 $cards[$index]['seen'] = $typed['seen'];

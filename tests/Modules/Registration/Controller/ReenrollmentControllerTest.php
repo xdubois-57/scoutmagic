@@ -518,6 +518,23 @@ class ReenrollmentControllerTest extends TestCase
         $this->assertFalse($this->repository->findAnswer($bo, $this->targetYearId)?->isReenrolled());
     }
 
+    public function testAnErrorThatIsNoConflictKeepsWhatTheCardWasDrawnWith(): void
+    {
+        [$alix] = $this->threeChildren();
+        $seen = $this->drawn();
+
+        // A word without an answer, while the other guardian answers.
+        $this->submit([$alix => ['decision' => 'leaving', 'seen' => $seen[$alix]]]);
+        $refused = $this->submit([$alix => ['family_comment' => 'Nous hésitons', 'seen' => $seen[$alix]]]);
+        preg_match('/name="children\[' . $alix . '\]\[seen\]" value="([0-9a-f]{64})"/', $refused->getBody(), $kept);
+
+        $this->assertSame(422, $refused->getStatusCode());
+        $this->assertSame($seen[$alix], $kept[1] ?? null);
+        $second = $this->submit([$alix => ['decision' => 'reenrolled', 'seen' => (string) ($kept[1] ?? '')]]);
+        $this->assertSame(422, $second->getStatusCode());
+        $this->assertFalse($this->repository->findAnswer($alix, $this->targetYearId)?->isReenrolled());
+    }
+
     public function testAChildEditedOnBothSidesIsReportedThenReplacedOnTheSecondPress(): void
     {
         [$alix] = $this->threeChildren();
