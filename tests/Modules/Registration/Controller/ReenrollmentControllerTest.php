@@ -184,7 +184,7 @@ class ReenrollmentControllerTest extends TestCase
         $this->controller = new ReenrollmentController(
             $twig,
             $this->formService,
-            $reenrollmentService,
+            new \Modules\Registration\Service\ReenrollmentSubmissionService($this->formService, $reenrollmentService),
             $scoutYearResolver,
             $scoutYearService,
             $this->campaign
@@ -216,7 +216,10 @@ class ReenrollmentControllerTest extends TestCase
         $this->assertStringContainsString('Alix', $body);
         $this->assertStringContainsString('Bo', $body);
         $this->assertStringContainsString('Cléo', $body);
-        $this->assertSame(3, substr_count($body, 'class="reenrollment-form"'));
+        $this->assertSame(3, substr_count($body, 'class="reenrollment-child"'));
+        $this->assertSame(1, substr_count($body, 'class="reenrollment-form"'), 'one form for all of them');
+        $this->assertSame(1, substr_count($body, 'type="submit"'));
+        $this->assertStringContainsString('Enregistrer mes réponses', $body);
     }
 
     public function testAnAccountLinkedToNobodyGetsAnExplicitEmptyPage(): void
@@ -240,7 +243,7 @@ class ReenrollmentControllerTest extends TestCase
         $this->assertStringContainsString('Alix', $body);
         $this->assertSame(
             1,
-            substr_count($body, 'class="reenrollment-form"'),
+            substr_count($body, 'class="reenrollment-child"'),
             'An animateur has nothing to answer about themselves.'
         );
     }
@@ -282,7 +285,7 @@ class ReenrollmentControllerTest extends TestCase
 
         $this->assertStringContainsString('reste dans sa section', $body);
         $this->assertStringNotContainsString('Section souhaitée', $body);
-        $this->assertStringNotContainsString('name="friend_names[]"', $body);
+        $this->assertStringNotContainsString('[friend_names][]"', $body);
     }
 
     public function testABranchWithOneVisibleSectionIsAnnouncedRatherThanAsked(): void
@@ -295,7 +298,7 @@ class ReenrollmentControllerTest extends TestCase
         $this->assertStringContainsString('change de branche', $body);
         $this->assertStringContainsString("c'est la seule", $body);
         $this->assertStringNotContainsString('Section souhaitée', $body);
-        $this->assertStringNotContainsString('name="friend_names[]"', $body);
+        $this->assertStringNotContainsString('[friend_names][]"', $body);
     }
 
     public function testABranchWithSeveralVisibleSectionsAsksBoth(): void
@@ -311,7 +314,7 @@ class ReenrollmentControllerTest extends TestCase
 
         $body = $this->page();
         $this->assertStringContainsString('Section souhaitée', $body);
-        $this->assertSame(3, substr_count($body, 'name="friend_names[]"'));
+        $this->assertSame(3, substr_count($body, '[friend_names][]"'));
     }
 
     public function testTheNumberOfFriendFieldsFollowsTheSetting(): void
@@ -320,10 +323,152 @@ class ReenrollmentControllerTest extends TestCase
         $this->createAnime('Cléo', '2015-06-01', $this->louveteauxA, self::PARENT_EMAIL);
 
         $this->settingService->set(ReenrollmentService::SETTING_FRIEND_WISH_LIMIT, '1', 'registration');
-        $this->assertSame(1, substr_count($this->page(), 'name="friend_names[]"'));
+        $this->assertSame(1, substr_count($this->page(), '[friend_names][]"'));
 
         $this->settingService->set(ReenrollmentService::SETTING_FRIEND_WISH_LIMIT, '5', 'registration');
-        $this->assertSame(5, substr_count($this->page(), 'name="friend_names[]"'));
+        $this->assertSame(5, substr_count($this->page(), '[friend_names][]"'));
+    }
+
+    // ── one button for every child (#2153) ────────────────────────────
+
+    /** @return array{0: int, 1: int, 2: int} Alix, Bo and Cléo */
+    private function threeChildren(): array
+    {
+        $ids = [
+            $this->createAnime('Alix', '2017-06-01', $this->louveteauxA, self::PARENT_EMAIL),
+            $this->createAnime('Bo', '2016-06-01', $this->louveteauxA, self::PARENT_EMAIL),
+            $this->createAnime('Cléo', '2015-06-01', $this->louveteauxB, self::PARENT_EMAIL),
+        ];
+        AuthSession::login(1, self::PARENT_EMAIL, 'identified');
+
+        return $ids;
+    }
+
+    /** @param array<int, array<string, mixed>> $children */
+    private function submit(array $children): \Core\Http\Response
+    {
+        return $this->controller->save($this->post(['children' => $children]), []);
+    }
+
+    private function answerCount(): int
+    {
+        return (int) $this->pdo->query('SELECT COUNT(*) FROM registration_reenrollments')->fetchColumn();
+    }
+
+    public function testThreeChildrenAreAnsweredAtOnce(): void
+    {
+        [$alix, $bo, $cleo] = $this->threeChildren();
+
+        $response = $this->submit([
+            $alix => ['decision' => 'reenrolled'],
+            $bo => ['decision' => 'leaving', 'family_comment' => 'Nous déménageons.'],
+            $cleo => ['decision' => 'reenrolled'],
+        ]);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame(3, $this->answerCount());
+        $this->assertFalse($this->repository->findAnswer($bo, $this->targetYearId)?->isReenrolled());
+        $message = \Core\Http\FlashMessage::get()['message'] ?? '';
+        $this->assertStringContainsString('Réponses enregistrées pour Alix', $message);
+        $this->assertStringContainsString(' et Cléo', $message);
+        $this->assertStringEndsWith('Merci !', $message);
+    }
+
+    public function testAChildLeftBlankStaysUnansweredAndIsNamed(): void
+    {
+        [$alix, $bo, $cleo] = $this->threeChildren();
+
+        $this->submit([
+            $alix => ['decision' => 'reenrolled'],
+            $bo => ['decision' => 'reenrolled'],
+            $cleo => ['preferred_section_id' => '0', 'family_comment' => '  ', 'friend_names' => ['', '']],
+        ]);
+
+        $this->assertSame(2, $this->answerCount());
+        $this->assertNull($this->repository->findAnswer($cleo, $this->targetYearId));
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertStringContainsString('Il manque encore la réponse pour Cléo', $flash['message'] ?? '');
+    }
+
+    public function testOnlyTheChangedChildIsWrittenAndJournaledAgain(): void
+    {
+        [$alix, $bo, $cleo] = $this->threeChildren();
+        $same = ['decision' => 'reenrolled', 'family_comment' => "Ligne 1\r\nLigne 2"];
+        $this->submit([$alix => $same, $bo => ['decision' => 'leaving'], $cleo => $same]);
+        $this->pdo->exec("UPDATE registration_reenrollments SET answered_at = '2000-01-01 00:00:00'");
+        $journal = fn(): int => (int) $this->pdo->query('SELECT COUNT(*) FROM event_log WHERE event_type LIKE \'member_leaving_%\'')->fetchColumn();
+        $before = $journal();
+
+        $this->submit([$alix => $same, $bo => ['decision' => 'leaving'], $cleo => ['decision' => 'leaving']]);
+
+        $answeredAt = fn(int $id): string => (string) $this->pdo->query(
+            'SELECT answered_at FROM registration_reenrollments WHERE member_id = ' . $id
+        )->fetchColumn();
+        $this->assertStringStartsWith('2000-', $answeredAt($alix));
+        $this->assertStringStartsWith('2000-', $answeredAt($bo));
+        $this->assertStringStartsNotWith('2000-', $answeredAt($cleo));
+        $this->assertSame($before + 1, $journal(), 'one departure, the changed one');
+        $this->assertStringContainsString('Réponse enregistrée pour Cléo', \Core\Http\FlashMessage::get()['message'] ?? '');
+    }
+
+    public function testSendingTheSameAnswersAgainSaysNothingChanged(): void
+    {
+        $this->createSection('ECLA2', $this->branchIdOf($this->eclaireursA), 'Éclaireurs B');
+        $cleo = $this->createAnime('Cléo', '2015-06-01', $this->louveteauxA, self::PARENT_EMAIL);
+        AuthSession::login(1, self::PARENT_EMAIL, 'identified');
+        $answer = [
+            'decision' => 'reenrolled',
+            'preferred_section_id' => (string) $this->eclaireursA,
+            'friend_names' => ['Zoé Dupont', '', ''],
+        ];
+
+        $this->submit([$cleo => $answer]);
+        \Core\Http\FlashMessage::get();
+        $this->submit([$cleo => $answer]);
+
+        $this->assertSame("Aucune réponse n'a changé.", \Core\Http\FlashMessage::get()['message'] ?? '');
+        $this->submit([$cleo => ['friend_names' => ['Max']] + $answer]);
+        $this->assertSame(['Max'], array_column(
+            $this->repository->findAnswer($cleo, $this->targetYearId)?->friendWishes ?? [],
+            'rawName'
+        ));
+    }
+
+    public function testAnErrorOnOneChildWritesNothingAndKeepsEverythingTyped(): void
+    {
+        [$alix, $bo, $cleo] = $this->threeChildren();
+
+        $response = $this->submit([
+            $alix => ['decision' => 'reenrolled', 'family_comment' => 'Mot pour Alix'],
+            $bo => ['family_comment' => 'Mot sans réponse'],
+            $cleo => ['decision' => 'leaving', 'family_comment' => str_repeat('z', 1001)],
+        ]);
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertSame(0, $this->answerCount());
+        $body = $response->getBody();
+        $this->assertStringContainsString("Rien n'a été enregistré", $body);
+        $this->assertStringContainsString('Choisissez une réponse pour Bo', $body);
+        $this->assertStringContainsString('Le commentaire ne peut pas dépasser', $body);
+        $this->assertStringContainsString('Mot pour Alix', $body);
+        $this->assertStringContainsString('Mot sans réponse', $body);
+        $this->assertStringContainsString(str_repeat('z', 1001), $body);
+        $this->assertMatchesRegularExpression('/id="decision-in-' . $alix . '"\s+checked/', $body);
+        $this->assertMatchesRegularExpression('/id="decision-out-' . $cleo . '"\s+checked/', $body);
+    }
+
+    public function testOneForeignChildAmongOnesOwnRefusesEverything(): void
+    {
+        [$alix] = $this->threeChildren();
+        $theirs = $this->createAnime('Zoé', '2017-06-01', $this->louveteauxA, self::OTHER_EMAIL);
+
+        $response = $this->submit([
+            $alix => ['decision' => 'reenrolled'],
+            $theirs => ['decision' => 'leaving'],
+        ]);
+
+        $this->assertSame(403, $response->getStatusCode());
+        $this->assertSame(0, $this->answerCount());
     }
 
     // ── answering ─────────────────────────────────────────────────────
@@ -498,14 +643,13 @@ class ReenrollmentControllerTest extends TestCase
             ['family_comment' => str_repeat('a', 1001)],
             ['friend_names' => ['Zoé', str_repeat('b', 151)]],
         ] as $tooLong) {
-            $this->controller->save($this->post([
+            $response = $this->controller->save($this->post([
                 'member_id' => (string) $memberId,
                 'decision' => 'reenrolled',
             ] + $tooLong), []);
+            $this->assertSame(422, $response->getStatusCode());
 
-            $flash = \Core\Http\FlashMessage::get();
-            $this->assertSame('error', $flash['type'] ?? null);
-            $this->assertStringContainsString('Rien n\'a été enregistré', $flash['message'] ?? '');
+            $this->assertStringContainsString('ne peut pas dépasser', $response->getBody());
             $this->assertNull($this->repository->findAnswer($memberId, $this->targetYearId));
         }
 
@@ -768,10 +912,17 @@ class ReenrollmentControllerTest extends TestCase
     }
 
     /**
+     * One child's fields (`member_id` and the rest) or a whole `children` map.
+     *
      * @param array<string, mixed> $fields
      */
     private function post(array $fields): Request
     {
+        if (isset($fields['member_id'])) {
+            $memberId = (string) $fields['member_id'];
+            unset($fields['member_id']);
+            $fields = ['children' => [$memberId => $fields]];
+        }
         $this->startSession();
         $token = CsrfGuard::generateToken();
         $_POST['_csrf_token'] = $token;

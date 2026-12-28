@@ -191,6 +191,18 @@ class ReenrollmentService
         return $reloaded ?? $saved;
     }
 
+    /**
+     * Run several recordAnswer() calls as one: a family's whole submission
+     * is written or none of it is (#2153).
+     *
+     * @param callable(): void $work run again from the start if a
+     *        concurrent answer for one of the children got in first
+     */
+    public function together(callable $work): void
+    {
+        $this->repository->transactionally($work);
+    }
+
     public function findAnswer(int $memberId, int $targetScoutYearId): ?ReenrollmentAnswer
     {
         return $this->repository->findAnswer($memberId, $targetScoutYearId);

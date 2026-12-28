@@ -285,6 +285,44 @@ class ReenrollmentRepositoryOnMysqlTest extends TestCase
         }
     }
 
+    /**
+     * Two guardians submit every child at once (#2153). Inside the one
+     * transaction, an earlier read has fixed what can be seen, so the
+     * other's row refuses the INSERT and stays invisible to the recovery:
+     * only starting the whole transaction over gets through.
+     */
+    public function testASubmissionCrossingAnothersIsStartedOver(): void
+    {
+        $other = self::productionEngineConnection(
+            (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn()
+        )->getPdo();
+        $attempts = 0;
+
+        $this->repository->transactionally(function () use ($other, &$attempts): void {
+            $attempts++;
+            $this->saveDecision($this->memberId, ReenrollmentAnswer::DECISION_LEAVING);
+            if ($attempts === 1) {
+                $other->prepare(
+                    'INSERT INTO registration_reenrollments (member_id, scout_year_id, decision, answered_at) '
+                        . 'VALUES (?, ?, ?, ?)'
+                )->execute([$this->friendId, $this->yearId, 'staying', '2026-09-01 10:00:00']);
+            }
+            $this->saveDecision($this->friendId, ReenrollmentAnswer::DECISION_LEAVING);
+        });
+
+        $this->assertSame(2, $attempts);
+        $this->assertSame(2, $this->countRows('registration_reenrollments'));
+        $this->assertSame(
+            ReenrollmentAnswer::DECISION_LEAVING,
+            $this->repository->findAnswer($this->friendId, $this->yearId)?->decision
+        );
+    }
+
+    private function saveDecision(int $memberId, string $decision): void
+    {
+        $this->repository->saveAnswer($memberId, $this->yearId, $decision, null, null, null, []);
+    }
+
     private function saveWithOneWish(string $matchState, ?int $matchedMemberId): int
     {
         return $this->repository->saveAnswer(

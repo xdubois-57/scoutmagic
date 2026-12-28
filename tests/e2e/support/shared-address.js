@@ -27,9 +27,10 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
  *        and address of this call unique, so a scenario replayed against
  *        the same instance (`--repeat-each`) seeds a second household
  *        rather than colliding with the first
+ * @param {boolean} [three] a third sibling, Raksha
  * @returns {Promise<Household>}
  */
-export async function seedSharedAddressSiblings(stamp) {
+export async function seedSharedAddressSiblings(stamp, three = false) {
     const instanceDir = process.env.E2E_INSTANCE_DIR;
     if (!instanceDir) {
         throw new Error(
@@ -41,7 +42,7 @@ export async function seedSharedAddressSiblings(stamp) {
     try {
         const { stdout } = await execFileAsync(
             'php',
-            [path.join(REPO_ROOT, 'scripts/e2e-support.php'), 'seed-shared-address-siblings', instanceDir, stamp],
+            [path.join(REPO_ROOT, 'scripts/e2e-support.php'), 'seed-shared-address-siblings', instanceDir, stamp, ...(three ? ['three'] : [])],
             { timeout: 30_000 },
         );
 

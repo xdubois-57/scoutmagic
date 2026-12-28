@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Registration\Repository;
 
 use Core\Database\ConstraintViolation;
+use Core\Database\TransactionScope;
 use Core\Security\EncryptionService;
 use Core\Service\DateInput;
 
@@ -99,6 +100,30 @@ class ReenrollmentRepository
         }
 
         return $id;
+    }
+
+    /**
+     * One transaction around several writes, tried a second time when two
+     * guardians answered for the same children at the same moment.
+     *
+     * Inside this transaction saveAnswer()'s own recovery cannot work: an
+     * earlier read fixed what the transaction can see, so the row that
+     * refused the INSERT stays invisible to it. Starting over sees it. A
+     * deadlock between the two submissions is retried the same way.
+     *
+     * @param callable(): void $work
+     */
+    public function transactionally(callable $work): void
+    {
+        $joined = $this->pdo->inTransaction();
+        try {
+            TransactionScope::run($this->pdo, $work);
+        } catch (\PDOException $e) {
+            if ($joined || !(ConstraintViolation::isDuplicateKey($e) || $e->getCode() === '40001')) {
+                throw $e;
+            }
+            TransactionScope::run($this->pdo, $work);
+        }
     }
 
     /**
