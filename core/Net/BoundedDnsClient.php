@@ -31,7 +31,8 @@ namespace Core\Net;
  * file it is written into.
  *
  * The records have the shape `dns_get_record()` gives them, for the seven
- * types {@see DnsRecordReader} reads.
+ * types {@see DnsRecordReader} reads and the PTR
+ * {@see BoundedReverseLookup} asks for.
  */
 class BoundedDnsClient
 {
@@ -65,6 +66,7 @@ class BoundedDnsClient
         DNS_NS => 2,
         DNS_CNAME => 5,
         DNS_SOA => 6,
+        DNS_PTR => 12,
         DNS_MX => 15,
         DNS_TXT => 16,
         DNS_AAAA => 28,
@@ -342,11 +344,16 @@ class BoundedDnsClient
                     : null;
             case self::WIRE_TYPES[DNS_CNAME]:
             case self::WIRE_TYPES[DNS_NS]:
+            case self::WIRE_TYPES[DNS_PTR]:
                 $target = self::readName($message, $offset);
 
-                return $target === null || $offset > $end
-                    ? null
-                    : ['type' => $type === self::WIRE_TYPES[DNS_NS] ? 'NS' : 'CNAME', 'target' => $target];
+                $kind = match ($type) {
+                    self::WIRE_TYPES[DNS_NS] => 'NS',
+                    self::WIRE_TYPES[DNS_PTR] => 'PTR',
+                    default => 'CNAME',
+                };
+
+                return $target === null || $offset > $end ? null : ['type' => $kind, 'target' => $target];
             case self::WIRE_TYPES[DNS_MX]:
                 if ($length < 3) {
                     return null;

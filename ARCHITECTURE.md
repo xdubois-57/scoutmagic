@@ -5821,6 +5821,15 @@ Three booleans would have been enough for the dashboard's dated line; they
 would not have survived the redirect, and the records are what somebody is
 halfway through copying into their registrar's form.
 
+**The same button checks the reverse DNS of the local send** (issue #2164,
+`Core\Mail\ReverseDnsReading`): a PTR name, then that name's A or AAAA back
+to the address. The address is never guessed — it is the latest public one
+`ObservedSenders` saw a locally sent message leave from, and without one the
+two rows read « Non vérifié ». Lookups go through `BoundedReverseLookup`,
+since they run inside a request. Only the button takes this reading: the
+daily operational pass keeps the previous one, with its own date, and raises
+no alert from it.
+
 **Do the returns arrive?** answered by a real round trip
 (`Core\Mail\Feedback`): the site writes to its own return address and
 waits to see the message land in a box `inbound_mail` collects. The

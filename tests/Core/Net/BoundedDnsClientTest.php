@@ -95,6 +95,9 @@ final class BoundedDnsClientTest extends TestCase
         yield 'an answer too big for a datagram, read over TCP' => [
             'big.example.be', DNS_TXT, [['type' => 'TXT', 'txt' => str_repeat('k', 3000), 'ttl' => 300]],
         ];
+        yield 'a reverse name' => [
+            '10.2.0.192.in-addr.arpa', DNS_PTR, [['type' => 'PTR', 'target' => 'mail.example.be', 'ttl' => 300]],
+        ];
         yield 'nothing of this type' => ['empty.example.be', DNS_MX, []];
         yield 'a name that does not exist' => ['missing.example.be', DNS_A, []];
         yield 'a server that failed' => ['broken.example.be', DNS_A, false];

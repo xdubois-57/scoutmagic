@@ -65,6 +65,17 @@ class InMemorySettingService extends SettingService
         return $this->values[$key] ?? $default;
     }
 
+    /** An array needs no transaction and no row lock. */
+    public function transactionally(callable $writes): mixed
+    {
+        return $writes();
+    }
+
+    public function lockedValue(string $key): string
+    {
+        return $this->values[$key] ?? '';
+    }
+
     /**
      * Makes every write fail, for the tests that need something to go
      * wrong AFTER the network part has already succeeded.
