@@ -146,7 +146,7 @@ final class DelegatedAlbumRenditionsTest extends TestCase
         return new DelegatedRenditionService(
             $this->albumRepo,
             $this->mediaRepo,
-            new DelegatedMediaDelivery($this->galleryLocations, $this->backends)
+            new DelegatedMediaDelivery($this->galleryLocations, $this->backends, sys_get_temp_dir())
         );
     }
 

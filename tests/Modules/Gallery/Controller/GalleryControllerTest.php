@@ -86,6 +86,7 @@ class GalleryControllerTest extends TestCase
 
     protected function setUp(): void
     {
+        $this->spoolsBefore = glob(sys_get_temp_dir() . '/' . \Modules\Gallery\Service\MediaSpool::PREFIX . '*') ?: [];
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         GalleryTestHelper::createTables($this->pdo);
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
@@ -172,7 +173,17 @@ class GalleryControllerTest extends TestCase
     protected function tearDown(): void
     {
         AuthSession::logout();
+        // The working files a response would delete once sent (#2148): no
+        // response is sent here, so the test removes what it made.
+        foreach (glob(sys_get_temp_dir() . '/' . \Modules\Gallery\Service\MediaSpool::PREFIX . '*') ?: [] as $file) {
+            if (!in_array($file, $this->spoolsBefore, true)) {
+                @unlink($file);
+            }
+        }
     }
+
+    /** @var string[] working files already there before this test */
+    private array $spoolsBefore = [];
 
     private function createLocalAlbum(?int $sectionId = null): int
     {
@@ -360,6 +371,7 @@ class GalleryControllerTest extends TestCase
         $mediaId = $this->createDoneMediaForSize($albumId, $size);
         $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
         $backend->method('get')->willReturn('fake-delegated-bytes');
+        $backend->method('size')->willReturn(strlen('fake-delegated-bytes'));
         $this->storageBackendFactory->method('create')->willReturn($backend);
         $controller = $this->controllerWithRegistry($this->allowingRegistry());
 
@@ -371,6 +383,34 @@ class GalleryControllerTest extends TestCase
         $this->assertSame(200, $response->getStatusCode());
         $this->assertSame('fake-delegated-bytes', $response->getBody());
         $this->assertSame('private, no-store', $response->getHeaders()['Cache-Control']);
+    }
+
+    /**
+     * A delegated album on a storage that hands out no URL: read in slices
+     * into a working file deleted once sent (#2148), still `no-store`.
+     */
+    public function testADelegatedMediaOnARemoteStorageGoesThroughAWorkingFile(): void
+    {
+        $albumId = $this->createDelegatedAlbum($this->locationId);
+        $mediaId = $this->createDoneMediaForSize($albumId, 'medium');
+        $backend = $this->createMock(\Core\Storage\Location\Backend\RangeReadableBackend::class);
+        $backend->method('size')->willReturn(9 * 1024 * 1024);
+        $backend->method('directUrl')->willReturn(null);
+        $backend->expects($this->never())->method('get');
+        $backend->expects($this->exactly(2))->method('getRange')->willReturnCallback(
+            static fn(string $key, int $offset, int $length): string => str_repeat('d', $length)
+        );
+        $this->storageBackendFactory->method('create')->willReturn($backend);
+
+        $response = $this->controllerWithRegistry($this->allowingRegistry())->serveMedia(
+            new Request('GET', '/gallery/media/' . $mediaId . '/medium', [], [], [], []),
+            ['media_id' => (string) $mediaId, 'size' => 'medium']
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(9 * 1024 * 1024, filesize((string) $response->getBodyFilePath()));
+        $this->assertSame('private, no-store', $response->getHeaders()['Cache-Control']);
+        $this->assertTrue((new \ReflectionProperty($response, 'deleteBodyFileAfterSend'))->getValue($response));
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('mediaSizeProvider')]
@@ -1022,6 +1062,7 @@ class GalleryControllerTest extends TestCase
         $mediaId = $this->createDoneMedia($albumId);
         $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
         $backend->method('get')->willReturn('fake-image-bytes');
+        $backend->method('size')->willReturn(strlen('fake-image-bytes'));
         $this->storageBackendFactory->method('create')->willReturn($backend);
 
         $response = $this->controller->serveMedia(new Request('GET', '/gallery/media/' . $mediaId . '/thumb', [], [], [], []), ['media_id' => (string) $mediaId, 'size' => 'thumb']);
@@ -1081,6 +1122,7 @@ class GalleryControllerTest extends TestCase
         $this->createDoneMedia($id);
         $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
         $backend->method('get')->willReturn('bytes');
+        $backend->method('size')->willReturn(strlen('bytes'));
         $this->storageBackendFactory->method('create')->willReturn($backend);
 
         // A "directory" located under a regular file can never be created.
@@ -1107,6 +1149,7 @@ class GalleryControllerTest extends TestCase
         $this->createDoneMedia($id);
         $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
         $backend->method('get')->willReturn('bytes');
+        $backend->method('size')->willReturn(strlen('bytes'));
         $this->storageBackendFactory->method('create')->willReturn($backend);
 
         $dir = sys_get_temp_dir() . '/gallery_sweep_' . bin2hex(random_bytes(6));
@@ -1134,12 +1177,147 @@ class GalleryControllerTest extends TestCase
         @rmdir($dir);
     }
 
+    /**
+     * #2148: the 512 MB limit is checked on the sizes the storage
+     * announces, before a single file is read — an album past it used to be
+     * read up to the limit, then refused.
+     */
+    public function testAZipPastTheLimitIsRefusedBeforeAnyFileIsRead(): void
+    {
+        $id = $this->createLocalAlbum(null);
+        $this->createDoneMediaNamed($id, 'IMG_0001.JPG');
+        $this->createDoneMediaNamed($id, 'IMG_0002.JPG');
+        $backend = $this->createMock(\Core\Storage\Location\Backend\RangeReadableBackend::class);
+        $backend->method('size')->willReturn(300 * 1024 * 1024);
+        $backend->expects($this->never())->method('get');
+        $backend->expects($this->never())->method('getRange');
+        $this->storageBackendFactory->method('create')->willReturn($backend);
+
+        $response = $this->controller->downloadZip(
+            new Request('GET', '/gallery/' . $id . '/download', [], [], [], []),
+            ['id' => (string) $id]
+        );
+
+        $this->assertSame(413, $response->getStatusCode());
+        $this->assertStringContainsString('trop volumineux', $response->getBody());
+    }
+
+    /**
+     * A remote storage that hands the visitor no URL: the rendition is read
+     * in 8 MiB slices into a working file the response deletes once sent,
+     * never through get() — a whole film in memory (#2148).
+     */
+    public function testARemoteRenditionIsServedFromAWorkingFileReadInSlices(): void
+    {
+        $albumId = $this->createLocalAlbum(null);
+        $mediaId = $this->createDoneVideo($albumId);
+        $size = 20 * 1024 * 1024;
+        $backend = $this->createMock(\Core\Storage\Location\Backend\RangeReadableBackend::class);
+        $backend->method('size')->willReturn($size);
+        $backend->method('localPath')->willReturn(null);
+        $backend->expects($this->never())->method('get');
+        $backend->expects($this->exactly(3))->method('getRange')->willReturnCallback(
+            static fn(string $key, int $offset, int $length): string => str_repeat('v', $length)
+        );
+        $this->storageBackendFactory->method('create')->willReturn($backend);
+
+        $response = $this->controller->serveMedia(
+            new Request('GET', '/gallery/media/' . $mediaId . '/medium', [], [], [], []),
+            ['media_id' => (string) $mediaId, 'size' => 'medium']
+        );
+
+        $file = (string) $response->getBodyFilePath();
+        try {
+            $this->assertSame(200, $response->getStatusCode());
+            $this->assertStringStartsWith(\Modules\Gallery\Service\MediaSpool::PREFIX, basename($file));
+            $this->assertSame($size, filesize($file));
+            $this->assertSame((string) $size, $response->getHeaders()['Content-Length']);
+            $this->assertSame('bytes', $response->getHeaders()['Accept-Ranges']);
+            $this->assertTrue((new \ReflectionProperty($response, 'deleteBodyFileAfterSend'))->getValue($response));
+        } finally {
+            @unlink($file);
+        }
+    }
+
+    /** The same for « Télécharger », with its name: the bytes travel through a working file, not memory. */
+    public function testARemoteDownloadKeepsItsNameAndGoesThroughAWorkingFile(): void
+    {
+        $albumId = $this->createLocalAlbum(null);
+        $mediaId = $this->createDoneMediaNamed($albumId, 'IMG_0001.JPG');
+        $backend = $this->createMock(\Core\Storage\Location\Backend\RangeReadableBackend::class);
+        $backend->method('size')->willReturn(5);
+        $backend->expects($this->never())->method('get');
+        $backend->method('getRange')->willReturn('large');
+        $this->storageBackendFactory->method('create')->willReturn($backend);
+
+        $response = $this->controller->downloadMedia(
+            new Request('GET', '/gallery/media/' . $mediaId . '/download', [], [], [], []),
+            ['media_id' => (string) $mediaId]
+        );
+
+        $file = (string) $response->getBodyFilePath();
+        try {
+            $this->assertSame(200, $response->getStatusCode());
+            $this->assertSame('large', file_get_contents($file));
+            $this->assertStringContainsString('attachment; filename="', $response->getHeaders()['Content-Disposition']);
+            $this->assertSame('private, no-store', $response->getHeaders()['Cache-Control']);
+        } finally {
+            @unlink($file);
+        }
+    }
+
+    /** A storage that cannot be read leaves no working file behind, and answers 404. */
+    public function testAnUnreadableRemoteRenditionLeavesNoWorkingFile(): void
+    {
+        $albumId = $this->createLocalAlbum(null);
+        $mediaId = $this->createDoneVideo($albumId);
+        $backend = $this->createStub(\Core\Storage\Location\Backend\RangeReadableBackend::class);
+        $backend->method('size')->willReturn(1024);
+        $backend->method('getRange')->willThrowException(new \RuntimeException('share gone'));
+        $this->storageBackendFactory->method('create')->willReturn($backend);
+        $before = glob(sys_get_temp_dir() . '/' . \Modules\Gallery\Service\MediaSpool::PREFIX . '*') ?: [];
+
+        $response = $this->controller->serveMedia(
+            new Request('GET', '/gallery/media/' . $mediaId . '/medium', [], [], [], []),
+            ['media_id' => (string) $mediaId, 'size' => 'medium']
+        );
+
+        $this->assertSame(404, $response->getStatusCode());
+        $this->assertSame(
+            $before,
+            glob(sys_get_temp_dir() . '/' . \Modules\Gallery\Service\MediaSpool::PREFIX . '*') ?: []
+        );
+    }
+
+    /** A `Range` request on a remote storage reads that portion only (#2148). */
+    public function testARangeOnARemoteStorageReadsThatPortionOnly(): void
+    {
+        $albumId = $this->createLocalAlbum(null);
+        $mediaId = $this->createDoneVideo($albumId);
+        $backend = $this->createMock(\Core\Storage\Location\Backend\RangeReadableBackend::class);
+        $backend->method('supports')->willReturn(true);
+        $backend->method('size')->willReturn(900 * 1024 * 1024);
+        $backend->expects($this->never())->method('get');
+        $backend->expects($this->once())->method('getRange')->with('med.mp4', 1000, 100)
+            ->willReturn(str_repeat('r', 100));
+        $this->storageBackendFactory->method('create')->willReturn($backend);
+
+        $response = $this->controller->serveMedia(
+            new Request('GET', '/gallery/media/' . $mediaId . '/medium', [], [], [], ['HTTP_RANGE' => 'bytes=1000-1099']),
+            ['media_id' => (string) $mediaId, 'size' => 'medium']
+        );
+
+        $this->assertSame(206, $response->getStatusCode());
+        $this->assertSame(str_repeat('r', 100), $response->getBody());
+    }
+
     public function testDownloadZipReturnsAZipContainingEachDoneMedia(): void
     {
         $id = $this->createLocalAlbum(null);
         $this->createDoneMedia($id);
         $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
         $backend->method('get')->willReturn('fake-large-image-bytes');
+        $backend->method('size')->willReturn(strlen('fake-large-image-bytes'));
         $this->storageBackendFactory->method('create')->willReturn($backend);
 
         $response = $this->controller->downloadZip(new Request('GET', '/gallery/' . $id . '/download', [], [], [], []), ['id' => (string) $id]);
@@ -1169,6 +1347,7 @@ class GalleryControllerTest extends TestCase
         // The best rendition kept for a photo, which is what the album's
         // own zip puts in the archive for this media too.
         $backend->expects($this->once())->method('get')->with('lg.jpg')->willReturn('fake-large-image-bytes');
+        $backend->method('size')->willReturn(strlen('fake-large-image-bytes'));
         $this->storageBackendFactory->method('create')->willReturn($backend);
 
         $response = $this->controller->downloadMedia(
@@ -1197,6 +1376,7 @@ class GalleryControllerTest extends TestCase
         $second = $this->createDoneMediaNamed($albumId, 'IMG_1234.jpg');
         $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
         $backend->method('get')->willReturn('bytes');
+        $backend->method('size')->willReturn(strlen('bytes'));
         $this->storageBackendFactory->method('create')->willReturn($backend);
 
         $names = [];
@@ -1225,6 +1405,7 @@ class GalleryControllerTest extends TestCase
         $second = $this->createDoneMediaNamed($albumId, 'IMG_1234.jpg');
         $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
         $backend->method('get')->willReturn('bytes');
+        $backend->method('size')->willReturn(strlen('bytes'));
         $this->storageBackendFactory->method('create')->willReturn($backend);
 
         $response = $this->controller->downloadZip(
@@ -1342,6 +1523,7 @@ class GalleryControllerTest extends TestCase
         $this->albumRepository->failMigration($id, 'boom');
         $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
         $backend->method('get')->willReturn('fake-image-bytes');
+        $backend->method('size')->willReturn(strlen('fake-image-bytes'));
         $this->storageBackendFactory->method('create')->willReturn($backend);
 
         $response = $this->controller->show(new Request('GET', '/gallery/' . $id, [], [], [], []), ['id' => (string) $id]);
@@ -1407,6 +1589,7 @@ class GalleryControllerTest extends TestCase
         $mediaId = $this->createDoneMedia($albumId);
         $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
         $backend->method('get')->willReturn('fake-image-bytes');
+        $backend->method('size')->willReturn(strlen('fake-image-bytes'));
         $this->storageBackendFactory->method('create')->willReturn($backend);
         AuthSession::login(1, 'chief@test.be', 'chief');
 
@@ -1424,6 +1607,7 @@ class GalleryControllerTest extends TestCase
         $mediaId = $this->createDoneMedia($albumId);
         $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
         $backend->method('get')->willReturn('fake-image-bytes');
+        $backend->method('size')->willReturn(strlen('fake-image-bytes'));
         $this->storageBackendFactory->method('create')->willReturn($backend);
 
         $response = $this->controller->serveMedia(
@@ -1549,7 +1733,9 @@ class GalleryControllerTest extends TestCase
     {
         $mediaId = $this->createDoneVideo($this->createLocalAlbum(null));
 
-        $response = $this->serveMediaWithRange($mediaId, 'medium', ['HTTP_RANGE' => $header], 20, 'unused');
+        // The whole object, read in slices of the storage (#2148): the
+        // double fills each slice it is asked for with 'x'.
+        $response = $this->serveMediaWithRange($mediaId, 'medium', ['HTTP_RANGE' => $header], 20, 'x');
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertSame(str_repeat('x', 20), $response->getBody());
@@ -1574,6 +1760,7 @@ class GalleryControllerTest extends TestCase
         $mediaId = $this->createDoneMedia($albumId);
         $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
         $backend->method('get')->willReturn('fake-image-bytes');
+        $backend->method('size')->willReturn(strlen('fake-image-bytes'));
         $this->storageBackendFactory->method('create')->willReturn($backend);
 
         $response = $this->controller->serveMedia(
@@ -1633,6 +1820,7 @@ class GalleryControllerTest extends TestCase
         $this->createDoneMedia($id);
         $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
         $backend->method('get')->willReturn('bytes');
+        $backend->method('size')->willReturn(strlen('bytes'));
         $this->storageBackendFactory->method('create')->willReturn($backend);
 
         $response = $this->controller->downloadZip(
@@ -1654,6 +1842,7 @@ class GalleryControllerTest extends TestCase
         $this->createDoneMedia($id);
         $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
         $backend->method('get')->willReturn('bytes');
+        $backend->method('size')->willReturn(strlen('bytes'));
         $this->storageBackendFactory->method('create')->willReturn($backend);
 
         $response = $this->controller->downloadZip(
@@ -1678,6 +1867,7 @@ class GalleryControllerTest extends TestCase
         $this->createDoneMedia($id);
         $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
         $backend->method('get')->willReturn('fake-large-image-bytes');
+        $backend->method('size')->willReturn(strlen('fake-large-image-bytes'));
         $this->storageBackendFactory->method('create')->willReturn($backend);
 
         $spoolBefore = glob(sys_get_temp_dir() . '/gallery_zip_spool*') ?: [];
@@ -1774,6 +1964,8 @@ class GalleryControllerTest extends TestCase
     {
         $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
         $backend->method('get')->willReturn($bytes);
+        $backend->method('size')->willReturn(strlen($bytes));
+        $backend->method('size')->willReturn(strlen($bytes));
         $this->storageBackendFactory->method('create')->willReturn($backend);
     }
 
@@ -2006,6 +2198,7 @@ class GalleryControllerTest extends TestCase
                 return $bytes;
             }
         );
+        $backend->method('size')->willReturn(strlen($bytes));
         $this->storageBackendFactory->method('create')->willReturn($backend);
     }
 
@@ -2122,19 +2315,15 @@ class GalleryControllerTest extends TestCase
                 $this->failClose = $failClose;
             }
 
-            protected function addSpooledEntry(
-                \ZipArchive $zip,
-                string $spoolPath,
-                string $contents,
-                string $entryName
-            ): bool {
+            protected function addSpooledEntry(\ZipArchive $zip, string $spoolPath, string $entryName): bool
+            {
                 if ($this->failEntries > 0) {
                     $this->failEntries--;
 
                     return false;
                 }
 
-                return parent::addSpooledEntry($zip, $spoolPath, $contents, $entryName);
+                return parent::addSpooledEntry($zip, $spoolPath, $entryName);
             }
 
             protected function closeArchive(\ZipArchive $zip): bool

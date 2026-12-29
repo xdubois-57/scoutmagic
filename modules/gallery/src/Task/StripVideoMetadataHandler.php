@@ -13,8 +13,8 @@ use Core\File\TemporaryDirectory;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
-use Core\Storage\Location\Backend\ResumableUploadBackend;
 use Core\Storage\Location\Backend\StorageBackendInterface;
+use Core\Storage\Location\FileTransfer;
 use Modules\Gallery\Api\GalleryException;
 use Modules\Gallery\Repository\AlbumRepository;
 use Modules\Gallery\Repository\Media;
@@ -195,33 +195,19 @@ final class StripVideoMetadataHandler implements TaskHandlerInterface
             $source = $storage->localPath($key);
             if ($source === null) {
                 $source = $dir . '/in.mp4';
-                file_put_contents($source, $storage->get($key));
+                FileTransfer::download($storage, $key, $source);
             }
             $clean = $dir . '/out.mp4';
             $processor->stripMetadata($source, $clean);
-            $this->replace($storage, $key, (string) file_get_contents($clean));
+            // Read and written in slices (#2148). On this disk the bytes go
+            // to a file beside the name, renamed over: a write cut short
+            // never leaves families a broken video. An object storage
+            // already replaces an object whole.
+            FileTransfer::upload($storage, $key, $clean, 'video/mp4');
             // Deleted while ffmpeg ran: what was just written goes with it.
             if ($media->findById($video->id) === null) {
                 $storage->delete($key);
             }
         }
-    }
-
-    /**
-     * A file on this disk is written aside and renamed over: a write cut short
-     * would otherwise leave families a broken video. An object storage already
-     * replaces an object whole.
-     */
-    private function replace(StorageBackendInterface $storage, string $key, string $contents): void
-    {
-        if (!$storage instanceof ResumableUploadBackend || $storage->localPath($key) === null) {
-            $storage->put($key, $contents, 'video/mp4');
-
-            return;
-        }
-        $storage->discardPartial($key);
-        $storage->beginPartial($key, strlen($contents));
-        $storage->appendToPartial($key, $contents);
-        $storage->promotePartial($key, 'video/mp4');
     }
 }
