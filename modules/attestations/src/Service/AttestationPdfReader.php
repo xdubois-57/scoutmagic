@@ -125,12 +125,14 @@ class AttestationPdfReader
         . '|\p{Lu}[\p{L}\'’-]+(?:\s+(?:de|du|des|van|von|der|den|le|la))*\s+(?:d[\'’])?\p{Lu}[\p{L}\'’-]+)/u';
 
     /**
-     * A street and its number (« Rue Haute, 12 »), known by the word that
-     * opens it: a number alone proves nothing, « MARTIN Alice 41,00 » is a row
-     * of a table. Neither an amount nor a date is a house number.
+     * A street and its number (« Rue Haute, 12 »): a word that means nothing
+     * but a street, then capitals and particles only. A number alone proves
+     * nothing, « MARTIN Alice 41,00 » is a row of a table; nor does « place »,
+     * as in « payé sur place ». Neither an amount nor a date is a house number.
      */
-    private const STREET_ADDRESS = '/(?<!\p{L})(?:rue|avenue|boulevard|chaussée|chemin|allée|drève|quai|clos|square'
-        . '|impasse|sentier|place)\s[^,;:\d]{1,60},?\s*\d{1,4}(?![.,\/]?\d)/iu';
+    private const STREET_ADDRESS = '/(?<!\p{L})(?:[Rr]ue|[Aa]venue|[Bb]oulevard|[Cc]haussée|[Dd]rève)'
+        . '(?:\s+(?:de|du|des|la|le|les|[dl][\'’]\p{Lu}[\p{L}\'’-]*|\p{Lu}[\p{L}\'’-]*)){1,6}'
+        . ',?\s*\d{1,4}(?![.,\/]?\d)/u';
 
     public function __construct(private ?Parser $parser = null)
     {

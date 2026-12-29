@@ -1057,6 +1057,18 @@ class AttestationPdfReaderTest extends TestCase
             'a stranger behind a street word, and a date' => [
                 [$first, ['Place MARTIN Alice 12/05/2015'], $figures], LineCheck::UnnamedPage, 2,
             ],
+            'a stranger behind an ordinary word' => [
+                [$first, ['Place MARTIN Alice 41'], $figures], LineCheck::UnnamedPage, 2,
+            ],
+            'a stranger who paid on the spot' => [
+                [$first, ['Montant payé sur place pour MARTIN Alice 41'], $figures], LineCheck::UnnamedPage, 2,
+            ],
+            'a stranger in a sentence about a street' => [
+                [$first, ['Reçu rue Haute pour MARTIN Alice 41'], $figures], LineCheck::UnnamedPage, 2,
+            ],
+            'streets with particles' => [
+                [$first, ["Rue de l'Église Saint-Martin 12", 'avenue du Roi Albert, 3'], $figures], null, null,
+            ],
             'a street named after somebody' => [
                 [$first, ['Avenue Louise Delacroix 12, 1050 Ixelles'], $figures], null, null,
             ],
