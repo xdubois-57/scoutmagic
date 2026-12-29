@@ -29,15 +29,23 @@ namespace Core\View;
  * rule ever runs over the HTML another rule wrote (see inline()), so the
  * guarantee holds by construction rather than by the CSP.
  *
+ * 'tables' (bool, default false): renders a GitHub-style pipe table (a
+ * header row, then a delimiter row such as `|---|:--:|---:|` with as many
+ * cells) as a <table> inside a horizontal-scrolling wrapper (issue #2158).
+ * Cells take the inline rules, `\|` is a literal pipe, a short row is
+ * padded and an extra cell is dropped, as GitHub does. Unlike GitHub, the
+ * table ends at the first line without a pipe, so the sentence following
+ * a table is never swallowed into it. Release notes turn it on
+ * (RELEASE_NOTES_OPTIONS); off by default for the other callers.
+ *
  * 'links' (bool, default true): off, `[text](url)` renders as « text (url) »
  * with nothing to click — for text a model wrote from strangers' words.
  *
- * The optional $options parameter exists for the contextual help pages
+ * The optional $options parameter first served the contextual help pages
  * (ARCHITECTURE.md §8.64), whose topics are longer documents than release
- * notes. Its defaults reproduce the historical behaviour EXACTLY — every
- * pre-existing caller (MaintenanceController, the `markdown` Twig filter)
- * keeps rendering byte-identical output, pinned by
- * tests/Core/View/MarkdownRendererOptionsTest.php:
+ * notes. Its defaults reproduce the historical behaviour EXACTLY, pinned by
+ * tests/Core/View/MarkdownRendererOptionsTest.php; the release and commit
+ * notes themselves opt into RELEASE_NOTES_OPTIONS (the 'tables' entry):
  *
  * - 'heading_base_level' (int, default 6): the <hN> a single-# heading
  *   maps to; each extra # goes one level deeper, capped at <h6>. The
@@ -71,12 +79,27 @@ namespace Core\View;
 final class MarkdownRenderer
 {
     /**
+     * The profile of every place showing release or commit notes on
+     * Configuration > Maintenance, so they cannot render differently.
+     */
+    public const RELEASE_NOTES_OPTIONS = ['tables' => true];
+
+    /**
+     * The most table cells one document may render. A short row is padded to
+     * the header's width, so a few kilobytes of a very wide header over many
+     * short rows would otherwise expand into megabytes of markup. A table that
+     * would pass the budget stays the text it was written as.
+     */
+    private const MAX_TABLE_CELLS = 5000;
+
+    /**
      * @param array{
      *     heading_base_level?: int,
      *     allow_asset_images?: bool,
      *     blockquotes?: bool,
      *     ordered_lists?: bool,
      *     wrapped_list_items?: bool,
+     *     tables?: bool,
      *     links?: bool
      * } $options
      */
@@ -88,6 +111,7 @@ final class MarkdownRenderer
         $renderOrderedLists = $options['ordered_lists'] ?? false;
         $joinWrappedListItems = $options['wrapped_list_items'] ?? false;
         $links = $options['links'] ?? true;
+        $renderTables = $options['tables'] ?? false;
         $lines = preg_split('/\r\n|\r|\n/', trim($markdown)) ?: [];
         $html = '';
         $listOpen = false;
@@ -148,7 +172,17 @@ final class MarkdownRenderer
         };
         $orderedOpen = false;
 
-        foreach ($lines as $line) {
+        // Lines before this index were already rendered as part of a table.
+        $resumeAt = 0;
+        // Table detection is off before this index: the lines of a refused
+        // table are not scanned again, each as the header of a smaller one.
+        $tablesFrom = 0;
+        $cellsLeft = self::MAX_TABLE_CELLS;
+
+        foreach ($lines as $index => $line) {
+            if ($index < $resumeAt) {
+                continue;
+            }
             $trimmed = trim($line);
 
             // A blank line ends a paragraph or a quote but NOT a list —
@@ -238,6 +272,20 @@ final class MarkdownRenderer
             $listOpen = $closeList($listOpen);
             $orderedOpen = $closeOrderedList($orderedOpen);
             $flushQuote();
+
+            $table = $renderTables && $index >= $tablesFrom
+                ? self::tableAt($lines, $index, $cellsLeft, $allowAssetImages, $links)
+                : null;
+            if ($table !== null && $table['html'] === null) {
+                $tablesFrom = $table['next'];
+            } elseif ($table !== null) {
+                $flushParagraph();
+                $html .= $table['html'];
+                $resumeAt = $table['next'];
+                $cellsLeft -= $table['cells'];
+                continue;
+            }
+
             $paragraph[] = $trimmed;
         }
 
@@ -248,6 +296,92 @@ final class MarkdownRenderer
         $orderedOpen = $closeOrderedList($orderedOpen);
 
         return $html;
+    }
+
+    /**
+     * The pipe table starting at $lines[$start], or null when those lines
+     * are not one.
+     *
+     * @param list<string> $lines
+     * @return array{html: ?string, next: int, cells: int}|null
+     */
+    private static function tableAt(
+        array $lines,
+        int $start,
+        int $cellsLeft,
+        bool $allowAssetImages,
+        bool $links
+    ): ?array {
+        $header = trim($lines[$start]);
+        $delimiter = trim($lines[$start + 1] ?? '');
+        if (!str_contains($header, '|') || !str_contains($delimiter, '|')) {
+            return null;
+        }
+
+        $headings = self::tableCells($header);
+        $rules = self::tableCells($delimiter);
+        if (count($headings) !== count($rules) || preg_grep('/^:?-+:?$/', $rules, PREG_GREP_INVERT) !== []) {
+            return null;
+        }
+
+        $alignment = static fn (string $rule): string => match (true) {
+            str_starts_with($rule, ':') && str_ends_with($rule, ':') => ' class="text-center"',
+            str_ends_with($rule, ':') => ' class="text-end"',
+            default => '',
+        };
+        $classes = array_map($alignment, $rules);
+
+        $row = static function (array $cells, string $open, string $close) use (
+            $classes,
+            $allowAssetImages,
+            $links
+        ): string {
+            $html = '';
+            foreach ($classes as $column => $class) {
+                $html .= '<' . $open . $class . '>'
+                    . self::inline($cells[$column] ?? '', $allowAssetImages, $links)
+                    . '</' . $close . '>';
+            }
+
+            return '<tr>' . $html . '</tr>';
+        };
+
+        $next = $start + 2;
+        while (isset($lines[$next]) && str_contains($lines[$next], '|')) {
+            $next++;
+        }
+        // One row per line, the delimiter's line excepted.
+        $cells = count($headings) * ($next - $start - 1);
+        if ($cells > $cellsLeft) {
+            return ['html' => null, 'next' => $next, 'cells' => 0];
+        }
+
+        $body = '';
+        for ($line = $start + 2; $line < $next; $line++) {
+            $body .= $row(self::tableCells(trim($lines[$line])), 'td', 'td');
+        }
+
+        return [
+            'html' => '<div class="table-responsive markdown-table"><table class="table table-sm mb-2">'
+                . '<thead>' . $row($headings, 'th scope="col"', 'th') . '</thead>'
+                . ($body === '' ? '' : '<tbody>' . $body . '</tbody>')
+                . '</table></div>',
+            'next' => $next,
+            'cells' => $cells,
+        ];
+    }
+
+    /**
+     * A table row cut on its unescaped pipes; the outer ones are optional.
+     *
+     * @return list<string>
+     */
+    private static function tableCells(string $row): array
+    {
+        $row = (string) preg_replace('/^\||(?<!\\\\)\|$/', '', $row);
+        $cells = preg_split('/(?<!\\\\)\|/', $row) ?: [];
+
+        return array_map(static fn (string $cell): string => trim(str_replace('\\|', '|', $cell)), $cells);
     }
 
     /**

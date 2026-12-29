@@ -365,6 +365,14 @@ td code,
     word-break: break-all;
 }
 
+/* A table of the release notes scrolls inside its wrapper instead of
+   cutting package names letter by letter (issue #2158). */
+.markdown-table code {
+    overflow-wrap: normal;
+    word-break: normal;
+    white-space: nowrap;
+}
+
 /* ============================================================
    MODAL MOBILE ENHANCEMENTS
    ============================================================ */

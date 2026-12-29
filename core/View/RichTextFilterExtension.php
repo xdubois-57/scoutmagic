@@ -77,7 +77,7 @@ class RichTextFilterExtension extends AbstractExtension
 
     public static function markdown(?string $text): string
     {
-        return MarkdownRenderer::toHtml((string) $text);
+        return MarkdownRenderer::toHtml((string) $text, MarkdownRenderer::RELEASE_NOTES_OPTIONS);
     }
 
     public static function autolink(?string $text): string

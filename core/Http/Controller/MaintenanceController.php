@@ -1030,7 +1030,7 @@ class MaintenanceController extends AbstractController
                     // any recent `git log`), which is exactly what an admin
                     // deciding whether to install needs to read.
                     'notes' => $commitMessage,
-                    'notes_html' => MarkdownRenderer::toHtml($commitMessage),
+                    'notes_html' => MarkdownRenderer::toHtml($commitMessage, MarkdownRenderer::RELEASE_NOTES_OPTIONS),
                     'url' => $commit->htmlUrl,
                 ]);
             }
@@ -1074,7 +1074,7 @@ class MaintenanceController extends AbstractController
                 'checked_at' => DateFilterExtension::datetimeFr($checkedAt),
                 'version' => $release->version(),
                 'notes' => $release->body,
-                'notes_html' => MarkdownRenderer::toHtml($release->body),
+                'notes_html' => MarkdownRenderer::toHtml($release->body, MarkdownRenderer::RELEASE_NOTES_OPTIONS),
                 'url' => $release->htmlUrl,
                 // Differs from 'version' only when the major-by-major
                 // stepping held the proposal back; the page then tells the
