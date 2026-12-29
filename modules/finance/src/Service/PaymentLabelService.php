@@ -219,7 +219,11 @@ class PaymentLabelService
         $settlements = $this->allocations->refreshAndSettle(array_values($receivablesByRowId));
 
         $names = [];
-        foreach ($this->members->findDirectoryForYear($campaign->scoutYearId) as $entry) {
+        $entries = $this->members->findDirectoryEntriesForMembers(
+            array_map(static fn(CampaignRow $row): int => (int) $row->memberId, $rows),
+            $campaign->scoutYearId
+        );
+        foreach ($entries as $entry) {
             $names[$entry->memberId] = [
                 'display' => trim($entry->lastName . ' ' . $entry->firstName) !== ''
                     ? trim($entry->lastName . ' ' . $entry->firstName)

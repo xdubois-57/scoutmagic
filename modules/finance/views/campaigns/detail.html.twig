@@ -286,6 +286,9 @@
                         <tr>
                             <td>
                                 <strong>{{ row.last_name }}</strong> {{ row.first_name }}
+                                {% if row.has_left %}
+                                    <span class="badge text-bg-secondary">a quitté l'unité</span>
+                                {% endif %}
                                 {% if row.note %}
                                     <i class="bi bi-lock-fill text-body-secondary small" aria-hidden="true"></i>
                                     <span class="visually-hidden">Note interne</span>
@@ -328,6 +331,9 @@
                                 aria-controls="row-mobile-{{ row.row_id }}">
                             <span class="flex-grow-1 text-start">
                                 <strong>{{ row.last_name }}</strong> {{ row.first_name }}
+                                {% if row.has_left %}
+                                    <span class="badge text-bg-secondary">a quitté l'unité</span>
+                                {% endif %}
                                 <span class="d-block text-body-secondary small">{{ row.section ?? '—' }}</span>
                                 <span class="d-block mt-1">{{ ui.status_badge(row) }}</span>
                             </span>

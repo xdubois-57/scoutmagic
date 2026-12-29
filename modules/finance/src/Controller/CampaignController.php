@@ -484,7 +484,7 @@ class CampaignController extends AbstractController
                 CampaignService::ACTION_REMINDER,
                 AuthSession::getUserAccountId()
             );
-            $url = $this->reminderService->createDraft(
+            $draft = $this->reminderService->createDraft(
                 $campaign,
                 AuthSession::getRole(),
                 AuthSession::getEmail() ?? '',
@@ -509,9 +509,14 @@ class CampaignController extends AbstractController
             return $this->redirect($redirect);
         }
 
-        FlashMessage::set('success', "Le brouillon est prêt — relisez-le, il n'a pas été envoyé.");
+        $ready = "Le brouillon est prêt — relisez-le, il n'a pas été envoyé.";
+        $leftOut = $draft->withoutAddressNotice();
+        FlashMessage::set(
+            $leftOut === null ? 'success' : 'warning',
+            $leftOut === null ? $ready : $ready . ' ' . $leftOut
+        );
 
-        return $this->redirect($url);
+        return $this->redirect($draft->url);
     }
 
     /**

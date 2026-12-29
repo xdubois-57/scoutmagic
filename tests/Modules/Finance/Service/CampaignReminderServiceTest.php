@@ -86,9 +86,10 @@ class CampaignReminderServiceTest extends TestCase
     {
         $campaign = $this->campaignWith([['Lucie', 4500]]);
 
-        $url = $this->service()->createDraft($campaign, 'intendant', 'tresorier@test.be', 7);
+        $draft = $this->service()->createDraft($campaign, 'intendant', 'tresorier@test.be', 7);
 
-        $this->assertSame('/mass-mail/1', $url);
+        $this->assertSame('/mass-mail/1', $draft->url);
+        $this->assertNull($draft->withoutAddressNotice());
     }
 
     /**
@@ -441,6 +442,66 @@ class CampaignReminderServiceTest extends TestCase
         );
     }
 
+    // ── somebody who has left and still owes (issue #2185) ──────────────
+
+    public function testADepartedChildIsStillRemindedByTheirFirstName(): void
+    {
+        $lastYear = FinanceTestHelper::createScoutYear($this->pdo, '2024-2025', '2024-09-01', '2025-08-31', false);
+        $this->pdo->prepare('UPDATE member_years SET scout_year_id = ? WHERE member_id = ?')
+            ->execute([$lastYear, $this->memberIds['Antoine']]);
+        $this->pdo->prepare('UPDATE member_years SET is_active = 0 WHERE member_id = ?')
+            ->execute([$this->memberIds['Timeo']]);
+        $campaign = $this->campaignWith([['Antoine', 4500], ['Timeo', 4500]]);
+
+        $draft = $this->service()->createDraft($campaign, 'intendant', 'tresorier@test.be', 7);
+
+        $this->assertNull($draft->withoutAddressNotice());
+        $this->assertSame(
+            [$this->memberIds['Antoine'], $this->memberIds['Timeo']],
+            array_map(static fn(array $row): ?int => $row['member_id'] ?? null, $this->draft->rows)
+        );
+        $this->assertSame(['Antoine', 'Timéo'], array_column(array_column($this->draft->rows, 'values'), 'Prénom'));
+    }
+
+    public function testWhoeverCannotBeWrittenToIsNamed(): void
+    {
+        $this->removeAddressOf('Antoine');
+        $this->removeAddressOf('Timeo');
+        $this->pdo->prepare('UPDATE member_years SET is_active = 0 WHERE member_id = ?')
+            ->execute([$this->memberIds['Timeo']]);
+        $campaign = $this->campaignWith([['Lucie', 4500], ['Antoine', 4500], ['Timeo', 4500]]);
+
+        $draft = $this->service()->createDraft($campaign, 'intendant', 'tresorier@test.be', 7);
+
+        $this->assertSame(['Antoine Vandenbrande', 'Timéo Vandenbrande'], $draft->withoutAddress);
+        $this->assertSame(
+            "2 personnes doivent encore de l'argent mais n'ont pas d'adresse e-mail dans Desk : "
+                . 'Antoine Vandenbrande, Timéo Vandenbrande.',
+            $draft->withoutAddressNotice()
+        );
+    }
+
+    public function testWhenNobodyHasAnAddressTheRefusalNamesThem(): void
+    {
+        $this->removeAddressOf('Lucie');
+        $campaign = $this->campaignWith([['Lucie', 4500]]);
+
+        $this->expectException(FinanceException::class);
+        $this->expectExceptionMessage(
+            "Aucune créance à rappeler : 1 personne doit encore de l'argent mais n'a pas d'adresse e-mail dans "
+            . 'Desk : Lucie Vandenbrande.'
+        );
+
+        $this->service()->createDraft($campaign, 'intendant', 'tresorier@test.be', 7);
+    }
+
+    private function removeAddressOf(string $firstName): void
+    {
+        $this->pdo->prepare(
+            'UPDATE member_years SET email_encrypted = NULL, email_blind_index = NULL WHERE member_id = ?'
+        )->execute([$this->memberIds[$firstName]]);
+    }
+
     /**
      * A line whose person was erased under the RGPD (IT-03) keeps its
      * amount and nobody behind it: there is no one left to remind, and the
@@ -452,8 +513,9 @@ class CampaignReminderServiceTest extends TestCase
         $this->pdo->prepare('UPDATE finance_campaign_rows SET member_id = NULL WHERE member_id = ?')
             ->execute([$this->memberIds['Antoine']]);
 
-        $this->service()->createDraft($campaign, 'intendant', 'tresorier@test.be', 7);
+        $draft = $this->service()->createDraft($campaign, 'intendant', 'tresorier@test.be', 7);
 
+        $this->assertNull($draft->withoutAddressNotice(), 'nobody is left to name');
         $this->assertSame(
             [$this->memberIds['Lucie']],
             array_map(static fn(array $row): ?int => $row['member_id'] ?? null, $this->draft->rows)

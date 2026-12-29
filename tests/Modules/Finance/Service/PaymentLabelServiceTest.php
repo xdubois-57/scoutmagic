@@ -100,6 +100,18 @@ class PaymentLabelServiceTest extends TestCase
         $this->assertSame(2500, $labels[0]->amountCents);
     }
 
+    /** Issue #2185: somebody who has left is still named, not « Membre #28 ». */
+    public function testALabelNamesAMemberWhoHasLeft(): void
+    {
+        $campaign = $this->campaignWith([['Timeo', 4500]]);
+        $this->pdo->exec('UPDATE member_years SET is_active = 0');
+
+        $label = $this->service()->labelsFor($campaign)[0];
+
+        $this->assertStringContainsString('Timeo', $label->memberName);
+        $this->assertStringNotContainsString('Membre #', $label->memberName);
+    }
+
     public function testASettledReceivableProducesNoLabelAtAll(): void
     {
         $campaign = $this->campaignWith([['Lucie', 4500], ['Timeo', 3825]]);

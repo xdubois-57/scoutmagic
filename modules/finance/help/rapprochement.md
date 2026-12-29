@@ -71,9 +71,8 @@ rattache à rien. Catégorisez le débit d'un côté et le crédit de l'autre
 comme un **mouvement interne**, faute de quoi l'unité compte deux fois
 la même recette.
 
-> Les deux signalements restent affichés tant que le virement n'est pas
-> fait **et** les deux comptes réimportés. Entre-temps, ce n'est pas un
-> défaut.
+> Le signalement disparaît quand le relevé importé montre la somme
+> repartie avec la même communication.
 
 ## Montrer le QR à un parent
 

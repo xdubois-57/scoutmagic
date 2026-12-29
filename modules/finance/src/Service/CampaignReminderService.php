@@ -46,8 +46,10 @@ use Modules\MassMail\Api\MassMailDraftInterface;
  * child ({{#Prénom N}}) up to a cap, and the children beyond it were
  * dropped without a word.
  *
- * Who is reminded has not changed: a receivable still due whose child has
- * an address in Desk. Which addresses the mail actually goes to is no
+ * Who is reminded: a receivable still due whose child has an address in
+ * Desk — on their latest record, so a child who has left the unit is still
+ * reminded at the last address known. Whoever has none is named to the
+ * treasurer. Which addresses the mail actually goes to is no
  * longer decided here — that is mass_mail's rule for a member, the same
  * as for any other publipostage line.
  *
@@ -90,13 +92,18 @@ class CampaignReminderService
     }
 
     /**
-     * Creates the draft and returns the composer's URL.
+     * Creates the draft; the answer carries the composer's URL and whoever
+     * owes money but could not be put in it.
      *
      * @throws FinanceException when there is nothing to remind anybody
      *         about, or when the mail-merge module is not there
      */
-    public function createDraft(Campaign $campaign, string $actorRole, string $actorEmail, ?int $actorAccountId): string
-    {
+    public function createDraft(
+        Campaign $campaign,
+        string $actorRole,
+        string $actorEmail,
+        ?int $actorAccountId
+    ): CampaignReminderDraft {
         if ($this->massMailDraft === null) {
             throw new FinanceException("Le module de publipostage n'est pas activé.");
         }
@@ -109,10 +116,11 @@ class CampaignReminderService
             );
         }
 
-        $demands = $this->buildDemands($campaign);
+        ['demands' => $demands, 'without_address' => $withoutAddress] = $this->buildDemands($campaign);
         if ($demands === []) {
-            throw new FinanceException("Aucune créance à rappeler : soit tout est réglé, soit aucune adresse n'est "
-                . "connue.");
+            throw new FinanceException('Aucune créance à rappeler : ' . (
+                CampaignReminderDraft::noticeFor($withoutAddress) ?? 'tout est réglé.'
+            ));
         }
 
         $beneficiary = $account->holderName ?? $account->name;
@@ -155,7 +163,7 @@ class CampaignReminderService
             $rows[$index]['values'] += $emptyValues;
         }
 
-        return $this->massMailDraft->createMergeDraft(
+        $url = $this->massMailDraft->createMergeDraft(
             'Rappel — ' . $campaign->label,
             'Rappel — ' . $campaign->label,
             $columns,
@@ -165,6 +173,8 @@ class CampaignReminderService
             $actorAccountId,
             $this->draftBody()
         );
+
+        return new CampaignReminderDraft($url, $withoutAddress);
     }
 
     /**
@@ -199,20 +209,23 @@ class CampaignReminderService
      * row of the audience, so a family of seven gets seven reminders and
      * none of the seven is left out.
      *
-     * @return list<array{
-     *     member_id: int,
-     *     name: string,
-     *     amount_cents: int,
-     *     communication: string,
-     *     receivable_id: int,
-     *     merge_data: array<string, string>
-     * }>
+     * @return array{
+     *     demands: list<array{
+     *         member_id: int,
+     *         name: string,
+     *         amount_cents: int,
+     *         communication: string,
+     *         receivable_id: int,
+     *         merge_data: array<string, string>
+     *     }>,
+     *     without_address: list<string>
+     * }
      */
     private function buildDemands(Campaign $campaign): array
     {
         $rows = $this->rows->findByCampaignId($campaign->id);
         if ($rows === []) {
-            return [];
+            return ['demands' => [], 'without_address' => []];
         }
 
         $receivablesByRowId = $this->receivables->findBySourceReferenceIds(
@@ -224,14 +237,11 @@ class CampaignReminderService
         // A line whose person was erased (RGPD) has nobody left to remind.
         $rows = array_values(array_filter($rows, static fn(CampaignRow $row): bool => $row->memberId !== null));
         $memberIds = array_map(static fn(CampaignRow $row): int => (int) $row->memberId, $rows);
-        $emails = $this->members->findEmailsByMemberIds($memberIds, $campaign->scoutYearId);
-
-        $names = [];
-        foreach ($this->members->findDirectoryForYear($campaign->scoutYearId) as $entry) {
-            $names[$entry->memberId] = trim($entry->firstName) !== '' ? $entry->firstName : $entry->displayName;
-        }
+        $emails = $this->members->findLatestEmailsByMemberIds($memberIds);
+        $entries = $this->members->findDirectoryEntriesForMembers($memberIds, $campaign->scoutYearId);
 
         $demands = [];
+        $withoutAddress = [];
         foreach ($rows as $row) {
             $receivable = $receivablesByRowId[$row->id] ?? null;
             $settlement = $receivable !== null ? ($settlements[$receivable->id] ?? null) : null;
@@ -244,17 +254,23 @@ class CampaignReminderService
                 continue;
             }
 
-            // The same rule as before about WHO is reminded: a child with
-            // no address in Desk is left out. The address itself is not
-            // passed on — the member_id decides where the mail goes.
-            $email = $emails[$row->memberId] ?? null;
-            if ($email === null || trim($email) === '') {
+            $memberId = (int) $row->memberId;
+            $entry = $entries[$memberId] ?? null;
+            // A child with no address in Desk is left out, and named. The
+            // address itself is not passed on — the member_id decides where
+            // the mail goes.
+            if (filter_var($emails[$memberId] ?? '', FILTER_VALIDATE_EMAIL) === false) {
+                $withoutAddress[$memberId] = $entry !== null
+                    ? trim($entry->firstName . ' ' . $entry->lastName)
+                    : 'Membre #' . $memberId;
                 continue;
             }
 
             $demands[] = [
-                'member_id' => $row->memberId,
-                'name' => $names[$row->memberId] ?? ('Membre #' . $row->memberId),
+                'member_id' => $memberId,
+                'name' => $entry !== null && trim($entry->firstName) !== ''
+                    ? $entry->firstName
+                    : ($entry->displayName ?? ('Membre #' . $memberId)),
                 'amount_cents' => $settlement->amountRemainingCents(),
                 'communication' => $receivable->communication,
                 'receivable_id' => $receivable->id,
@@ -262,7 +278,7 @@ class CampaignReminderService
             ];
         }
 
-        return $demands;
+        return ['demands' => $demands, 'without_address' => array_values($withoutAddress)];
     }
 
     private static function euros(int $cents): string

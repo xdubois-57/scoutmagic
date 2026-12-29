@@ -500,6 +500,122 @@ class ReconciliationServiceTest extends TestCase
         $this->assertSame('+++123/4567/89041+++', $signal['communication']);
     }
 
+    // ── the money left again (issue #2185) ──────────────────────────────
+
+    public function testTheSignalsClearOnBothAccountsOnceTheTransferIsImportedOnBoth(): void
+    {
+        $communication = '+++123/4567/89041+++';
+        $this->receivables->create('finance', 1, $this->otherAccountId, 4500, $communication, null, $this->memberIds['Solo']);
+        $this->credit('Virement ' . $communication, 45.00);
+        $this->assertSame(1, $this->service->pendingCounts($this->accountId, $this->scoutYearId, Role::INTENDANT)['cross_account']);
+
+        $this->movement($this->accountId, '2026-02-20', -45.00, 'Transfert ' . $communication);
+        $this->movement($this->otherAccountId, '2026-02-20', 45.00, 'Transfert ' . $communication);
+
+        $here = $this->build();
+        $this->assertSame([], $here['cross_account']['received_here']);
+        $this->assertSame([], $here['orphans']);
+        $this->assertSame(0, $this->service->pendingCounts($this->accountId, $this->scoutYearId, Role::INTENDANT)['cross_account']);
+        $there = $this->service->build($this->otherAccountId, $this->scoutYearId, Role::INTENDANT);
+        $this->assertSame([], $there['cross_account']['paid_elsewhere']);
+        $this->assertSame([], $there['cross_account']['received_here']);
+    }
+
+    /** The other account stops being asked about as soon as the money has left this one. */
+    public function testAReceivableIsNoLongerReportedPaidElsewhereOnceThatMoneyLeft(): void
+    {
+        $communication = '+++123/4567/89012+++';
+        $this->receivable('Solo', 4500, $communication);
+        $this->movement($this->otherAccountId, '2026-02-18', 45.00, 'Virement ' . $communication);
+        $this->assertCount(1, $this->build()['cross_account']['paid_elsewhere']);
+
+        $this->movement($this->otherAccountId, '2026-02-18', -45.00, 'Transfert ' . $communication);
+
+        $this->assertSame([], $this->build()['cross_account']['paid_elsewhere']);
+    }
+
+    /**
+     * @return iterable<string, array{string, float, string}>
+     */
+    public static function debitsThatAnswerNothing(): iterable
+    {
+        yield 'a partial transfer' => ['2026-02-20', -44.99, 'Transfert +++123/4567/89041+++'];
+        yield 'a debit dated before the payment' => ['2026-02-17', -45.00, 'Transfert +++123/4567/89041+++'];
+        yield 'a debit without the communication' => ['2026-02-20', -45.00, 'Transfert interne'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('debitsThatAnswerNothing')]
+    public function testTheSignalStaysWhenTheDebitDoesNotAnswerIt(string $date, float $amount, string $label): void
+    {
+        $this->receivables->create('finance', 1, $this->otherAccountId, 4500, '+++123/4567/89041+++', null, $this->memberIds['Solo']);
+        $this->movement($this->accountId, '2026-02-18', 45.00, 'Virement +++123/4567/89041+++');
+
+        $this->movement($this->accountId, $date, $amount, $label);
+
+        $this->assertCount(1, $this->build()['cross_account']['received_here']);
+    }
+
+    public function testTheSignalStaysWhenTheReceivableWasPaidAnotherWay(): void
+    {
+        $communication = '+++123/4567/89041+++';
+        $this->receivables->create('finance', 1, $this->otherAccountId, 4500, $communication, null, $this->memberIds['Solo']);
+        $this->credit('Virement ' . $communication, 45.00);
+        $this->movement($this->otherAccountId, '2026-02-19', 45.00, 'En main propre ' . $communication);
+
+        $this->assertCount(1, $this->build()['cross_account']['received_here']);
+    }
+
+    public function testOneDebitAnswersOnlyOneOfTwoPayments(): void
+    {
+        $communication = '+++123/4567/89041+++';
+        $this->receivables->create('finance', 1, $this->otherAccountId, 4500, $communication, null, $this->memberIds['Solo']);
+        $first = $this->movement($this->accountId, '2026-02-18', 45.00, 'Virement ' . $communication);
+        $second = $this->movement($this->accountId, '2026-02-19', 45.00, 'Encore ' . $communication);
+
+        $this->movement($this->accountId, '2026-02-20', -45.00, 'Transfert ' . $communication);
+
+        $left = $this->build()['cross_account']['received_here'];
+        $this->assertSame([$second], array_column($left, 'transaction_id'), "the older one ({$first}) is answered");
+    }
+
+    /** A large debit is kept for the large payment, whatever their order. */
+    public function testEachPaymentTakesTheSmallestDebitThatCoversIt(): void
+    {
+        $communication = '+++123/4567/89041+++';
+        $this->receivables->create('finance', 1, $this->otherAccountId, 4500, $communication, null, $this->memberIds['Solo']);
+        $this->movement($this->accountId, '2026-02-18', 20.00, 'Acompte ' . $communication);
+        $this->movement($this->accountId, '2026-02-19', 50.00, 'Solde ' . $communication);
+        $this->movement($this->accountId, '2026-02-20', -50.00, 'Transfert ' . $communication);
+        $this->movement($this->accountId, '2026-02-21', -20.00, 'Transfert ' . $communication);
+
+        $this->assertSame([], $this->build()['cross_account']['received_here']);
+    }
+
+    public function testADepartedMemberIsStillNamedHere(): void
+    {
+        $this->receivable('Solo', 4500, '+++123/4567/89012+++');
+        $this->pdo->exec('UPDATE member_years SET is_active = 0');
+        $this->movement($this->otherAccountId, '2026-02-18', 45.00, 'Virement +++123/4567/89012+++');
+
+        $this->assertSame('Roskam Timéo', $this->build()['cross_account']['paid_elsewhere'][0]['name']);
+    }
+
+    private function movement(int $accountId, string $date, float $amount, string $label): int
+    {
+        return $this->transactions->create(
+            $accountId,
+            $this->scoutYearId,
+            'REF-' . uniqid('', true),
+            $date,
+            $label,
+            $amount,
+            null,
+            null,
+            'import',
+            null
+        );
+    }
+
     /**
      * The symmetric signal, and the deliberate exception to the account
      * partition: date, amount, account name — and nothing else. Without

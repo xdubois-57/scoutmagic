@@ -128,10 +128,12 @@ class ReconciliationService
 
         $receivables = $this->receivables->findByAccountId($account->id);
         $settlements = $this->allocationService->settlementsFor($receivables);
+        $movements = $this->transactions->findByAccountId($account->id);
         $credits = array_values(array_filter(
-            $this->transactions->findByAccountId($account->id),
+            $movements,
             static fn(Transaction $transaction): bool => $transaction->amount > 0
         ));
+        $passedOn = $this->passedOn($movements);
 
         $allocationsByTransaction = $this->allocations->findByTransactionIds(
             array_map(static fn(Transaction $transaction): int => $transaction->id, $credits)
@@ -142,10 +144,14 @@ class ReconciliationService
             $byCommunication[self::digitsOnly($receivable->communication)] = $receivable;
         }
 
-        $identities = [];
-        foreach ($this->members->findDirectoryForYear($scoutYearId) as $entry) {
-            $identities[$entry->memberId] = $entry;
-        }
+        // Departed members included: a sum owed outlives a departure.
+        $identities = $this->members->findDirectoryEntriesForMembers(
+            array_values(array_filter(array_map(
+                static fn(ExpectedReceivable $receivable): ?int => $receivable->memberId,
+                $receivables
+            ))),
+            $scoutYearId
+        );
         $householdByMemberId = $this->householdIndex($scoutYearId);
 
         // Every receivable of every OTHER account, by communication: what
@@ -225,6 +231,11 @@ class ReconciliationService
             }
 
             if ($elsewhere !== null && !$namesOneHere) {
+                // Money already transferred on is on the wrong account no
+                // longer: nothing left to ask, and nothing else to say.
+                if (isset($passedOn[$credit->id])) {
+                    continue;
+                }
                 $receivedHere[] = [
                     'transaction_id' => $credit->id,
                     'date' => $credit->transactionDate,
@@ -654,8 +665,10 @@ class ReconciliationService
                 if ($other->id === $account->id) {
                     continue;
                 }
-                foreach ($this->transactions->findByAccountId($other->id) as $transaction) {
-                    if ($transaction->amount <= 0) {
+                $movements = $this->transactions->findByAccountId($other->id);
+                $passedOn = $this->passedOn($movements);
+                foreach ($movements as $transaction) {
+                    if ($transaction->amount <= 0 || isset($passedOn[$transaction->id])) {
                         continue;
                     }
                     foreach ($this->communicationsOf($transaction) as $communication) {
@@ -677,6 +690,69 @@ class ReconciliationService
         }
 
         return $paidElsewhere;
+    }
+
+    /**
+     * The credits of one account whose money has since left it under the
+     * same structured communication — the regularising transfer the screen
+     * asks for, or a refund to the payer (issue #2185). A debit answers one
+     * credit only: dated the same day or later, and covering its amount.
+     *
+     * @param Transaction[] $movements every movement of one account
+     * @return array<int, true> by credit transaction id
+     */
+    private function passedOn(array $movements): array
+    {
+        $debitsByCommunication = [];
+        $credits = [];
+        foreach ($movements as $movement) {
+            if ($movement->amount > 0) {
+                $credits[] = $movement;
+                continue;
+            }
+            foreach ($this->communicationsOf($movement) as $communication) {
+                $debitsByCommunication[$communication][] = $movement;
+            }
+        }
+        if ($debitsByCommunication === []) {
+            return [];
+        }
+
+        // Oldest credit first, each taking the smallest debit that covers
+        // it, so that a large debit stays free for a large credit.
+        usort(
+            $credits,
+            static fn(Transaction $a, Transaction $b): int => [$a->transactionDate, $a->id]
+                <=> [$b->transactionDate, $b->id]
+        );
+
+        $passedOn = [];
+        $spent = [];
+        foreach ($credits as $credit) {
+            $answer = null;
+            foreach ($this->communicationsOf($credit) as $communication) {
+                foreach ($debitsByCommunication[$communication] ?? [] as $debit) {
+                    if (
+                        isset($spent[$debit->id])
+                        || $debit->transactionDate < $credit->transactionDate
+                        || -self::toCents($debit->amount) < self::toCents($credit->amount)
+                    ) {
+                        continue;
+                    }
+                    if ($answer === null || [-$debit->amount, $debit->transactionDate]
+                        < [-$answer->amount, $answer->transactionDate]
+                    ) {
+                        $answer = $debit;
+                    }
+                }
+            }
+            if ($answer !== null) {
+                $spent[$answer->id] = true;
+                $passedOn[$credit->id] = true;
+            }
+        }
+
+        return $passedOn;
     }
 
     // ── internals ───────────────────────────────────────────────────────
