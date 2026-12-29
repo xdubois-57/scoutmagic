@@ -36,7 +36,11 @@ final class NotedMovement
          * the AI or a receivable is not yet « what the file says » even when
          * its id is the same.
          */
-        public readonly bool $categoryIsManual = false
+        public readonly bool $categoryIsManual = false,
+        /** What the bank's statement keys it by (`finance_transactions.bank_reference`), or null. */
+        public readonly ?string $bankReference = null,
+        /** Its signed amount in cents, or null when the caller did not read it. */
+        public readonly ?int $amountCents = null
     ) {
     }
 }

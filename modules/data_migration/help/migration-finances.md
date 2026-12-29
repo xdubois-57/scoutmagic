@@ -23,23 +23,25 @@ Déposez le fichier tel que l'ancien site l'exporte (.xlsx), puis cliquez sur «
 
 ## Ce que l'import change
 
-- Une cellule remplie remplace la catégorie ou le commentaire ; une cellule vide les laisse.
+- Une cellule remplie remplace la catégorie ou le commentaire, même choisis ou saisis à la main ; une cellule vide les laisse.
 - La catégorie reprise devient un choix manuel : les règles automatiques ne la changent plus.
 - Aucun courriel n'est envoyé.
 
 ## Les lignes écartées
 
-Chaque ligne cherche le mouvement du même compte, du même montant et de la même date, à trois jours près, puis départage par la contrepartie et la communication. Le bilan donne le numéro de la ligne, sa date, son montant et le motif :
+Quand « Détails » porte la référence de la banque (« REFERENCE BANQUE : … »), la ligne retrouve le seul mouvement du compte qui la porte, quels que soient sa date et son montant. Sinon, elle cherche le mouvement du même compte, du même montant et de la même date, à trois jours près, puis départage par la contrepartie et la communication. Le bilan donne le numéro de la ligne, sa date, son montant et le motif :
 
-- « Aucun mouvement correspondant dans ScoutMagic » : l'extrait n'est peut-être pas importé ; sinon comparez le compte, le montant (avec son signe) et la date à ceux du mouvement ;
-- « Plusieurs mouvements correspondent » ou « Une autre ligne du fichier désigne le même mouvement » : rien n'est appliqué, complétez ce mouvement à la main dans Finances › Mouvements ;
+- « Aucun mouvement de ce compte ne porte cette référence bancaire » : l'extrait BNP n'est peut-être pas importé, ou l'a été en CODA ; la ligne n'est pas cherchée autrement ;
+- « Référence bancaire illisible » : incomplète ou arrondie par un tableur ;
+- « Aucun mouvement correspondant dans ScoutMagic » : comparez le compte, le montant (avec son signe) et la date à ceux du mouvement ;
+- « Plusieurs mouvements correspondent », « Une autre ligne du fichier désigne le même mouvement » ou « … porte la même référence bancaire » : rien n'est appliqué, complétez ce mouvement à la main dans Finances › Mouvements ;
 - « … dont un au libellé arrondi par un tableur » : importez de nouveau l'extrait d'origine de la banque, qui répare le libellé, puis redéposez le fichier ;
 - « … la communication du fichier est arrondie par un tableur » : demandez un export où elle est écrite en entier ;
 - « Mouvement non finalisé sur l'ancien site » : la ligne de séquence 0.
 
 ## Les catégories créées
 
-Une catégorie inconnue est créée sous le nom du fichier, et l'aperçu la nomme ; complétez sa description dans Configuration › Finances › Catégories. Seules les vingt premières du fichier sont créées. Si une catégorie désactivée porte ce nom, réactivez-la, puis redéposez le fichier.
+Une catégorie inconnue est créée sous le nom du fichier ; complétez sa description dans Configuration › Finances › Catégories. Toutes sont créées ; l'aperçu nomme les cinquante premières. Si une catégorie désactivée porte ce nom, réactivez-la, puis redéposez le fichier.
 
 ## Déposer un fichier plus récent
 

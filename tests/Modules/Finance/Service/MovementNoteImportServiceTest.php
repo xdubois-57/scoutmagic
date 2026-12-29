@@ -39,6 +39,7 @@ final class MovementNoteImportServiceTest extends TestCase
     private EncryptionService $encryption;
     private TransactionRepository $transactions;
     private MovementNoteImportService $service;
+    private AccountRepository $accounts;
     private int $accountId;
     private int $yearId;
 
@@ -48,6 +49,7 @@ final class MovementNoteImportServiceTest extends TestCase
         FinanceTestHelper::createTables($this->pdo);
         $this->encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $accounts = new AccountRepository($this->pdo, $this->encryption);
+        $this->accounts = $accounts;
         $this->transactions = new TransactionRepository($this->pdo, $this->encryption);
         $this->accountId = $accounts->create('Compte unité', 'bank', null, self::IBAN, null, 'intendant');
         $this->yearId = FinanceTestHelper::createScoutYear($this->pdo, '2026-2027', '2026-09-01', '2027-08-31');
@@ -80,6 +82,60 @@ final class MovementNoteImportServiceTest extends TestCase
         $this->assertSame('2026-12-04', $found[0]->date);
         $this->assertSame('FR7600000000000000000000099', $found[0]->counterpartyIban);
         $this->assertStringContainsString('DOMICILIATION', $found[0]->bankText);
+    }
+
+    /**
+     * Issue #2222 — the bank reference of a former site's « Détails », read
+     * as the BNP statement import reads it to key the movement: the bank's
+     * last marker, never the payer's, every digit kept; and nothing from
+     * digits a spreadsheet rounded.
+     */
+    public function testTheBankReferenceIsReadAsTheStatementImportReadsIt(): void
+    {
+        $this->assertSame('0026120100000042', $this->service->bankReferenceIn(
+            'VIREMENT COMMUNICATION : REFERENCE BANQUE : 2612010000001 REFERENCE BANQUE : 0026120100000042 DATE VALEUR',
+            ''
+        ));
+        $this->assertSame('2612020000002', $this->service->bankReferenceIn(
+            'COMMUNICATION : REFERENCE BANQUE : 2612010000001 REFERENCE BANQUE : 2612020000002',
+            'REFERENCE BANQUE : 2612010000001'
+        ), 'the payer\'s marker comes first');
+        $this->assertNull($this->service->bankReferenceIn(
+            'COMMUNICATION : REFERENCE BANQUE : 2612010000001',
+            'REFERENCE BANQUE : 2612010000001'
+        ), 'only the payer wrote one');
+        $this->assertNull($this->service->bankReferenceIn('VIREMENT REFERENCE BANQUE : 2,61201E+12', ''));
+        $this->assertNull($this->service->bankReferenceIn('VIREMENT REFERENCE BANQUE : CAMP', ''));
+        $this->assertNull($this->service->bankReferenceIn('PAIEMENT CARTE', ''));
+        $this->assertTrue($this->service->mentionsBankReference('x reference  banque : ?'));
+        $this->assertFalse($this->service->mentionsBankReference('PAIEMENT CARTE'));
+    }
+
+    /**
+     * Every account of the IBAN, an archived one included, any fiscal year,
+     * any date; the reference compared as the string it is.
+     */
+    public function testMovementsAreFoundByTheirBankReferenceAloneOnTheAccountsGiven(): void
+    {
+        $archived = $this->accounts->create('Ancien compte', 'bank', null, self::IBAN, null, 'intendant');
+        $this->accounts->updateStatus($archived, 'archived');
+        $other = $this->accounts->create('Autre compte', 'bank', null, 'BE99000000009999', null, 'intendant');
+        $oldYear = FinanceTestHelper::createScoutYear($this->pdo, '2018-2019', '2018-09-01', '2019-08-31');
+        $old = $this->movement('2019-03-01', -12.34, 'ANCIEN', bankReference: '0042', accountId: $archived, yearId: $oldYear);
+        $recent = $this->movement('2026-12-05', 82.0, 'VIREMENT', bankReference: '2612050000001');
+        $this->movement('2026-12-05', 82.0, 'VIREMENT', bankReference: '42');
+        $this->movement('2026-12-05', 82.0, 'AUTRE', bankReference: '2612050000009', accountId: $other);
+
+        $accounts = $this->service->accountIdsForIban(self::IBAN);
+        $this->assertCount(2, $accounts, 'the archived account keeps its movements');
+        $found = $this->service->movementsWithBankReferences($accounts, ['0042', '2612050000001', '2612050000009']);
+
+        $this->assertSame([$old, $recent], array_map(static fn ($m): int => $m->id, $found));
+        $this->assertSame('0042', $found[0]->bankReference);
+        $this->assertSame(-1234, $found[0]->amountCents);
+        $this->assertSame('2019-03-01', $found[0]->date);
+        $this->assertSame([], $this->service->movementsWithBankReferences($accounts, []));
+        $this->assertSame([], $this->service->movementsWithBankReferences([], ['0042']));
     }
 
     public function testACategoryIsFoundByItsNameWithoutCaseOrAccents(): void
@@ -252,12 +308,15 @@ final class MovementNoteImportServiceTest extends TestCase
         ?string $counterpartyIban = null,
         ?string $comment = null,
         ?string $categorySource = null,
-        ?int $categoryId = null
+        ?int $categoryId = null,
+        ?string $bankReference = null,
+        ?int $accountId = null,
+        ?int $yearId = null
     ): int {
         return $this->transactions->create(
-            $this->accountId,
-            $this->yearId,
-            'REF-' . bin2hex(random_bytes(4)),
+            $accountId ?? $this->accountId,
+            $yearId ?? $this->yearId,
+            $bankReference ?? 'REF-' . bin2hex(random_bytes(4)),
             $date,
             $label,
             $amount,

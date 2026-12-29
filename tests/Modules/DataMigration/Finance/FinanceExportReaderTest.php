@@ -52,6 +52,7 @@ final class FinanceExportReaderTest extends TestCase
             'communication' => '',
             'category' => '',
             'comment' => 'Mouvement non finalisé, il est encore susceptible de changer lors de la prochaine exportation.',
+            'details' => 'PAIEMENT CARTE',
             'unreadable' => null,
         ], $lines[0]);
         $this->assertSame('2026-01393', $lines[1]['sequence']);
@@ -121,6 +122,26 @@ final class FinanceExportReaderTest extends TestCase
         $this->assertSame(1250, $lines[0]['cents']);
         $this->assertSame('Souper', $lines[0]['comment']);
         $this->assertSame('', $lines[0]['category']);
+        $this->assertSame('', $lines[0]['details'], 'no « Détails » column: nothing, and nothing refused');
+    }
+
+    /**
+     * Issue #2222 — « Détails », optional, found by its header with or
+     * without its accent, read as the text it is: the bank reference inside
+     * keeps every digit, its leading zeros included. The reading of the
+     * reference itself is the finance module's (BnpBankReference).
+     */
+    public function testTheDetailsColumnIsReadAsTextWithEveryDigit(): void
+    {
+        $details = 'VIREMENT COMMUNICATION : CAMP REFERENCE BANQUE : 0026120100000042 DATE VALEUR : 05/12/2026';
+        $lines = $this->convert([
+            ['Numéro de compte', 'Date', 'Montant', 'DETAILS', 'Commentaires'],
+            ['BE10000000000101', '2026-12-05', 82, '  ' . $details . ' ', 'Camp'],
+            ['BE10000000000101', '2026-12-06', 82, 123456789012, 'Camp'],
+        ]);
+
+        $this->assertSame($details, $lines[0]['details']);
+        $this->assertSame('', $lines[1]['details'], 'a number is no bank text: no reference is read from it');
     }
 
     /**

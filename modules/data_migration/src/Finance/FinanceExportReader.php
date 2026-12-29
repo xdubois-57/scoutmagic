@@ -56,6 +56,8 @@ final class FinanceExportReader
     public const COLUMN_COMMUNICATION = 'communication';
     public const COLUMN_CATEGORY = 'category';
     public const COLUMN_COMMENT = 'comment';
+    /** What the bank wrote of the movement, its `REFERENCE BANQUE` among it (issue #2222). */
+    public const COLUMN_DETAILS = 'details';
 
     /** The header of each column, folded (TextNormalizerService::fold()), and the names a person reads. */
     private const HEADERS = [
@@ -70,6 +72,7 @@ final class FinanceExportReader
         self::COLUMN_COMMUNICATION => [['communication'], 'Communication'],
         self::COLUMN_CATEGORY => [['categorie'], 'Catégorie'],
         self::COLUMN_COMMENT => [['commentaires', 'commentaire'], 'Commentaires'],
+        self::COLUMN_DETAILS => [['details'], 'Détails'],
     ];
 
     private const REQUIRED = [self::COLUMN_ACCOUNT, self::COLUMN_DATE, self::COLUMN_AMOUNT];
@@ -367,6 +370,9 @@ final class FinanceExportReader
             ),
             'category' => $text(self::COLUMN_CATEGORY),
             'comment' => $text(self::COLUMN_COMMENT),
+            // Read as text, never as a number: the reference's digits are
+            // the bank's, leading zeros included.
+            'details' => is_string($cell(self::COLUMN_DETAILS)) ? trim($cell(self::COLUMN_DETAILS)) : '',
             'unreadable' => null,
         ];
 

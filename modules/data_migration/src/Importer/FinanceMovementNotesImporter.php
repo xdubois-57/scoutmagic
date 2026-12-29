@@ -24,11 +24,17 @@ use Modules\Finance\Api\NotedMovement;
  * The source is the Excel file the former site exports from its finance
  * page, posted in this import's form; FinanceExportReader turns it into one
  * JSON line per movement line in the run's workspace. **It creates no
- * movement** — only a category the file names and ScoutMagic lacks, among
- * the file's first MAX_NAMED_CATEGORIES names: a line finds the movement it is, by account, amount and date, then
- * counterparty and communication, and replaces only its category and its
- * comment. A line that finds none is ignored; a line that finds several is
- * ambiguous and writes nothing.
+ * movement** — only a category the file names and ScoutMagic lacks.
+ *
+ * A line finds the movement it is one of two ways (issue #2222). When its
+ * « Détails » carry the reference BNP Paribas Fortis wrote, by that
+ * reference alone on the accounts of its IBAN — never its date, amount,
+ * counterparty or communication, and never the other way when no movement
+ * carries the reference. Otherwise by account, amount and date, then
+ * counterparty and communication. It then replaces the category and the
+ * comment the file fills, whatever the movement had. A line that finds none
+ * is ignored; a line that finds several, or whose movement another line of
+ * the file also finds, by either way, is ambiguous and writes nothing.
  *
  * Every deposit is a new source (a random installation id), so a later
  * export re-examines every line, and the import's own rule — the movement
@@ -60,7 +66,12 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     /** The reasons that leave a line ambiguous: several movements could be it. */
     private const SEVERAL = [
         self::REASON_SEVERAL, self::REASON_SEVERAL_ROUNDED_MOVEMENT, self::REASON_SEVERAL_ROUNDED_SOURCE,
+        self::REASON_REFERENCE_SEVERAL,
     ];
+    public const REASON_REFERENCE_NO_MATCH = 'Aucun mouvement de ce compte ne porte cette référence bancaire';
+    public const REASON_REFERENCE_SEVERAL = 'Plusieurs mouvements portent cette référence bancaire';
+    public const REASON_REFERENCE_UNREADABLE = 'Référence bancaire illisible dans la colonne « Détails »';
+    public const REASON_SAME_REFERENCE = 'Une autre ligne du fichier porte la même référence bancaire';
     public const REASON_TWIN = 'Ligne identique à une autre ligne du fichier';
     public const REASON_SHARED = 'Une autre ligne du fichier désigne le même mouvement';
     public const REASON_UNKNOWN_CATEGORY_ONLY = 'Catégorie non reprise, pas de commentaire';
@@ -69,21 +80,25 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     public const TAG_CATEGORY = 'category';
     public const TAG_COMMENT = 'comment';
     public const TAG_DATE_SHIFT = 'date-shift';
+    /** Found by the bank reference of its « Détails ». */
+    public const TAG_BANK_REFERENCE = 'bank-reference';
     /** A category ScoutMagic lacks, created when the line is written. */
     public const TAG_NEW_CATEGORY = 'new-category:';
+    /** A category to create past the MAX_SHOWN_CATEGORIES first: created all the same, counted unnamed. */
+    public const TAG_NEW_CATEGORY_OTHER = 'new-category-other';
     /** A category that cannot be created: a disabled one bears its name, or several do. */
     public const TAG_UNKNOWN_CATEGORY = 'unknown-category:';
-    /** A category past the MAX_NAMED_CATEGORIES first names of the file: neither created nor named. */
+    /** Such a category past the MAX_SHOWN_CATEGORIES first: counted unnamed. */
     public const TAG_UNKNOWN_CATEGORY_OTHER = 'unknown-category-other';
 
     /**
-     * How many distinct category names of the file, in file order, can be
-     * created and named in the preview. Each name is a tag, kept with the
-     * run's counts and rewritten at every slice, and each could become a
-     * category: a free-text column must not make thousands of either. A
-     * real unit has a few dozen categories at most.
+     * How many category names ScoutMagic lacks, in file order, the preview
+     * names one by one. Each name is a tag, kept with the run's counts and
+     * rewritten at every slice: a free-text column must not make thousands.
+     * It bounds what is shown, never what is taken — a category past them
+     * is created all the same, and the preview counts its lines (#2222).
      */
-    public const MAX_NAMED_CATEGORIES = 20;
+    public const MAX_SHOWN_CATEGORIES = 50;
 
     /** @var \Closure(string): bool */
     private \Closure $isUploadedFile;
@@ -95,6 +110,25 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
      * @var array<string, array{0: NotedMovement, 1: bool}|string>
      */
     private array $matches = [];
+
+    /**
+     * The lines of the file being read that could claim a movement, for
+     * telling whether two of them claim the same one (issue #2222): those
+     * found by account and amount, by account|cents; the bank references
+     * of those found by reference, by account.
+     *
+     * @var array{byAmount: array<string, list<array<string, mixed>>>, references: array<string, list<string>>}
+     */
+    private array $file = ['byAmount' => [], 'references' => []];
+
+    /**
+     * The movements the file's references designate, by account then id.
+     * Which movement a reference designates does not change when a line is
+     * written, so this outlives the writes $matches does not.
+     *
+     * @var array<string, array<int, true>>
+     */
+    private array $claimed = [];
 
     /**
      * @param (\Closure(string): bool)|null $isUploadedFile whether a path is a
@@ -208,34 +242,29 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
      */
     public function items(ImportSource $source, int $from): iterable
     {
-        $lines = $this->lines($source);
+        $lines = array_map(
+            fn (?array $line): ?array => $line !== null ? $this->withBankReference($line) : null,
+            $this->lines($source)
+        );
         $twins = [];
         /** @var array<string, list<int>> $byAmount account|cents => positions */
         $byAmount = [];
-        /**
-         * The first category names of the lines it writes, folded as the
-         * finance module compares them (« Dons » and « dons » are one
-         * category), each with its first spelling in the file.
-         *
-         * @var array<string, string> $named
-         */
-        $named = [];
-        foreach ($lines as $line) {
-            // A line never written (unreadable, not finalised) creates
-            // nothing: it must not take a name's place either.
-            $name = is_array($line) && self::wouldWrite($line) ? (string) ($line['category'] ?? '') : '';
-            $key = TextNormalizerService::fold($name);
-            if ($key !== '' && !isset($named[$key]) && count($named) < self::MAX_NAMED_CATEGORIES) {
-                $named[$key] = $name;
-            }
-        }
+        $this->file = ['byAmount' => [], 'references' => []];
+        $this->claimed = [];
         foreach ($lines as $position => $line) {
-            if (is_array($line) && self::wouldWrite($line)) {
-                $key = self::twinKey($line);
-                $twins[$key] = ($twins[$key] ?? 0) + 1;
+            if (!is_array($line) || !self::wouldWrite($line)) {
+                continue;
+            }
+            $key = self::twinKey($line);
+            $twins[$key] = ($twins[$key] ?? 0) + 1;
+            if (is_string($line['bankReference'])) {
+                $this->file['references'][(string) $line['account']][] = $line['bankReference'];
+            } else {
                 $byAmount[$line['account'] . '|' . $line['cents']][] = $position;
+                $this->file['byAmount'][$line['account'] . '|' . $line['cents']][] = self::matchable($line);
             }
         }
+        [$labels, $shown] = $this->categoryNames($lines);
 
         foreach ($lines as $position => $line) {
             if ($position < $from) {
@@ -246,9 +275,69 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
                 $line,
                 $twins,
                 self::siblings($position, $lines, $byAmount),
-                $named
+                $labels,
+                $shown
             );
         }
+    }
+
+    /**
+     * The category names of the lines it writes, folded as the finance
+     * module compares them (« Dons » and « dons » are one category), each
+     * with its first spelling in the file; and which of them the preview
+     * names — the first MAX_SHOWN_CATEGORIES ScoutMagic lacks.
+     *
+     * @param array<int, array<string, mixed>|null> $lines
+     * @return array{0: array<string, string>, 1: array<string, true>}
+     */
+    private function categoryNames(array $lines): array
+    {
+        $labels = [];
+        foreach ($lines as $line) {
+            // A line never written (unreadable, not finalised) creates
+            // nothing, and is not named either.
+            $name = is_array($line) && self::wouldWrite($line) ? (string) ($line['category'] ?? '') : '';
+            $key = TextNormalizerService::fold($name);
+            if ($key !== '' && !isset($labels[$key])) {
+                $labels[$key] = $name;
+            }
+        }
+        $shown = [];
+        foreach ($labels as $key => $label) {
+            if (count($shown) >= self::MAX_SHOWN_CATEGORIES) {
+                break;
+            }
+            if ($this->finance()->categoryIdByName($label) === null) {
+                $shown[$key] = true;
+            }
+        }
+
+        return [$labels, $shown];
+    }
+
+    /**
+     * The line with the bank reference its « Détails » carry, read by the
+     * finance module as its statement import reads it — `bankReference`, or
+     * null — and whether they carry one that cannot be read. The text itself
+     * goes no further than this.
+     *
+     * @param array<string, mixed> $line
+     * @return array<string, mixed>
+     */
+    private function withBankReference(array $line): array
+    {
+        $details = is_string($line['details'] ?? null) ? $line['details'] : '';
+        unset($line['details']);
+        $line['bankReference'] = null;
+        $line['bankReferenceUnreadable'] = false;
+        if ($details === '' || ($line['unreadable'] ?? null) !== null) {
+            return $line;
+        }
+        $line['bankReference'] = $this->finance()->bankReferenceIn($details, (string) ($line['communication'] ?? ''));
+        $line['bankReferenceUnreadable'] = $line['bankReference'] === null
+            && $this->finance()->mentionsBankReference($details);
+
+        return $line;
     }
 
     public function inspect(SourceItem $item, ImportContext $context): ItemVerdict
@@ -258,7 +347,9 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         }
         $line = $item->data;
         if (($line['twin'] ?? false) === true) {
-            return ItemVerdict::ambiguous(self::REASON_TWIN);
+            return ItemVerdict::ambiguous(
+                is_string($line['bankReference'] ?? null) ? self::REASON_SAME_REFERENCE : self::REASON_TWIN
+            );
         }
         if (trim((string) ($line['sequence'] ?? '')) === '0') {
             return ItemVerdict::ignored(self::REASON_PENDING);
@@ -268,6 +359,11 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         if ($categoryName === '' && $comment === '') {
             return ItemVerdict::ignored(self::REASON_NOTHING);
         }
+        if (($line['bankReferenceUnreadable'] ?? false) === true) {
+            // Never guessed, and never the other way either: the movement
+            // the reference names may be another than the one it would find.
+            return ItemVerdict::ignored(self::REASON_REFERENCE_UNREADABLE);
+        }
 
         $match = $this->match($line);
         if (is_string($match)) {
@@ -276,28 +372,28 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
                 : ItemVerdict::ignored($match);
         }
         [$movement, $shifted] = $match;
-        foreach ((array) ($line['siblings'] ?? []) as $sibling) {
-            $other = is_array($sibling) ? $this->match($sibling) : null;
-            if (is_array($other) && $other[0]->id === $movement->id) {
-                // Two lines of the file would each write this movement, the
-                // second over the first: neither is applied.
-                return ItemVerdict::ambiguous(self::REASON_SHARED);
-            }
+        if ($this->isClaimedTwice($line, $movement)) {
+            // Two lines of the file would each write this movement, the
+            // second over the first: neither is applied.
+            return ItemVerdict::ambiguous(self::REASON_SHARED);
         }
 
         $tags = $shifted ? [self::TAG_DATE_SHIFT] : [];
+        if (is_string($line['bankReference'] ?? null)) {
+            $tags[] = self::TAG_BANK_REFERENCE;
+        }
         $categoryId = null;
         $createsCategory = false;
         if ($categoryName !== '') {
             $categoryId = $this->finance()->categoryIdByName($categoryName);
             if ($categoryId === null) {
-                $named = ($line['categoryNamed'] ?? false) === true;
+                $shown = ($line['categoryShown'] ?? false) === true;
                 $label = (string) ($line['categoryLabel'] ?? $categoryName);
-                $createsCategory = $named && $this->finance()->canCreateCategory($label);
+                $createsCategory = $this->finance()->canCreateCategory($label);
                 if ($createsCategory) {
-                    $tags[] = self::TAG_NEW_CATEGORY . $label;
+                    $tags[] = $shown ? self::TAG_NEW_CATEGORY . $label : self::TAG_NEW_CATEGORY_OTHER;
                 } else {
-                    $tags[] = $named ? self::TAG_UNKNOWN_CATEGORY . $label : self::TAG_UNKNOWN_CATEGORY_OTHER;
+                    $tags[] = $shown ? self::TAG_UNKNOWN_CATEGORY . $label : self::TAG_UNKNOWN_CATEGORY_OTHER;
                     if ($comment === '') {
                         return ItemVerdict::ignored(self::REASON_UNKNOWN_CATEGORY_ONLY)->tagged(...$tags);
                     }
@@ -334,7 +430,7 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         $categoryId = null;
         if ($categoryName !== '') {
             $categoryId = $this->finance()->categoryIdByName($categoryName);
-            if ($categoryId === null && ($item->data['categoryNamed'] ?? false) === true) {
+            if ($categoryId === null) {
                 // Created by the first line that needs it; the next ones find it.
                 $categoryId = $this->finance()->createCategory(
                     (string) ($item->data['categoryLabel'] ?? $categoryName),
@@ -367,9 +463,20 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         $comments = $summary->tag(self::TAG_COMMENT);
         if ($categories > 0 || $comments > 0) {
             $notes[] = PreviewNote::info(sprintf(
-                'Seront remplacés : %s et %s.',
+                'Seront remplacés : %s et %s. La valeur du fichier remplace celle de ScoutMagic, '
+                . 'même choisie ou saisie à la main ; une cellule vide la laisse intacte.',
                 self::counted($categories, 'catégorie', 'catégories'),
                 self::counted($comments, 'commentaire', 'commentaires')
+            ));
+        }
+
+        $byReference = $summary->tag(self::TAG_BANK_REFERENCE);
+        if ($byReference > 0) {
+            $notes[] = PreviewNote::info(sprintf(
+                '%s retrouvé%s par la référence bancaire de la colonne « Détails », '
+                . 'quels que soient sa date et son montant dans le fichier.',
+                self::counted($byReference, 'ligne', 'lignes'),
+                $byReference > 1 ? 'es' : 'e'
             ));
         }
 
@@ -393,6 +500,13 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
                     self::counted($count, 'ligne', 'lignes')
                 );
             }
+        }
+        $createdOthers = $summary->tag(self::TAG_NEW_CATEGORY_OTHER);
+        if ($createdOthers > 0) {
+            $created[] = sprintf(
+                'et d\'autres, non nommées ici (%s)',
+                self::counted($createdOthers, 'ligne', 'lignes')
+            );
         }
         if ($created !== []) {
             $notes[] = PreviewNote::info(sprintf(
@@ -423,18 +537,16 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         if ($others > 0) {
             $notes[] = PreviewNote::warning(
                 ($others === 1
-                    ? sprintf(
-                        '1 ligne porte une catégorie au-delà des %d premières du fichier : elle n\'est pas créée, '
-                        . 'la catégorie de ce mouvement ne change pas, son commentaire est repris.',
-                        self::MAX_NAMED_CATEGORIES
-                    )
+                    ? '1 ligne porte une autre catégorie que ScoutMagic ne peut pas créer, une désactivée ou '
+                        . 'plusieurs portant son nom : la catégorie de ce mouvement ne change pas, '
+                        . 'son commentaire est repris.'
                     : sprintf(
-                        '%d lignes portent des catégories au-delà des %d premières du fichier : elles ne sont pas '
-                        . 'créées, la catégorie de ces mouvements ne change pas, leur commentaire est repris.',
-                        $others,
-                        self::MAX_NAMED_CATEGORIES
+                        '%d lignes portent d\'autres catégories que ScoutMagic ne peut pas créer, une désactivée '
+                        . 'ou plusieurs portant leur nom : la catégorie de ces mouvements ne change pas, '
+                        . 'leur commentaire est repris.',
+                        $others
                     ))
-                . ' Vérifiez la colonne « Catégorie » du fichier.'
+                . ' Vérifiez-les dans Configuration › Finances › Catégories, puis déposez à nouveau le fichier.'
             );
         }
 
@@ -455,7 +567,8 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
             'Aucun mouvement n\'est créé : seuls la catégorie et le commentaire de mouvements déjà importés '
                 . 'changent.',
             'Une catégorie que ScoutMagic ne connaît pas est créée, sous le nom que le fichier lui donne.',
-            'Une cellule remplie remplace la valeur de ScoutMagic ; une cellule vide la laisse intacte.',
+            'Une cellule remplie remplace la valeur de ScoutMagic, même choisie ou saisie à la main ; '
+                . 'une cellule vide la laisse intacte.',
             'La catégorie reprise compte comme un choix manuel : les règles automatiques ne la changent plus.',
             'Aucun courriel, aucune notification.',
         ];
@@ -472,10 +585,90 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     {
         $key = self::twinKey($line) . '|' . (string) ($line['date'] ?? '');
         if (!array_key_exists($key, $this->matches)) {
-            $this->matches[$key] = $this->resolve($line);
+            $this->matches[$key] = is_string($line['bankReference'] ?? null)
+                ? $this->resolveByReference((string) ($line['account'] ?? ''), $line['bankReference'])
+                : $this->resolve($line);
         }
 
         return $this->matches[$key];
+    }
+
+    /**
+     * The one movement of the accounts of this IBAN keyed by this bank
+     * reference — nothing else of the line is read (issue #2222).
+     *
+     * @return array{0: NotedMovement, 1: bool}|string
+     */
+    private function resolveByReference(string $iban, string $bankReference): array|string
+    {
+        $accounts = $this->finance()->accountIdsForIban($iban);
+        if ($accounts === []) {
+            return self::REASON_ACCOUNT;
+        }
+        $found = $this->finance()->movementsWithBankReferences($accounts, [$bankReference]);
+        if ($found === []) {
+            return self::REASON_REFERENCE_NO_MATCH;
+        }
+
+        return count($found) > 1 ? self::REASON_REFERENCE_SEVERAL : [$found[0], false];
+    }
+
+    /**
+     * Whether another line of the file, by either way, finds this movement
+     * too. A line found by amount and date meets the others found so near
+     * it (its siblings) and every movement the file's references designate;
+     * a line found by reference meets the lines found by amount and date
+     * that could reach its movement: same account and amount, a date at
+     * most DATE_TOLERANCE_DAYS from the movement's. The whole file is read
+     * at every slice, so this holds across slices too.
+     *
+     * @param array<string, mixed> $line
+     */
+    private function isClaimedTwice(array $line, NotedMovement $movement): bool
+    {
+        $account = (string) ($line['account'] ?? '');
+        if (is_string($line['bankReference'] ?? null)) {
+            $day = DateInput::iso($movement->date);
+            foreach ($this->file['byAmount'][$account . '|' . $movement->amountCents] ?? [] as $other) {
+                $otherDay = DateInput::iso((string) ($other['date'] ?? ''));
+                if ($day === null || $otherDay === null
+                    || (int) $day->diff($otherDay)->days > self::DATE_TOLERANCE_DAYS) {
+                    continue;
+                }
+                $found = $this->match($other);
+                if (is_array($found) && $found[0]->id === $movement->id) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        foreach ((array) ($line['siblings'] ?? []) as $sibling) {
+            $other = is_array($sibling) ? $this->match($sibling) : null;
+            if (is_array($other) && $other[0]->id === $movement->id) {
+                return true;
+            }
+        }
+
+        return isset($this->claimedByReferences($account)[$movement->id]);
+    }
+
+    /**
+     * @return array<int, true> the movements the file's references on this account designate
+     */
+    private function claimedByReferences(string $iban): array
+    {
+        if (!isset($this->claimed[$iban])) {
+            $references = $this->file['references'][$iban] ?? [];
+            $accounts = $references !== [] ? $this->finance()->accountIdsForIban($iban) : [];
+            $this->claimed[$iban] = [];
+            foreach ($this->finance()->movementsWithBankReferences($accounts, $references) as $movement) {
+                $this->claimed[$iban][$movement->id] = true;
+            }
+        }
+
+        return $this->claimed[$iban];
     }
 
     /**
@@ -592,6 +785,7 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     private static function wouldWrite(array $line): bool
     {
         return ($line['unreadable'] ?? null) === null
+            && ($line['bankReferenceUnreadable'] ?? false) !== true
             && trim((string) ($line['sequence'] ?? '')) !== '0'
             && ((string) ($line['category'] ?? '') !== '' || (string) ($line['comment'] ?? '') !== '');
     }
@@ -608,7 +802,7 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     private static function siblings(int $position, array $lines, array $byAmount): array
     {
         $line = $lines[$position] ?? null;
-        if (!is_array($line) || !self::wouldWrite($line)) {
+        if (!is_array($line) || !self::wouldWrite($line) || is_string($line['bankReference'] ?? null)) {
             return [];
         }
         // Calendar days, not seconds: across a clock change two dates six
@@ -625,19 +819,40 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
             }
             $otherDay = DateInput::iso((string) $candidate['date']);
             if ($otherDay !== null && (int) $day->diff($otherDay)->days <= 2 * self::DATE_TOLERANCE_DAYS) {
-                $siblings[] = array_intersect_key(
-                    $candidate,
-                    array_flip(['account', 'date', 'cents', 'counterparty', 'communication'])
-                );
+                $siblings[] = self::matchable($candidate);
             }
         }
 
         return $siblings;
     }
 
-    /** @param array<string, mixed> $line */
+    /**
+     * What resolve() reads of a line found by amount and date.
+     *
+     * @param array<string, mixed> $line
+     * @return array<string, mixed>
+     */
+    private static function matchable(array $line): array
+    {
+        return ['bankReference' => null] + array_intersect_key(
+            $line,
+            array_flip(['account', 'date', 'cents', 'counterparty', 'communication'])
+        );
+    }
+
+    /**
+     * Two lines of one key are the same movement twice: by account and
+     * bank reference for a line that has one, by everything resolve()
+     * reads otherwise.
+     *
+     * @param array<string, mixed> $line
+     */
     private static function twinKey(array $line): string
     {
+        if (is_string($line['bankReference'] ?? null)) {
+            return 'reference|' . (string) ($line['account'] ?? '') . '|' . $line['bankReference'];
+        }
+
         return implode('|', [
             (string) ($line['account'] ?? ''),
             (string) ($line['date'] ?? ''),
@@ -651,14 +866,16 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
      * @param array<string, mixed>|null $line
      * @param array<string, int> $twins
      * @param list<array<string, mixed>> $siblings
-     * @param array<string, string> $named folded name => first spelling
+     * @param array<string, string> $labels folded name => first spelling
+     * @param array<string, true> $shown folded names the preview names
      */
     private static function item(
         int $position,
         ?array $line,
         array $twins,
         array $siblings,
-        array $named
+        array $labels,
+        array $shown
     ): SourceItem
     {
         if ($line === null) {
@@ -680,10 +897,10 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
         $line['twin'] = self::wouldWrite($line) && ($twins[self::twinKey($line)] ?? 0) > 1;
         $line['siblings'] = $siblings;
         $folded = TextNormalizerService::fold((string) ($line['category'] ?? ''));
-        $line['categoryNamed'] = isset($named[$folded]);
-        if (isset($named[$folded])) {
+        $line['categoryShown'] = isset($shown[$folded]);
+        if (isset($labels[$folded])) {
             // Every spelling of one category is created, and announced, as the first.
-            $line['categoryLabel'] = $named[$folded];
+            $line['categoryLabel'] = $labels[$folded];
         }
 
         return new SourceItem(self::KIND, $sourceId, $line, $reference);
