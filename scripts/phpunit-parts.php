@@ -21,8 +21,8 @@ declare(strict_types=1);
  *                                     that together they ran each test file
  *                                     of the suite exactly once; then write
  *                                     one JUnit log, and one Clover report.
- *   timings <junit>                   Rewrite tests/phpunit-timings.json
- *                                     from a JUnit log (a run's
+ *   timings <junit> [<out>]           Rewrite tests/phpunit-timings.json
+ *                                     (or <out>) from a JUnit log (a run's
  *                                     phpunit-report.xml artifact).
  *
  * The list of test files is always PHPUnit's own (--list-test-files, read
@@ -59,14 +59,20 @@ function phpunitPartsMain(array $argv): int
             $parts = (int) ($argv[3] ?? 0);
             $out = (string) ($argv[4] ?? '');
             if ($parts < 1 || $part < 1 || $part > $parts || $out === '') {
-                fwrite(STDERR, "Usage: phpunit-parts.php split <part> <parts> <list-out>\n");
+                phpunitPartsError("Usage: phpunit-parts.php split <part> <parts> <list-out>\n");
 
                 return 1;
             }
             $files = phpunitPartsSuiteFiles($root);
             $assigned = phpunitPartsSplit($files, phpunitPartsReadTimings($root), $parts)[$part - 1];
             file_put_contents($out, implode("\n", $assigned) . "\n");
-            printf("PHPUnit part %d/%d: %d of the suite's %d test files.\n", $part, $parts, count($assigned), count($files));
+            printf(
+                "PHPUnit part %d/%d: %d of the suite's %d test files.\n",
+                $part,
+                $parts,
+                count($assigned),
+                count($files)
+            );
 
             return 0;
 
@@ -76,7 +82,7 @@ function phpunitPartsMain(array $argv): int
             $junit = (string) ($argv[4] ?? '');
             $clover = (string) ($argv[5] ?? '');
             if (!is_dir($dir) || $parts < 1 || $junit === '') {
-                fwrite(STDERR, "Usage: phpunit-parts.php merge <dir> <parts> <junit-out> [<clover-out>]\n");
+                phpunitPartsError("Usage: phpunit-parts.php merge <dir> <parts> <junit-out> [<clover-out>]\n");
 
                 return 1;
             }
@@ -85,25 +91,40 @@ function phpunitPartsMain(array $argv): int
 
         case 'timings':
             $junit = (string) ($argv[2] ?? '');
+            $out = (string) ($argv[3] ?? PHPUNIT_PARTS_TIMINGS);
             if (!is_file($junit)) {
-                fwrite(STDERR, "Usage: phpunit-parts.php timings <junit.xml>\n");
+                phpunitPartsError("Usage: phpunit-parts.php timings <junit.xml> [<out>]\n");
 
                 return 1;
             }
             $timings = phpunitPartsTimingsFromJunit((string) file_get_contents($junit), $root);
             file_put_contents(
-                PHPUNIT_PARTS_TIMINGS,
+                $out,
                 json_encode($timings, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n"
             );
-            printf("%d test files timed into %s.\n", count($timings), PHPUNIT_PARTS_TIMINGS);
+            printf("%d test files timed into %s.\n", count($timings), $out);
 
             return 0;
 
         default:
-            fwrite(STDERR, "Usage: phpunit-parts.php split|merge|timings — see this file's header.\n");
+            phpunitPartsError("Usage: phpunit-parts.php split|merge|timings — see this file's header.\n");
 
             return 1;
     }
+}
+
+/**
+ * A refusal, on the error stream — or, under the tests that define
+ * PHPUNIT_PARTS_TEST, on the output they assert.
+ */
+function phpunitPartsError(string $message): void
+{
+    if (defined('PHPUNIT_PARTS_TEST')) {
+        echo $message;
+
+        return;
+    }
+    fwrite(STDERR, $message);
 }
 
 /**
@@ -319,8 +340,18 @@ function phpunitPartsMergeJunit(array $logs): array
     ];
 }
 
-function phpunitPartsMerge(string $root, string $dir, int $parts, string $junitOut, string $cloverOut): int
-{
+/**
+ * @param list<string>|null $suite the suite's test files; PHPUnit's own
+ *                                 list when null, as in CI
+ */
+function phpunitPartsMerge(
+    string $root,
+    string $dir,
+    int $parts,
+    string $junitOut,
+    string $cloverOut,
+    ?array $suite = null
+): int {
     $lists = [];
     $logs = [];
     $coverage = [];
@@ -342,14 +373,14 @@ function phpunitPartsMerge(string $root, string $dir, int $parts, string $junitO
         $coverage[] = "{$dir}/{$part}.cov";
     }
     if ($missing !== []) {
-        fwrite(STDERR, 'ERROR: parts missing from ' . $dir . ': ' . implode(', ', $missing) . "\n");
+        phpunitPartsError('ERROR: parts missing from ' . $dir . ': ' . implode(', ', $missing) . "\n");
 
         return 1;
     }
 
-    $problems = phpunitPartsProblems($lists, phpunitPartsSuiteFiles($root));
+    $problems = phpunitPartsProblems($lists, $suite ?? phpunitPartsSuiteFiles($root));
     if ($problems !== []) {
-        fwrite(STDERR, "ERROR: the parts are not the suite:\n  " . implode("\n  ", $problems) . "\n");
+        phpunitPartsError("ERROR: the parts are not the suite:\n  " . implode("\n  ", $problems) . "\n");
 
         return 1;
     }
@@ -365,7 +396,7 @@ function phpunitPartsMerge(string $root, string $dir, int $parts, string $junitO
         $junitOut
     );
     if ($junit['tests'] === 0) {
-        fwrite(STDERR, "ERROR: the parts ran no test.\n");
+        phpunitPartsError("ERROR: the parts ran no test.\n");
 
         return 1;
     }

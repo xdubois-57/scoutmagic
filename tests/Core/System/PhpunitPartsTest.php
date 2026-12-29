@@ -13,6 +13,35 @@ use PHPUnit\Framework\TestCase;
  */
 final class PhpunitPartsTest extends TestCase
 {
+    private string $dir = '';
+
+    protected function setUp(): void
+    {
+        $this->dir = sys_get_temp_dir() . '/phpunit-parts-' . bin2hex(random_bytes(6));
+        mkdir($this->dir);
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (glob($this->dir . '/*') ?: [] as $file) {
+            unlink($file);
+        }
+        rmdir($this->dir);
+    }
+
+    private function writePart(int $part, string $file, int $tests): void
+    {
+        file_put_contents("{$this->dir}/{$part}.files", $file . "\n\n");
+        file_put_contents("{$this->dir}/{$part}.xml", sprintf(
+            '<?xml version="1.0"?><testsuites><testsuite name="p%d" tests="%d" assertions="%d" errors="0" '
+            . 'failures="0" skipped="0" time="1"><testcase name="t" file="%s" time="1"/></testsuite></testsuites>',
+            $part,
+            $tests,
+            $tests * 2,
+            $file
+        ));
+    }
+
     public static function setUpBeforeClass(): void
     {
         if (!defined('PHPUNIT_PARTS_TEST')) {
@@ -127,7 +156,8 @@ final class PhpunitPartsTest extends TestCase
         $files = phpunitPartsSuiteFiles(dirname(__DIR__, 3));
 
         $this->assertContains('tests/Core/System/PhpunitPartsTest.php', $files);
-        foreach (['tests/Core/', 'tests/Modules/', 'tests/Bootstrap/', 'tests/Security/', 'tests/Integration/', 'tests/Architecture/'] as $suite) {
+        $suites = ['Core', 'Modules', 'Bootstrap', 'Security', 'Integration', 'Architecture'];
+        foreach (array_map(static fn (string $name): string => "tests/{$name}/", $suites) as $suite) {
             $this->assertNotEmpty(
                 array_filter($files, static fn (string $file): bool => str_starts_with($file, $suite)),
                 "no test file of {$suite} is split"
@@ -159,7 +189,8 @@ final class PhpunitPartsTest extends TestCase
         $part = static fn (string $name, int $tests, int $assertions, int $failures): string => <<<XML
             <?xml version="1.0" encoding="UTF-8"?>
             <testsuites>
-              <testsuite name="{$name}" tests="{$tests}" assertions="{$assertions}" errors="0" failures="{$failures}" skipped="1" time="1.5">
+              <testsuite name="{$name}" tests="{$tests}" assertions="{$assertions}" errors="0"
+                failures="{$failures}" skipped="1" time="1.5">
                 <testcase name="x" time="1.5"/>
               </testsuite>
             </testsuites>
@@ -167,7 +198,10 @@ final class PhpunitPartsTest extends TestCase
 
         $merged = phpunitPartsMergeJunit([$part('one', 10, 30, 0), $part('two', 5, 7, 1)]);
 
-        $this->assertSame([15, 37, 1, 0], [$merged['tests'], $merged['assertions'], $merged['failures'], $merged['errors']]);
+        $this->assertSame(
+            [15, 37, 1, 0],
+            [$merged['tests'], $merged['assertions'], $merged['failures'], $merged['errors']]
+        );
         $document = new \DOMDocument();
         $this->assertTrue($document->loadXML($merged['xml']));
         $root = $document->documentElement;
@@ -184,6 +218,123 @@ final class PhpunitPartsTest extends TestCase
         $this->expectException(\RuntimeException::class);
 
         phpunitPartsMergeJunit(['<?xml version="1.0"?><report/>']);
+    }
+
+    public function testTheMergeWritesOneLogWhenThePartsAreTheSuite(): void
+    {
+        $this->writePart(1, 'tests/ATest.php', 3);
+        $this->writePart(2, 'tests/BTest.php', 4);
+
+        $this->expectOutputRegex('/2 parts, 2 test files, 7 tests and 14 assertions/');
+        $status = phpunitPartsMerge(
+            dirname(__DIR__, 3),
+            $this->dir,
+            2,
+            $this->dir . '/merged.xml',
+            '',
+            ['tests/ATest.php', 'tests/BTest.php']
+        );
+
+        $this->assertSame(0, $status);
+        $this->assertStringContainsString('tests="7"', (string) file_get_contents($this->dir . '/merged.xml'));
+    }
+
+    public function testTheMergeRefusesAMissingPartOrAFileNoPartRan(): void
+    {
+        $this->writePart(1, 'tests/ATest.php', 3);
+        $suite = ['tests/ATest.php', 'tests/BTest.php'];
+        $root = dirname(__DIR__, 3);
+
+        $this->expectOutputRegex(
+            '/parts missing from .*: 2\.files, 2\.xml\n'
+            . '.*tests\/BTest\.php ran in no part\n'
+            . '.*parts missing from .*: 1\.cov\n$/s'
+        );
+        $merged = $this->dir . '/merged.xml';
+        $this->assertSame(1, phpunitPartsMerge($root, $this->dir, 2, $merged, '', $suite), 'part 2 is missing');
+        $this->assertSame(1, phpunitPartsMerge($root, $this->dir, 1, $merged, '', $suite), 'BTest ran nowhere');
+        $this->assertSame(
+            1,
+            phpunitPartsMerge($root, $this->dir, 1, $merged, $this->dir . '/clover.xml', ['tests/ATest.php']),
+            'a coverage report is asked for and the part left none'
+        );
+        $this->assertFileDoesNotExist($this->dir . '/merged.xml');
+    }
+
+    public function testTheMergeRefusesPartsThatRanNoTest(): void
+    {
+        $this->writePart(1, 'tests/ATest.php', 0);
+
+        $this->expectOutputRegex('/0 tests and 0 assertions.*\nERROR: the parts ran no test\.\n$/s');
+        $this->assertSame(
+            1,
+            phpunitPartsMerge(dirname(__DIR__, 3), $this->dir, 1, $this->dir . '/merged.xml', '', ['tests/ATest.php'])
+        );
+    }
+
+    /**
+     * @return array<string, array{0: list<string>, 1: string}>
+     */
+    public static function badCommands(): array
+    {
+        $none = 'split|merge|timings — see this file\'s header.';
+        $split = 'split <part> <parts> <list-out>';
+        $merge = 'merge <dir> <parts> <junit-out> [<clover-out>]';
+
+        return [
+            'no command' => [['phpunit-parts.php'], $none],
+            'an unknown command' => [['phpunit-parts.php', 'shuffle'], $none],
+            'a part past the last' => [['phpunit-parts.php', 'split', '5', '4', 'out.files'], $split],
+            'no part at all' => [['phpunit-parts.php', 'split', '0', '4', 'out.files'], $split],
+            'split without a list' => [['phpunit-parts.php', 'split', '1', '4'], $split],
+            'merge without a directory' => [['phpunit-parts.php', 'merge', '/nowhere', '4', 'out.xml'], $merge],
+            'merge without parts' => [['phpunit-parts.php', 'merge', '.', '0', 'out.xml'], $merge],
+            'timings without a log' => [
+                ['phpunit-parts.php', 'timings', '/nowhere.xml'],
+                'timings <junit.xml> [<out>]',
+            ],
+        ];
+    }
+
+    /**
+     * @param list<string> $argv
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('badCommands')]
+    public function testAWrongCommandLineIsRefused(array $argv, string $usage): void
+    {
+        $this->expectOutputString("Usage: phpunit-parts.php {$usage}\n");
+        $cwd = (string) getcwd();
+        try {
+            $this->assertSame(1, phpunitPartsMain($argv));
+        } finally {
+            chdir($cwd);
+        }
+    }
+
+    public function testTheCommandsSplitAndTimeTheSuite(): void
+    {
+        $cwd = (string) getcwd();
+        $junit = $this->dir . '/report.xml';
+        file_put_contents(
+            $junit,
+            '<?xml version="1.0"?><testsuites><testsuite name="s"><testcase name="t" '
+            . 'file="/ci/checkout/tests/Core/ATest.php" time="2.25"/></testsuite></testsuites>'
+        );
+
+        $this->expectOutputRegex('/PHPUnit part 2\/2: \d+ of the suite\'s \d+ test files\.\n1 test files timed/');
+        try {
+            $this->assertSame(0, phpunitPartsMain(['phpunit-parts.php', 'split', '2', '2', $this->dir . '/2.files']));
+            $timings = ['phpunit-parts.php', 'timings', $junit, $this->dir . '/timings.json'];
+            $this->assertSame(0, phpunitPartsMain($timings));
+        } finally {
+            chdir($cwd);
+        }
+
+        $this->assertGreaterThan(100, count(file($this->dir . '/2.files') ?: []));
+        $this->assertSame(
+            ['tests/Core/ATest.php' => 2.3],
+            json_decode((string) file_get_contents($this->dir . '/timings.json'), true)
+        );
     }
 
     /**

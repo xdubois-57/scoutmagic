@@ -32,7 +32,8 @@ final class PhpunitPartsAreCompleteTest extends TestCase
     /** @return list<int> */
     private static function parts(string $job): array
     {
-        self::assertSame(1, preg_match('/\n        part: \[([0-9, ]+)\]\n/', $job, $match), 'no list of parts in the matrix');
+        $matched = preg_match('/\n        part: \[([0-9, ]+)\]\n/', $job, $match);
+        self::assertSame(1, $matched, 'no list of parts in the matrix');
 
         return array_map('intval', explode(',', $match[1]));
     }
@@ -44,7 +45,11 @@ final class PhpunitPartsAreCompleteTest extends TestCase
     {
         return [
             'MySQL 8, with coverage' => ['run' => 'test', 'report' => 'test-report', 'prefix' => 'phpunit-part'],
-            'MariaDB 10.11' => ['run' => 'database-mariadb', 'report' => 'database-mariadb-report', 'prefix' => 'mariadb-part'],
+            'MariaDB 10.11' => [
+                'run' => 'database-mariadb',
+                'report' => 'database-mariadb-report',
+                'prefix' => 'mariadb-part',
+            ],
         ];
     }
 
@@ -59,7 +64,11 @@ final class PhpunitPartsAreCompleteTest extends TestCase
         $this->assertGreaterThan(1, $count);
         $this->assertSame(range(1, $count), $parts, "{$run} does not run the parts 1 to {$count} once each");
         $this->assertStringContainsString("{$run} (\${{ matrix.", $runJob);
-        $this->assertStringContainsString("\${{ matrix.part }}/{$count})", $runJob, "the name of {$run} says another number of parts");
+        $this->assertStringContainsString(
+            "\${{ matrix.part }}/{$count})",
+            $runJob,
+            "the name of {$run} says another number of parts"
+        );
         $this->assertStringContainsString(
             "php scripts/phpunit-parts.php split \"\${PART}\" {$count} \"{$prefix}/\${PART}.files\"",
             $runJob,
@@ -93,8 +102,12 @@ final class PhpunitPartsAreCompleteTest extends TestCase
     {
         $this->assertStringContainsString('os: [ubuntu-24.04, ubuntu-26.04]', self::job('database-mariadb'));
         $this->assertStringContainsString('os: [ubuntu-24.04, ubuntu-26.04]', self::job('database-mariadb-report'));
-        $this->assertStringContainsString('pattern: mariadb-part-${{ matrix.os }}-*', self::job('database-mariadb-report'));
-        $this->assertStringContainsString('name: mariadb-part-${{ matrix.os }}-${{ matrix.part }}', self::job('database-mariadb'));
+        $report = self::job('database-mariadb-report');
+        $this->assertStringContainsString('pattern: mariadb-part-${{ matrix.os }}-*', $report);
+        $this->assertStringContainsString(
+            'name: mariadb-part-${{ matrix.os }}-${{ matrix.part }}',
+            self::job('database-mariadb')
+        );
     }
 
     /**
@@ -107,7 +120,8 @@ final class PhpunitPartsAreCompleteTest extends TestCase
 
         $this->assertStringContainsString("xargs -0 -n 64 -P \"\$(nproc)\" php -l", $static);
         $this->assertStringContainsString('exit 1', $static);
-        $this->assertStringNotContainsString('-exec php -l', (string) file_get_contents(dirname(__DIR__, 2) . '/' . self::WORKFLOW));
+        $workflow = (string) file_get_contents(dirname(__DIR__, 2) . '/' . self::WORKFLOW);
+        $this->assertStringNotContainsString('-exec php -l', $workflow);
         $this->assertStringContainsString('vendor/bin/phpstan analyse --memory-limit=1G', $static);
         $this->assertStringNotContainsString('phpstan', self::job('test'), 'PHPStan is back on the longest path');
     }
