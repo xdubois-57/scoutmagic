@@ -65,15 +65,16 @@ class IndexCommunicationsHandler implements TaskHandlerInterface
 
                     return;
                 }
+                // Before the marker: once it is set nothing comes back here,
+                // so a line that cannot be written keeps the task alive.
+                $this->reportShared($context);
                 try {
                     $context->settings->setInternal(self::DONE_SETTING, date('Y-m-d H:i:s'), 'finance');
                     $next = null;
                 } catch (SettingException) {
                     // The manifest's settings not synchronised yet: again in
                     // an hour, with nothing left to read.
-                    return;
                 }
-                $this->reportShared($context);
             },
             static function () use ($context, &$next): void {
                 /** @var ?int $next */

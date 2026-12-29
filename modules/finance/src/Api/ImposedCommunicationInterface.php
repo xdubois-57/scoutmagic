@@ -19,8 +19,8 @@ interface ImposedCommunicationInterface
      * Whether $typed can be the communication of a new receivable on
      * $accountId, and the bank movements that carry it already.
      *
-     * Every account's movements are listed, with no limit of age: the caller
-     * shows them to a superadmin only. Nothing is written or reserved —
+     * Every account's movements are listed, with no limit of age: no role
+     * is checked here, so the caller must let a superadmin only in. Nothing is written or reserved —
      * ExpectedReceivableInterface::createReceivable() decides.
      */
     public function check(string $typed, int $accountId): ImposedCommunication;
