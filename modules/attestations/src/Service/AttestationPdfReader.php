@@ -117,13 +117,20 @@ class AttestationPdfReader
     private const NAME_LABEL = '/(?<!\p{L})(?:pr[ée])?noms?(?!\p{L})/iu';
 
     /**
-     * A title and a capital (« M. Dupont »), or capitalised words in a row,
-     * particles aside, that no number follows (« Rue Haute 12 »).
+     * A title and a capital (« M. Dupont »), or two capitalised words in a
+     * row, particles aside. Street addresses are taken out first.
      */
     private const NAME_IN_A_SENTENCE = '/(?<!\p{L})(?:'
         . '(?:Mr?|Mme|Mlle|Monsieur|Madame|Mademoiselle)\.?\s+\p{Lu}'
-        . '|\p{Lu}[\p{L}\'’-]+(?:(?:\s+(?:de|du|des|van|von|der|den|le|la))*\s+(?:d[\'’])?\p{Lu}[\p{L}\'’-]+)++'
-        . '(?![\s,]*\d))/u';
+        . '|\p{Lu}[\p{L}\'’-]+(?:\s+(?:de|du|des|van|von|der|den|le|la))*\s+(?:d[\'’])?\p{Lu}[\p{L}\'’-]+)/u';
+
+    /**
+     * A street and its number (« Rue Haute, 12 »), known by the word that
+     * opens it: a number alone proves nothing, « MARTIN Alice 41,00 » is a row
+     * of a table. Neither an amount nor a date is a house number.
+     */
+    private const STREET_ADDRESS = '/(?<!\p{L})(?:rue|avenue|boulevard|chaussée|chemin|allée|drève|quai|clos|square'
+        . '|impasse|sentier|place)\s[^,;:\d]{1,60},?\s*\d{1,4}(?![.,\/]?\d)/iu';
 
     public function __construct(private ?Parser $parser = null)
     {
@@ -395,7 +402,8 @@ class AttestationPdfReader
 
         $isOwn = static fn(?string $field): bool => $field !== null && !isset($boilerplate[mb_strtolower($field)]);
         foreach ($fields as $index => $field) {
-            $named = $isOwn($field) && preg_match(self::NAME_IN_A_SENTENCE, $field) === 1;
+            $words = (string) preg_replace(self::STREET_ADDRESS, ' ; ', $field);
+            $named = $isOwn($field) && preg_match(self::NAME_IN_A_SENTENCE, $words) === 1;
             $labelled = preg_match(self::NAME_LABEL, $field) === 1
                 && ($isOwn($field) || $isOwn($fields[$index + 1] ?? null));
             if ($named || $labelled) {

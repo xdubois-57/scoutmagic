@@ -1045,6 +1045,21 @@ class AttestationPdfReaderTest extends TestCase
             'a second name beside a sentence' => [
                 [$first, ['Cadre II', 'Montant payé pour Sacha Meunier.', 'MARTIN Alice']], LineCheck::SeveralNames, 2,
             ],
+            'a stranger and an amount in one field' => [
+                [$first, ['MARTIN Alice 41,00'], $figures], LineCheck::UnnamedPage, 2,
+            ],
+            'a stranger and a birth date in one field' => [
+                [$first, ['Alice Martin, 12/05/2015'], $figures], LineCheck::UnnamedPage, 2,
+            ],
+            'a stranger behind a street and its number' => [
+                [$first, ['Rue Haute, 12, MARTIN Alice 41'], $figures], LineCheck::UnnamedPage, 2,
+            ],
+            'a stranger behind a street word, and a date' => [
+                [$first, ['Place MARTIN Alice 12/05/2015'], $figures], LineCheck::UnnamedPage, 2,
+            ],
+            'a street named after somebody' => [
+                [$first, ['Avenue Louise Delacroix 12, 1050 Ixelles'], $figures], null, null,
+            ],
             'a word before the name, in one field' => [
                 [$first, $annex, ['Cadre II', 'Bénéficiaire Sacha MEUNIER']], null, null,
             ],
