@@ -18,9 +18,13 @@ use Core\Security\Role;
 use Core\Security\RoleResolver;
 use Core\Service\IntegerInput;
 use Core\Url\ShortUrlService;
+use Modules\Finance\Api\CommunicationAlreadyIssued;
 use Modules\Finance\Api\ExpectedReceivableInterface;
 use Modules\Finance\Api\FinanceException;
 use Modules\Finance\Api\FinanceAccountInterface;
+use Modules\Finance\Api\ImposedCommunicationInterface;
+use Modules\Finance\Api\ImposedCommunicationRefused;
+use Modules\Finance\Api\ImposedReceivable;
 use Modules\Finance\Api\ReceivableStanding;
 use Modules\Finance\Api\SepaQrCodeInterface;
 use Modules\Finance\Api\StructuredCommunicationInterface;
@@ -92,7 +96,10 @@ class ResponseService
          * shows MemberAnswer::UNAVAILABLE_LABEL, and a code kept from
          * before a merge is not recognised.
          */
-        private ?MemberAnswerResolver $memberAnswers = null
+        private ?MemberAnswerResolver $memberAnswers = null,
+        // The communication a family already has, for a response added by
+        // hand (issue #2201). Optional like the rest of finance.
+        private ?ImposedCommunicationInterface $imposedCommunication = null
     ) {
     }
 
@@ -712,21 +719,160 @@ class ResponseService
             throw new NewsException('Vous devez être connecté(e) pour remplir ce formulaire.');
         }
 
-        if ($form->responseLimit === NewsForm::RESPONSE_LIMIT_ONE_PER_MEMBER) {
-            $linked = $this->roleResolver->getLinkedMemberYears((string) $userEmail, $scoutYearId);
-            if ($memberYearId === null || !in_array($memberYearId, $linked, true)) {
-                throw new NewsException('Membre invalide.');
-            }
-        } else {
-            $memberYearId = null;
+        $memberYearId = $this->respondingMember($form, $userEmail, $scoutYearId, $memberYearId);
+        [$normalizedAnswers, $total] = $this->readAnswers($form, $fields, $answers, $userEmail, $scoutYearId);
+        [$responseId, $created] = $this->record(
+            $article,
+            $form,
+            $fields,
+            $userAccountId,
+            $memberYearId,
+            $contactEmail,
+            $normalizedAnswers,
+            $total
+        );
+        $response = $this->responseRepository->findById($responseId);
+        if ($created) {
+            $this->confirm($article, $form, $fields, $response, $total);
         }
 
+        return $response;
+    }
+
+    /**
+     * A response a superadmin enters in the respondent's name (issue
+     * #2201). The rules of submit(), and its lock, with four differences:
+     * the form may be closed; the acting account is not the respondent's;
+     * the communication may be one the family already has; the e-mail leaves
+     * only when asked. The caller has checked who is asking.
+     *
+     * The dialog's token replaces the « same answer within two minutes »
+     * test: two families entered one after the other may well give the same
+     * answers, while a double click or a retry carries the same token and
+     * finds the response already there, without a second e-mail.
+     *
+     * @param FormField[] $fields
+     * @param array<int, string|string[]> $answers field_id => raw answer
+     * @param ?int $userAccountId the respondent's account, on a form that asks for one
+     * @param ?string $userEmail its address
+     * @throws NewsException
+     */
+    public function addManually(
+        Article $article,
+        NewsForm $form,
+        array $fields,
+        ?int $userAccountId,
+        ?string $userEmail,
+        int $scoutYearId,
+        string $contactEmail,
+        array $answers,
+        ?int $memberYearId,
+        ManualResponse $manual
+    ): ManualResponseResult {
+        if ($article->isImported()) {
+            throw new NewsException(ArticleService::IMPORTED_FORM_MESSAGE);
+        }
+        if (preg_match('/^[0-9a-f]{32}$/D', $manual->token) !== 1) {
+            throw new NewsException('Cette fenêtre n\'est plus valable : rechargez la page.');
+        }
+        // Before the answers are judged: the form may have changed since the
+        // response whose acknowledgement was lost. record() looks again,
+        // under the lock, for two requests at once.
+        $recorded = $this->responseRepository->findByManualToken($form->id, $manual->token);
+        if ($recorded !== null) {
+            return new ManualResponseResult($recorded, false);
+        }
+        if ($form->access === NewsForm::ACCESS_IDENTIFIED && $userAccountId === null) {
+            throw new NewsException('Choisissez le compte du répondant.');
+        }
+        if (filter_var($contactEmail, FILTER_VALIDATE_EMAIL) === false) {
+            throw new NewsException('Indiquez une adresse e-mail valide pour le répondant.');
+        }
+
+        $memberYearId = $this->respondingMember($form, $userEmail, $scoutYearId, $memberYearId);
+        [$normalizedAnswers, $total] = $this->readAnswers($form, $fields, $answers, $userEmail, $scoutYearId);
+        if ($manual->communication !== null && !$this->opensReceivable($form, $total)) {
+            throw new CommunicationRefusedException(
+                'Cette réponse n\'a rien à payer : aucune communication ne peut lui être donnée.'
+            );
+        }
+
+        [$responseId, $created] = $this->record(
+            $article,
+            $form,
+            $fields,
+            $userAccountId,
+            $memberYearId,
+            $contactEmail,
+            $normalizedAnswers,
+            $total,
+            $manual
+        );
+        $response = $this->responseRepository->findById($responseId);
+        $left = !$created || !$manual->sendConfirmation
+            || $this->confirm($article, $form, $fields, $response, $total);
+
+        return new ManualResponseResult($response, $created, !$left);
+    }
+
+    /** The member a response is given for, on a form limited to one per member. */
+    private function respondingMember(
+        NewsForm $form,
+        ?string $userEmail,
+        int $scoutYearId,
+        ?int $memberYearId
+    ): ?int {
+        if ($form->responseLimit !== NewsForm::RESPONSE_LIMIT_ONE_PER_MEMBER) {
+            return null;
+        }
+        $linked = $this->roleResolver->getLinkedMemberYears((string) $userEmail, $scoutYearId);
+        if ($memberYearId === null || !in_array($memberYearId, $linked, true)) {
+            throw new NewsException('Membre invalide.');
+        }
+
+        return $memberYearId;
+    }
+
+    /**
+     * @param FormField[] $fields
+     * @param array<int, string|string[]> $answers
+     * @return array{0: array<int, string>, 1: float} the answers as they will be stored, and their total
+     */
+    private function readAnswers(
+        NewsForm $form,
+        array $fields,
+        array $answers,
+        ?string $userEmail,
+        int $scoutYearId
+    ): array {
         $memberOptions = $form->access === NewsForm::ACCESS_IDENTIFIED
             ? $this->resolveMemberOptions($userEmail, $scoutYearId)
             : [];
-        $normalizedAnswers = $this->validateAndNormalizeAnswers($fields, $answers, $memberOptions, null);
-        $total = $this->computeTotalOrRefuse($fields, $normalizedAnswers);
+        $normalized = $this->validateAndNormalizeAnswers($fields, $answers, $memberOptions, null);
 
+        return [$normalized, $this->computeTotalOrRefuse($fields, $normalized)];
+    }
+
+    /**
+     * Writes one response, its receivable and its share of the capacities,
+     * together under the form's lock, then issues its ticket — submit()'s
+     * and addManually()'s one way in.
+     *
+     * @param FormField[] $fields
+     * @param array<int, string> $normalizedAnswers
+     * @return array{0: int, 1: bool} the response's id, and false when it was already recorded
+     */
+    private function record(
+        Article $article,
+        NewsForm $form,
+        array $fields,
+        ?int $userAccountId,
+        ?int $memberYearId,
+        string $contactEmail,
+        array $normalizedAnswers,
+        float $total,
+        ?ManualResponse $manual = null
+    ): array {
         $this->responseRepository->beginTransaction();
         try {
             // The form's row first, and before any plain read (#1507): two
@@ -740,8 +886,23 @@ class ResponseService
             // committed.
             $this->responseRepository->lockForm($form->id);
 
+            // First, as the account's own answer would otherwise refuse the
+            // second click of the dialog that has just recorded it.
+            $already = $manual !== null
+                ? $this->responseRepository->findByManualToken($form->id, $manual->token)
+                : null;
+            if ($already !== null) {
+                $this->responseRepository->commit();
+
+                return [$already->id, false];
+            }
+
             if ($this->hasAlreadyResponded($form, $userAccountId, $memberYearId)) {
-                throw new NewsException('Vous avez déjà répondu à ce formulaire.');
+                throw new NewsException(match (true) {
+                    $manual === null => 'Vous avez déjà répondu à ce formulaire.',
+                    $memberYearId !== null => 'Ce membre a déjà une réponse à ce formulaire.',
+                    default => 'Ce compte a déjà répondu à ce formulaire.',
+                });
             }
 
             // The double submission, which no rule above catches on a form
@@ -753,11 +914,13 @@ class ResponseService
             // a family legitimately answering twice for two children types
             // something different, and a minute later is a new submission
             // whatever they type.
-            $duplicate = $this->findRecentIdenticalResponse($form, $contactEmail, $normalizedAnswers);
+            $duplicate = $manual === null
+                ? $this->findRecentIdenticalResponse($form, $contactEmail, $normalizedAnswers)
+                : null;
             if ($duplicate !== null) {
                 $this->responseRepository->commit();
 
-                return $duplicate;
+                return [$duplicate->id, false];
             }
 
             $held = $this->lockNumberFields($fields);
@@ -777,9 +940,19 @@ class ResponseService
                 }
             }
 
-            [$structuredCommunication, $receivableId] = $this->opensReceivable($form, $total)
-                ? $this->openReceivable($form, $total, $contactEmail, "Votre réponse n'a pas été enregistrée.")
-                : [null, null];
+            [$structuredCommunication, $receivableId] = match (true) {
+                !$this->opensReceivable($form, $total) => [null, null],
+                $manual?->communication !== null
+                    => $this->openImposedReceivable($form, $total, $contactEmail, $manual),
+                default => $this->openReceivable(
+                    $form,
+                    $total,
+                    $contactEmail,
+                    $manual === null
+                        ? "Votre réponse n'a pas été enregistrée."
+                        : "La réponse n'a pas été enregistrée."
+                ),
+            };
 
             $responseId = $this->responseRepository->create(
                 $form->id,
@@ -788,7 +961,8 @@ class ResponseService
                 $contactEmail,
                 $normalizedAnswers,
                 $structuredCommunication,
-                $receivableId
+                $receivableId,
+                $manual?->token
             );
 
             // Kept for EVERY number field, capped or not (issue #1465):
@@ -806,6 +980,19 @@ class ResponseService
                 $this->fieldRepository?->addUsedCapacity(
                     $field->id,
                     self::numericAnswer($field, $normalizedAnswers[$field->id] ?? null)
+                );
+            }
+
+            // With the response or not at all: a retry finds the response
+            // and would never write the line that says who added it.
+            if ($manual !== null) {
+                $this->journalService?->log(
+                    'news',
+                    'form_response_added_manually',
+                    'info',
+                    "Réponse ajoutée à la main pour l'article « {$article->title} »",
+                    ['article_id' => $article->id, 'form_id' => $form->id, 'response_id' => $responseId],
+                    $manual->actorUserAccountId
                 );
             }
 
@@ -835,8 +1022,22 @@ class ResponseService
             }
         }
 
-        $response = $this->responseRepository->findById($responseId);
+        return [$responseId, true];
+    }
 
+    /**
+     * Sends the confirmation of a response just recorded, and notes it.
+     *
+     * @param FormField[] $fields
+     * @return bool false when it could not be handed to the mail
+     */
+    private function confirm(
+        Article $article,
+        NewsForm $form,
+        array $fields,
+        FormResponse $response,
+        float $total
+    ): bool {
         // The response is already committed at this point — a failure to
         // send the confirmation email (e.g. the site's SMTP "from"
         // address isn't configured yet) must never turn into a fatal
@@ -859,7 +1060,7 @@ class ResponseService
                 $response->userAccountId
             );
 
-            return $response;
+            return false;
         }
 
         // What it announced, once it has left (issue #1974): a message the
@@ -879,7 +1080,7 @@ class ResponseService
             }
         }
 
-        return $response;
+        return true;
     }
 
     /**
@@ -1099,6 +1300,49 @@ class ResponseService
             throw new NewsException(
                 'Ce formulaire ne peut pas recevoir de paiement pour le moment : prévenez son responsable. '
                 . $notRecorded,
+                0,
+                $e
+            );
+        }
+    }
+
+    /**
+     * The receivable of a response added by hand under a communication the
+     * family already has, with the bank movements ticked — in the caller's
+     * transaction, all or nothing (issue #2201).
+     *
+     * @return array{0: string, 1: int}
+     */
+    private function openImposedReceivable(
+        NewsForm $form,
+        float $total,
+        string $contactEmail,
+        ManualResponse $manual
+    ): array {
+        if ($this->imposedCommunication === null || $form->financeAccountId === null
+            || $form->financeCategoryId === null || $this->expectedReceivable === null
+        ) {
+            throw new CommunicationRefusedException('Les paiements ne sont pas disponibles sur ce site.');
+        }
+        try {
+            return $this->imposedCommunication->raise(new ImposedReceivable(
+                sourceModule: self::RECEIVABLE_SOURCE,
+                sourceReferenceId: $form->id,
+                accountId: $form->financeAccountId,
+                amountCents: (int) round($total * 100),
+                communication: (string) $manual->communication,
+                label: $contactEmail,
+                categoryId: $form->financeCategoryId,
+                attach: $manual->attach,
+                fingerprint: $manual->fingerprint,
+                actorUserAccountId: $manual->actorUserAccountId
+            ));
+        } catch (CommunicationAlreadyIssued | ImposedCommunicationRefused $e) {
+            throw new CommunicationRefusedException($e->getMessage(), 0, $e);
+        } catch (FinanceException $e) {
+            throw new NewsException(
+                'Ce formulaire ne peut pas recevoir de paiement : vérifiez son compte et sa catégorie dans ses '
+                . "réglages. La réponse n'a pas été enregistrée.",
                 0,
                 $e
             );

@@ -76,6 +76,8 @@ interface PasskeyRegistrationResult {
 }
 
 interface Window {
+    // public/assets/js/search-picker.js — wires pickers inserted after load.
+    ScoutMagicSearchPicker?: { wireAll: (root: ParentNode) => void };
     // public/assets/vendor/chartjs/chart.umd.min.js — present only on the
     // pages that load it.
     Chart?: ChartConstructor;

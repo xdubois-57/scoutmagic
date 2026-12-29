@@ -7,7 +7,7 @@ role_min: intendant
 question: Où voir qui s'est inscrit à notre activité ?
 question: Comment exporter les inscriptions reçues en Excel ?
 paths: /news/*/form/responses
-related: publier-une-actualite, modifier-une-reponse, suivi-apres-un-evenement, publipostage
+related: publier-une-actualite, modifier-une-reponse, ajouter-une-reponse, suivi-apres-un-evenement, publipostage
 ---
 
 Cette page rassemble les réponses reçues au formulaire d'un article :

@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Core\Security;
 
+use Core\Service\TextNormalizerService;
+
 use Core\Service\DateInput;
 
 class UserAccountRepository
@@ -326,6 +328,45 @@ class UserAccountRepository
         }
 
         return $accounts;
+    }
+
+    /**
+     * The active accounts whose name or address contains $query, accents
+     * and case aside — for a superadmin who picks somebody's account (issue
+     * #2201). Every column searched is encrypted, so all of them are read
+     * and decrypted here: a unit's few hundred accounts, on a typed search.
+     *
+     * @return list<UserAccount> by name, at most $limit
+     */
+    public function searchActive(string $query, int $limit): array
+    {
+        // placeKey(), not fold(): fold() keeps a-z only, and a name written
+        // in another alphabet would never be found.
+        $needle = TextNormalizerService::placeKey($query);
+        if ($needle === '') {
+            return [];
+        }
+        $stmt = $this->pdo->prepare('SELECT * FROM user_accounts WHERE is_active = 1');
+        $stmt->execute();
+
+        $found = [];
+        while (($row = $stmt->fetch(\PDO::FETCH_ASSOC)) !== false) {
+            $account = $this->hydrate(
+                $row,
+                $this->encryption->decrypt($row['email_encrypted'], 'user_accounts.email')
+            );
+            $name = $account->firstName . ' ' . $account->lastName . ' ' . $account->firstName;
+            if (str_contains(TextNormalizerService::placeKey($name . ' ' . $account->email), $needle)) {
+                $found[] = $account;
+            }
+        }
+        $order = static fn (UserAccount $account): array => [
+            TextNormalizerService::placeKey($account->lastName . ' ' . $account->firstName),
+            $account->email,
+        ];
+        usort($found, static fn (UserAccount $a, UserAccount $b): int => $order($a) <=> $order($b));
+
+        return array_slice($found, 0, $limit);
     }
 
     /**

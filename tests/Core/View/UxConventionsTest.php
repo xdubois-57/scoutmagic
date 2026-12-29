@@ -748,6 +748,10 @@ final class UxConventionsTest extends TestCase
         // dialog just before the confirmation — JSON, no page.
         '/mass-mail/{id}/recipient-count',
         '/news/{id}/form/responses/export',
+        // « Ajouter une réponse » (issue #2201): the dialog's HTML fragment and
+        // the JSON of its account search.
+        '/news/{id}/form/responses/manual/fields',
+        '/news/{id}/form/responses/manual/accounts',
         '/news/{id}/poster',
         // The PNG of one ticket's QR, fetched by a mail client — the twin
         // of /finance/qr/{id}/{token} above, and the only public route

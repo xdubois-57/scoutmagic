@@ -76,6 +76,11 @@
             Chef d'Unité : peut toujours modifier. Répondant identifié : peut modifier tant que le formulaire est ouvert.
         </p>
         <div class="d-flex flex-column flex-sm-row flex-sm-wrap gap-2 text-nowrap">
+            {% if can_add_manually %}
+                <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#manual-response">
+                    <i class="bi bi-plus-lg" aria-hidden="true"></i> Ajouter une réponse
+                </button>
+            {% endif %}
             <a href="/news/{{ article.id }}/form/responses/export{{ filter == 'all' ? '' : '?filter=' ~ filter }}" class="btn btn-sm btn-outline-primary">
                 <i class="bi bi-file-earmark-spreadsheet" aria-hidden="true"></i> Exporter ({{ filtered_count }})
             </a>
@@ -105,6 +110,27 @@
             {% endif %}
         </div>
     </div>
+
+    {% if can_add_manually %}
+        {% embed 'partials/modal.html.twig' with {
+            id: 'manual-response',
+            title: 'Ajouter une réponse',
+            size: 'lg',
+            scrollable: true,
+            static_backdrop: true,
+            article_id: article.id,
+        } only %}
+            {% block body %}
+                <p class="small text-body-secondary">Encodée au nom d'un répondant : les mêmes champs, contrôles et calculs qu'une réponse en ligne.</p>
+                <div class="alert alert-danger" role="alert" data-manual-error hidden></div>
+                <form id="manual-response-form" data-manual-response="/news/{{ article_id }}/form/responses/manual"></form>
+            {% endblock %}
+            {% block footer %}
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annuler</button>
+                <button type="submit" form="manual-response-form" class="btn btn-primary" data-manual-save disabled>Enregistrer la réponse</button>
+            {% endblock %}
+        {% endembed %}
+    {% endif %}
 
     {% if mail_draft_available and mail_draft_asks_audience %}
         {# `only` cuts the outer context off, so everything the dialog
@@ -203,6 +229,9 @@
                         <tr>
                             <td>
                                 {{ row.response.contactEmail }}
+                                {% if row.response.addedManually %}
+                                    <div>{% include 'partials/status_badge.html.twig' with { status: 'neutral', label: 'Ajoutée à la main' } only %}</div>
+                                {% endif %}
                                 {# Marked by the reprise of issue #1525; saving the response clears it. #}
                                 {% if row.response.hasInvalidQuantity %}
                                     <div>{% include 'partials/status_badge.html.twig' with { status: 'pending', label: 'Quantité à vérifier' } only %}</div>
@@ -249,6 +278,9 @@
                         <div class="d-flex justify-content-between align-items-start gap-2">
                             <span class="fw-bold">{{ row.response.contactEmail }}</span>
                             <span class="d-flex flex-wrap justify-content-end gap-1">
+                                {% if row.response.addedManually %}
+                                    {% include 'partials/status_badge.html.twig' with { status: 'neutral', label: 'Ajoutée à la main' } only %}
+                                {% endif %}
                                 {% if row.response.hasInvalidQuantity %}
                                     {% include 'partials/status_badge.html.twig' with { status: 'pending', label: 'Quantité à vérifier' } only %}
                                 {% endif %}
@@ -294,4 +326,11 @@
             centered: true,
         } only %}
     </div>
+{% endblock %}
+
+{% block scripts %}
+    {% if can_add_manually %}
+        <script src="{{ asset('/assets/js/search-picker.js') }}" defer></script>
+        <script src="{{ asset('/assets/js/news-manual-response.js') }}" defer></script>
+    {% endif %}
 {% endblock %}

@@ -520,7 +520,7 @@ article. Source : le staff ; les répondants.
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
 | `news_articles`, `news_forms`, `news_form_fields` | A (auteur, **nullable depuis l'IT-03**, sans cascade, `modules/news/schema.sql`) ; texte ; adresse de synthèse d'un formulaire (`news_forms.digest_email`, en clair) | **non appliquée** | auteur → NULL par le fournisseur, l'article ne montre plus d'auteur ; adresse de synthèse retirée si c'est celle du sujet ; texte non recherchable |
-| `news_form_responses`, `news_form_response_values` | C, M, T · adresse de contact chiffrée + index, réponses chiffrées, billet, passage à l'entrée | avec l'article (cascade) | supprimées par compte, par `member_year_id` (toutes les fiches, absorbées comprises) et par index, capacité des champs plafonnés recomptée ; une réponse liée à une créance : la créance chez finance n'est pas touchée par `news` |
+| `news_form_responses`, `news_form_response_values` | C, M, T · adresse de contact chiffrée + index, réponses chiffrées, billet, passage à l'entrée, jeton d'un ajout à la main | avec l'article (cascade) | supprimées par compte, par `member_year_id` (toutes les fiches, absorbées comprises) et par index, capacité des champs plafonnés recomptée ; une réponse liée à une créance : la créance chez finance n'est pas touchée par `news` |
 
 ### official_documents
 

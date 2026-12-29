@@ -268,6 +268,12 @@ CREATE TABLE IF NOT EXISTS news_form_responses (
     -- response, which the current validation guarantees is clean. A date
     -- rather than a flag only so a reader can tell when it was found.
     invalid_quantity_flagged_at DATETIME NULL,
+    -- The single-use token of the dialog a superadmin added this response
+    -- from (issue #2201), NULL for a response sent through the form. It is
+    -- both what marks it « Ajoutée à la main » and, being unique, what
+    -- makes a double click or a retry find the response already recorded.
+    -- Whoever added it is in the journal.
+    manual_token CHAR(32) NULL,
     -- The amount (in cents) the last confirmation e-mail announced, and
     -- when it left (issue #1914): an edit that moves the amount due sends
     -- a new one, and without these an account could make the site mail an
@@ -282,6 +288,7 @@ CREATE TABLE IF NOT EXISTS news_form_responses (
     INDEX idx_news_response_form (form_id),
     INDEX idx_news_response_blind (form_id, contact_email_blind_index),
     UNIQUE INDEX idx_news_response_ticket (ticket_reference),
+    UNIQUE INDEX idx_news_response_manual_token (manual_token),
     -- The sister lookup of the one above, and it had no index at all:
     -- Repository\FormResponseRepository::findByStructuredCommunication()
     -- filters on this column when a scan turns out to be an EPC transfer

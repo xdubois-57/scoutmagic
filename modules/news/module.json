@@ -2,7 +2,7 @@
   "id": "news",
   "name": "Actualités",
   "description": "Articles publics, avec formulaire d'inscription et paiement.",
-  "version": "1.12.1",
+  "version": "1.13.0",
   "privacy": {
     "declarations": "Modules\\News\\Privacy\\NewsProcessingDeclarations",
     "data_provider": "Modules\\News\\Privacy\\NewsPersonalDataProvider"
@@ -356,6 +356,42 @@
       "action": "createMailDraft",
       "menu": "espace_chefs",
       "role_min": "chief",
+      "label": ""
+    },
+    {
+      "path": "/news/{id}/form/responses/manual/fields",
+      "method": "GET",
+      "controller": "Modules\\News\\Controller\\ManualResponseController",
+      "action": "fields",
+      "menu": "espace_chefs",
+      "role_min": "superadmin",
+      "label": ""
+    },
+    {
+      "path": "/news/{id}/form/responses/manual/accounts",
+      "method": "GET",
+      "controller": "Modules\\News\\Controller\\ManualResponseController",
+      "action": "searchAccounts",
+      "menu": "espace_chefs",
+      "role_min": "superadmin",
+      "label": ""
+    },
+    {
+      "path": "/news/{id}/form/responses/manual/communication",
+      "method": "POST",
+      "controller": "Modules\\News\\Controller\\ManualResponseController",
+      "action": "checkCommunication",
+      "menu": "espace_chefs",
+      "role_min": "superadmin",
+      "label": ""
+    },
+    {
+      "path": "/news/{id}/form/responses/manual",
+      "method": "POST",
+      "controller": "Modules\\News\\Controller\\ManualResponseController",
+      "action": "create",
+      "menu": "espace_chefs",
+      "role_min": "superadmin",
       "label": ""
     },
     {

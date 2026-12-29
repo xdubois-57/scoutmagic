@@ -1240,6 +1240,26 @@ class NewsIntegrationTest extends TestCase
         $this->assertStringContainsString('parent@test.com', $response->getBody());
     }
 
+    /** Issue #2201: the button is the superadmin's alone; the mark is everybody's. */
+    public function testAddingAResponseByHandIsOfferedToASuperadminOnly(): void
+    {
+        $articleId = $this->articleWithOneResponse();
+        $form = $this->formRepository->findByArticleId($articleId);
+        $this->assertNotNull($form);
+        $this->responseRepository->create($form->id, null, null, 'autre@test.com', [], null, null, str_repeat('a', 32));
+        $request = new Request('GET', '/news/' . $articleId . '/form/responses', [], [], [], []);
+
+        foreach (['chief' => false, 'admin' => false, 'superadmin' => true] as $role => $offered) {
+            AuthSession::login($this->chiefAccountId, 'chief@test.com', $role);
+            $body = $this->formController->responses($request, ['id' => (string) $articleId])->getBody();
+
+            $this->assertSame($offered, str_contains($body, 'Ajouter une réponse'), $role);
+            $this->assertSame($offered, str_contains($body, 'news-manual-response.js'), $role);
+            // Once in the table, once in the phone's cards.
+            $this->assertSame(2, substr_count($body, 'Ajoutée à la main'), $role);
+        }
+    }
+
     public function testResponsesPageRejectsRoleBelowResponseRoleMin(): void
     {
         AuthSession::login($this->chiefAccountId, 'chief@test.com', 'identified');

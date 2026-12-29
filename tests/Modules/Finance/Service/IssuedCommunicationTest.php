@@ -13,6 +13,8 @@ use Modules\Finance\Api\CarryingMovement;
 use Modules\Finance\Api\CommunicationAlreadyIssued;
 use Modules\Finance\Api\FinanceException;
 use Modules\Finance\Api\ImposedCommunication;
+use Modules\Finance\Api\ImposedCommunicationRefused;
+use Modules\Finance\Api\ImposedReceivable;
 use Modules\Finance\Service\StructuredCommunicationService;
 use Modules\Finance\Repository\Account;
 use Modules\Finance\Repository\AccountRepository;
@@ -343,6 +345,179 @@ final class IssuedCommunicationTest extends TestCase
         $this->assertFalse($this->imposed()->check(self::COMMUNICATION, $this->accountId)->historyComplete);
     }
 
+    // --- raising a receivable under it, with the movements chosen ---
+
+    public function testAnOldTransferTickedPaysTheReceivableWhateverItsAge(): void
+    {
+        $old = $this->movement($this->accountId, 25.0, 'x', null, null, self::COMMUNICATION, '2024-03-01');
+
+        [$communication, $id] = $this->choose([$old]);
+
+        $this->assertSame(self::COMMUNICATION, $communication);
+        $this->assertSame([[$old, 2500, 'manual']], $this->allocationsOf($id));
+        $this->assertSame('paid', $this->service->getReceivableStatus($id)['status']);
+    }
+
+    public function testSeveralTransfersAreAttachedUpToWhatIsDueAndTheRestIsATropPercu(): void
+    {
+        $first = $this->movement($this->accountId, 10.0, 'x', null, null, self::COMMUNICATION, '2024-03-01');
+        $second = $this->movement($this->accountId, 40.0, 'x', null, null, self::COMMUNICATION, '2024-04-01');
+
+        [, $id] = $this->choose([$first, $second]);
+
+        $this->assertSame([[$first, 1000, 'manual'], [$second, 1500, 'manual']], $this->allocationsOf($id));
+        $receivable = $this->receivables->findById($id);
+        $this->assertNotNull($receivable);
+        $settlement = FinanceTestHelper::allocationService($this->pdo, $this->encryption, $this->receivables)
+            ->settlementsFor([$receivable])[$id];
+        $this->assertSame(2500, $settlement->amountOverpaidCents);
+    }
+
+    /** Paid twice on the old site: the second transfer is not lost from sight. */
+    public function testAnOldTransferTickedWithNothingLeftToPayIsStillATropPercu(): void
+    {
+        $first = $this->movement($this->accountId, 25.0, 'x', null, null, self::COMMUNICATION, '2024-03-01');
+        $second = $this->movement($this->accountId, 40.0, 'x', null, null, self::COMMUNICATION, '2024-04-01');
+
+        [, $id] = $this->choose([$first, $second]);
+
+        $this->assertSame([[$first, 2499, 'manual'], [$second, 1, 'manual']], $this->allocationsOf($id));
+        $receivable = $this->receivables->findById($id);
+        $this->assertNotNull($receivable);
+        $settlement = FinanceTestHelper::allocationService($this->pdo, $this->encryption, $this->receivables)
+            ->settlementsFor([$receivable])[$id];
+        $this->assertSame(2500, $settlement->amountAllocatedCents);
+        $this->assertSame(4000, $settlement->amountOverpaidCents);
+    }
+
+    public function testAPartialPaymentLeavesTheRestDue(): void
+    {
+        $paid = $this->movement($this->accountId, 10.0, 'x', null, null, self::COMMUNICATION, '2024-03-01');
+
+        [, $id] = $this->choose([$paid]);
+
+        $status = $this->service->getReceivableStatus($id);
+        $this->assertSame(1000, $status['amount_received']);
+        $this->assertSame('partial', $status['status']);
+    }
+
+    /** Recent enough for the pass to have attached it by itself. */
+    public function testARecentTransferLeftUntickedIsNeverAttachedByThePass(): void
+    {
+        $recent = $this->movement($this->accountId, 25.0, 'x', null, null, self::COMMUNICATION, date('Y-m-d'));
+
+        [, $id] = $this->choose([]);
+        FinanceTestHelper::allocationService($this->pdo, $this->encryption, $this->receivables)
+            ->reconcileAccount($this->accountId);
+
+        $this->assertSame([[$recent, 0, 'manual']], $this->allocationsOf($id));
+        $this->assertSame(0, $this->service->getReceivableStatus($id)['amount_received']);
+    }
+
+    public function testALaterTransferIsAttachedByThePassAsAnyOther(): void
+    {
+        [, $id] = $this->choose([]);
+        $later = $this->movement($this->accountId, 25.0, 'x', null, null, self::COMMUNICATION, date('Y-m-d'));
+
+        FinanceTestHelper::allocationService($this->pdo, $this->encryption, $this->receivables)
+            ->reconcileAccount($this->accountId);
+
+        $this->assertSame([[$later, 2500, 'auto']], $this->allocationsOf($id));
+    }
+
+    public function testAMovementThatCannotPayIsRefusedAndNothingIsWritten(): void
+    {
+        $debit = $this->movement($this->accountId, -25.0, 'x', null, null, self::COMMUNICATION);
+        $elsewhere = $this->movement($this->otherAccountId, 25.0, 'x', null, null, self::COMMUNICATION);
+
+        foreach ([$debit, $elsewhere] as $movement) {
+            try {
+                $this->choose([$movement]);
+                $this->fail('A movement that cannot pay was attached.');
+            } catch (ImposedCommunicationRefused) {
+                $this->assertSame(0, $this->rowsIn('finance_expected_receivables'));
+                $this->assertFalse($this->receivables->communicationExists(self::COMMUNICATION));
+            }
+        }
+    }
+
+    public function testAMovementArrivedSinceTheCheckRefusesTheChoice(): void
+    {
+        $fingerprint = $this->imposed()->check(self::COMMUNICATION, $this->accountId)->fingerprint();
+        $this->movement($this->accountId, 25.0, 'x', null, null, self::COMMUNICATION);
+
+        try {
+            $this->choose([], $fingerprint);
+            $this->fail('A list that had changed was accepted.');
+        } catch (ImposedCommunicationRefused $e) {
+            $this->assertStringContainsString('ont changé depuis la vérification', $e->getMessage());
+            $this->assertSame(0, $this->rowsIn('finance_expected_receivables'));
+        }
+    }
+
+    public function testACommunicationGivenSinceTheCheckIsSaidTakenRatherThanChanged(): void
+    {
+        $this->movement($this->accountId, 25.0, 'x', null, null, self::COMMUNICATION);
+        $fingerprint = $this->imposed()->check(self::COMMUNICATION, $this->accountId)->fingerprint();
+        $this->raise('rental', $this->otherAccountId, self::COMMUNICATION);
+
+        $this->expectException(CommunicationAlreadyIssued::class);
+        $this->choose([], $fingerprint);
+    }
+
+    public function testAnInvalidCommunicationRaisesNothing(): void
+    {
+        $this->expectException(ImposedCommunicationRefused::class);
+        $this->choose([], '', '+++123/4567/89003+++');
+    }
+
+    /** The caller's transaction is the one that counts. */
+    public function testWhatTheCallerRollsBackLeavesNothing(): void
+    {
+        $paid = $this->movement($this->accountId, 25.0, 'x', null, null, self::COMMUNICATION);
+
+        $this->pdo->beginTransaction();
+        $this->choose([$paid]);
+        $this->pdo->rollBack();
+
+        $this->assertSame(0, $this->rowsIn('finance_expected_receivables'));
+        $this->assertSame(0, $this->rowsIn('finance_receivable_allocations'));
+        $this->assertFalse($this->receivables->communicationExists(self::COMMUNICATION));
+    }
+
+    /**
+     * @param list<int> $attach
+     * @return array{0: string, 1: int}
+     */
+    private function choose(array $attach, ?string $fingerprint = null, string $typed = '123 4567 89002'): array
+    {
+        return $this->imposed()->raise(new ImposedReceivable(
+            'news',
+            1,
+            $this->accountId,
+            2500,
+            $typed,
+            null,
+            $this->categoryId,
+            $attach,
+            $fingerprint ?? $this->imposed()->check($typed, $this->accountId)->fingerprint(),
+            null
+        ));
+    }
+
+    /** @return list<array{0: int, 1: int, 2: string}> */
+    private function allocationsOf(int $receivableId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT transaction_id, amount_cents, source
+            FROM finance_receivable_allocations WHERE receivable_id = ? ORDER BY transaction_id');
+        $stmt->execute([$receivableId]);
+
+        return array_map(
+            static fn (array $row): array => [(int) $row[0], (int) $row[1], (string) $row[2]],
+            $stmt->fetchAll(\PDO::FETCH_NUM)
+        );
+    }
+
     /** The last movement indexed between the two reads: missing from the list, so the list is not complete. */
     public function testAHistoryIndexedDuringTheCheckIsNotSaidToBeComplete(): void
     {
@@ -369,7 +544,8 @@ final class IssuedCommunicationTest extends TestCase
             $this->receivables,
             $this->transactions,
             new AccountRepository($this->pdo, $this->encryption),
-            FinanceTestHelper::allocationService($this->pdo, $this->encryption, $this->receivables)
+            FinanceTestHelper::allocationService($this->pdo, $this->encryption, $this->receivables),
+            $this->service
         );
     }
 
@@ -393,13 +569,14 @@ final class IssuedCommunicationTest extends TestCase
         string $label,
         ?string $comment = null,
         ?string $details = null,
-        ?string $structured = null
+        ?string $structured = null,
+        string $date = '2026-10-01'
     ): int {
         return $this->transactions->create(
             $accountId,
             $this->yearId,
             uniqid('ref-', true),
-            '2026-10-01',
+            $date,
             $label,
             $amount,
             null,
