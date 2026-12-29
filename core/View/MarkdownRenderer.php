@@ -302,11 +302,12 @@ final class MarkdownRenderer
             return null;
         }
 
-        $classes = array_map(static fn (string $rule): string => match (true) {
+        $alignment = static fn (string $rule): string => match (true) {
             str_starts_with($rule, ':') && str_ends_with($rule, ':') => ' class="text-center"',
             str_ends_with($rule, ':') => ' class="text-end"',
             default => '',
-        }, $rules);
+        };
+        $classes = array_map($alignment, $rules);
 
         $row = static function (array $cells, string $open, string $close) use (
             $classes,
