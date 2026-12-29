@@ -113,6 +113,30 @@ final class IndexCommunicationsHandlerTest extends TestCase
         $this->assertStringContainsString("[[{$first},{$second}]]", str_replace(' ', '', $entry[0]));
     }
 
+    /** The marker ends the task for good: never before the warning is written. */
+    public function testAWarningThatCannotBeWrittenIsTriedAgain(): void
+    {
+        $this->declareSetting();
+        $this->olderReceivable(1, self::COMMUNICATION, '2024-03-01 10:00:00');
+        $this->olderReceivable(2, self::COMMUNICATION, '2025-03-01 10:00:00');
+        $this->pdo->exec('ALTER TABLE event_log RENAME TO event_log_away');
+
+        try {
+            $this->handle();
+            $this->fail('The journal was written.');
+        } catch (\PDOException) {
+            $this->assertSame('', $this->done());
+            $this->assertSame(1, $this->pending());
+        } finally {
+            $this->pdo->exec('ALTER TABLE event_log_away RENAME TO event_log');
+        }
+
+        $this->handle();
+
+        $this->assertCount(1, $this->journal('communications_shared'));
+        $this->assertNotSame('', $this->done());
+    }
+
     public function testEverySharedCommunicationIsNamed(): void
     {
         $this->declareSetting();
