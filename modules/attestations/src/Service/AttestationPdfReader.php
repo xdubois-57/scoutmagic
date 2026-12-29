@@ -407,7 +407,9 @@ class AttestationPdfReader
     }
 
     /**
-     * The fields that are not, whole, the name of a member.
+     * The fields that are not the name of a member, whole or with one word
+     * before or after it (« Bénéficiaire Jean DUPONT »): a single word more is
+     * a label, never a second person.
      *
      * @param list<string> $fields
      *
@@ -417,7 +419,11 @@ class AttestationPdfReader
     {
         $others = [];
         foreach ($fields as $field) {
-            $people = array_map($directory->lookup(...), self::candidates($field));
+            $readings = self::candidates($field);
+            $value = $readings[count($readings) - 1];
+            $readings[] = (string) preg_replace('/^\S+\s+/u', '', $value);
+            $readings[] = (string) preg_replace('/\s+\S+$/u', '', $value);
+            $people = array_map($directory->lookup(...), $readings);
             if (array_filter($people) === []) {
                 $others[] = $field;
             }
