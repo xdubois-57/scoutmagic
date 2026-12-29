@@ -366,16 +366,19 @@ class DeskCsvParser
         return $content;
     }
 
+    /**
+     * Anything that is not UTF-8 is read as Windows-1252, without guessing:
+     * every byte is valid ISO-8859-1, so a detection never picks Windows-1252
+     * and « ’ » or « œ » end up as invisible control characters. The two agree
+     * on every printable ISO-8859-1 character.
+     */
     private function ensureUtf8(string $content): string
     {
-        $encoding = mb_detect_encoding($content, ['UTF-8', 'ISO-8859-1', 'Windows-1252'], true);
-        if ($encoding !== false && $encoding !== 'UTF-8') {
-            $converted = mb_convert_encoding($content, 'UTF-8', $encoding);
-            if (is_string($converted)) {
-                return $converted;
-            }
+        if (mb_check_encoding($content, 'UTF-8')) {
+            return $content;
         }
-        return $content;
+
+        return mb_convert_encoding($content, 'UTF-8', 'Windows-1252');
     }
 
     /**
