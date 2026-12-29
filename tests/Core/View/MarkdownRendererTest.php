@@ -188,6 +188,12 @@ class MarkdownRendererTest extends TestCase
         foreach ($sources as $source) {
             $this->assertOnlyAllowedMarkup(MarkdownRenderer::toHtml($source, $options), $source);
             $this->assertOnlyAllowedMarkup(MarkdownRenderer::toHtml('- ' . $source . "\n  > " . $source, $options), $source);
+
+            // The same inside table cells (#2158): header, body, delimiter.
+            $table = '| ' . $source . " | b |\n|:--|--:|\n| " . $source . ' | ' . $source . " |\n" . $source . ' |';
+            $html = MarkdownRenderer::toHtml($table, MarkdownRenderer::RELEASE_NOTES_OPTIONS);
+            $this->assertStringContainsString('<table', $html, $source);
+            $this->assertOnlyAllowedMarkup($html, $source);
         }
     }
 
@@ -217,6 +223,8 @@ class MarkdownRendererTest extends TestCase
             'h4' => ['class'], 'h5' => ['class'], 'h6' => ['class'],
             'a' => ['href', 'target', 'rel'],
             'img' => ['src', 'alt', 'class'],
+            'div' => ['class'], 'table' => ['class'], 'thead' => [], 'tbody' => [], 'tr' => [],
+            'th' => ['scope', 'class'], 'td' => ['class'],
         ];
 
         $document = \Dom\HTMLDocument::createFromString(
