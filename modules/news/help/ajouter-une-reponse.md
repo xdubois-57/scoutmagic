@@ -41,7 +41,8 @@ La vérification montre tous les mouvements bancaires importés qui portent
 cette communication, même anciens. Ceux qui peuvent payer la réponse sont
 cochés. Les autres disent pourquoi ils ne le peuvent pas : un débit, un
 virement déjà imputé, ou reçu sur un autre compte — à transférer d'abord
-avec « Mauvais compte », dans les Finances.
+avec « Mauvais compte », dans les Finances. La fenêtre prévient quand la
+liste peut être incomplète.
 
 **Un mouvement décoché ne sera jamais rattaché automatiquement à cette
 réponse.** Un virement qui arrive plus tard avec la même communication,
@@ -53,8 +54,10 @@ enregistré : la liste est relue, à vous de la revoir.
 ## L'e-mail et le billet
 
 La case « Envoyer un e-mail de confirmation » est décochée : la famille ne
-reçoit rien tant que vous ne la cochez pas. Un billet, lui, est toujours
-créé. Il est valable à l'entrée et visible dans la liste.
+reçoit rien tant que vous ne la cochez pas. Si le formulaire délivre des
+billets, le billet est toujours créé : valable à l'entrée et visible dans
+la liste.
 
-Cliquer deux fois, ou réessayer après une coupure, n'enregistre qu'une
-seule réponse et n'envoie qu'un seul e-mail.
+Cliquer deux fois, ou réessayer après une coupure **sans fermer la
+fenêtre**, n'enregistre qu'une seule réponse et n'envoie qu'un seul
+e-mail. Si vous l'avez fermée, regardez d'abord la liste.

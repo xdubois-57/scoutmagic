@@ -212,7 +212,8 @@ final class ManualResponseOnMysqlTest extends TestCase
 
     public function testAnImportedFormRefuses(): void
     {
-        $this->pdo->exec("UPDATE news_articles SET imported_at = '2026-11-01 10:00:00' WHERE id = {$this->articleId}");
+        $this->pdo->prepare("UPDATE news_articles SET imported_at = '2026-11-01 10:00:00' WHERE id = ?")
+            ->execute([$this->articleId]);
         $article = (new ArticleRepository($this->pdo))->findById($this->articleId);
         $this->assertTrue($article?->isImported());
 
@@ -225,7 +226,7 @@ final class ManualResponseOnMysqlTest extends TestCase
 
     public function testAnArticleThatIsNotOnlineRefuses(): void
     {
-        $this->pdo->exec("UPDATE news_articles SET published_at = NULL WHERE id = {$this->articleId}");
+        $this->pdo->prepare('UPDATE news_articles SET published_at = NULL WHERE id = ?')->execute([$this->articleId]);
 
         $this->assertSame(409, $this->call('create', $this->answers())->getStatusCode());
         $this->assertSame([], $this->all());
@@ -272,12 +273,14 @@ final class ManualResponseOnMysqlTest extends TestCase
     {
         $parent = $this->account('parent@example.test', 'Zoé', 'Dupont');
         $inactive = $this->account('ancien@example.test', 'Zoé', 'Martin');
-        $this->pdo->exec("UPDATE user_accounts SET is_active = 0 WHERE id = {$inactive}");
+        $this->pdo->prepare('UPDATE user_accounts SET is_active = 0 WHERE id = ?')->execute([$inactive]);
 
         $this->assertSame([], $this->search('zoe'));
         $this->form(['access' => NewsForm::ACCESS_IDENTIFIED]);
 
         $this->assertSame([$parent], array_column($this->search('zoe'), 'id'));
+        $other = $this->account('irina@example.test', 'Ирина', 'Иванова');
+        $this->assertSame([$other], array_column($this->search('ирина'), 'id'));
         $this->assertSame([$parent], array_column($this->search('dupont zoé'), 'id'));
         $this->assertSame([$parent], array_column($this->search('PARENT@'), 'id'));
         $this->assertSame([], $this->search('z'));
@@ -315,6 +318,33 @@ final class ManualResponseOnMysqlTest extends TestCase
         $this->assertAdded($this->call('create', $answers));
 
         $this->assertCount(1, $this->all());
+    }
+
+    /** The place the lost response took is not held against its own retry. */
+    public function testARetryFindsItsResponseEvenWhenTheFormWouldNowRefuseTheAnswer(): void
+    {
+        $answers = $this->answers();
+        $this->assertAdded($this->call('create', $answers));
+        $answers['field_' . $this->meals] = '-1';
+
+        $this->assertAdded($this->call('create', $answers));
+
+        $this->assertCount(1, $this->all());
+        $this->assertSame(1, $this->journaled());
+    }
+
+    public function testAResponseIsNotKeptWithoutTheLineThatSaysWhoAddedIt(): void
+    {
+        $this->pdo->exec('CREATE TRIGGER manual_response_refused BEFORE INSERT ON event_log
+            FOR EACH ROW SIGNAL SQLSTATE \'45000\' SET MESSAGE_TEXT = \'refused by the test\'');
+        try {
+            $this->call('create', $this->answers());
+            $this->fail('The response was written.');
+        } catch (\PDOException) {
+            $this->assertSame([], $this->all());
+        } finally {
+            $this->pdo->exec('DROP TRIGGER IF EXISTS manual_response_refused');
+        }
     }
 
     // --- the e-mail and the ticket ---
@@ -576,8 +606,9 @@ final class ManualResponseOnMysqlTest extends TestCase
     /** @return array<string, mixed> */
     private function receivable(FormResponse $response): array
     {
-        $row = $this->pdo->query('SELECT * FROM finance_expected_receivables WHERE id = ' . (int) $response->receivableId)
-            ->fetch(\PDO::FETCH_ASSOC);
+        $stmt = $this->pdo->prepare('SELECT * FROM finance_expected_receivables WHERE id = ?');
+        $stmt->execute([$response->receivableId]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
         $this->assertIsArray($row);
 
         return $row;
@@ -698,7 +729,6 @@ final class ManualResponseOnMysqlTest extends TestCase
             ),
             new ScoutYearService($this->pdo),
             $this->accounts,
-            $journal,
             $imposed,
             $receivableService
         );

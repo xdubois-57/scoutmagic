@@ -363,7 +363,12 @@
             }
         });
 
-        document.addEventListener('click', function (event) {
+        document.addEventListener('click', function outside(event) {
+            if (!picker.isConnected) {
+                // Replaced with the dialog it was in: nothing left to close.
+                document.removeEventListener('click', outside);
+                return;
+            }
             // The path is read as it was at dispatch: a chip's own handler
             // has already redrawn the chips, so the button clicked is no
             // longer inside the picker by the time this runs.

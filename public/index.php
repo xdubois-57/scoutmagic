@@ -11667,7 +11667,6 @@ if ($isEnabled('news')) {
             $newsResponseService,
             $scoutYearService,
             $userAccountRepo,
-            $journalService,
             $financeImposedCommunicationForOthers,
             $financeExpectedReceivableForOthers
         )
