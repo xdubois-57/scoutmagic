@@ -47,6 +47,7 @@ final class MenuMockupTest extends TestCase
         'Réseaux sociaux' => 'module arrived after the mockup (social, #528) — Configuration › Réglages des modules',
         'Médias sociaux' => 'module arrived after the mockup (social, #528) — Espace animateurs › Communication;'
             . ' renamed from « Communications » by the médias-sociaux chantier (#706, IT-01)',
+        'Redirections d\'URL' => 'screen arrived after the mockup (#2201), which has its own — Configuration › Le site',
     ];
 
     /**

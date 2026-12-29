@@ -4171,6 +4171,20 @@ $menuBuilder->addPage(
     null,
     'site'
 );
+// Configuration > Site > Redirections d'URL: next to the pages it leads to.
+$menuBuilder->addPage(
+    MenuBuilder::MENU_CONFIGURATION,
+    'Redirections d\'URL',
+    '/config/redirections',
+    'superadmin',
+    75,
+    false,
+    null,
+    MenuBuilder::SORT_GROUP_CORE,
+    'bi-signpost-split',
+    null,
+    'site'
+);
 $menuBuilder->addPage(
     MenuBuilder::MENU_CONFIGURATION,
     'Correspondances Desk',
@@ -6836,6 +6850,53 @@ $router->addRoute(
     'superadmin',
 );
 
+// Configuration > Redirections d'URL — old links of this site
+// (Core\Url\Redirect). The controller checks no role of its own: the guard
+// here is the only one, on every route.
+$router->addRoute(
+    'GET',
+    '/config/redirections',
+    \Core\Http\Controller\UrlRedirectController::class,
+    'index',
+    'superadmin',
+    ['label' => 'Redirections d\'URL', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)]],
+);
+$router->addRoute(
+    'POST',
+    '/config/redirections/lien',
+    \Core\Http\Controller\UrlRedirectController::class,
+    'readLink',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/redirections/verification',
+    \Core\Http\Controller\UrlRedirectController::class,
+    'check',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/redirections/enregistrement',
+    \Core\Http\Controller\UrlRedirectController::class,
+    'save',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/redirections/activation',
+    \Core\Http\Controller\UrlRedirectController::class,
+    'toggleActive',
+    'superadmin',
+);
+$router->addRoute(
+    'POST',
+    '/config/redirections/suppression',
+    \Core\Http\Controller\UrlRedirectController::class,
+    'delete',
+    'superadmin',
+);
+
 // Espace chefs d'U > Badges — who wears which badge (issue #621). Read
 // only: assigning stays on /chefs/staffs.
 $router->addRoute(
@@ -7458,6 +7519,29 @@ $householdService = new \Core\Member\Household\HouseholdService(
     $householdRegistrationCountForOthers
 );
 
+// Old links of this site (Configuration > Redirections d'URL). The screen
+// that writes a rule and the last resort that follows one share the same
+// answers: what is taken, what is a page, what this site's address is.
+$urlRedirectRepository = new \Core\Url\Redirect\RedirectRuleRepository($pdo);
+$occupiedPaths = new \Core\Url\Redirect\OccupiedPaths(
+    $router,
+    $moduleManager->declaredRoutes(...),
+    $textPageRepository,
+    // A single-tree installation serves files from the folder above too.
+    array_values(array_unique([
+        __DIR__,
+        is_string($_SERVER['DOCUMENT_ROOT'] ?? null) ? $_SERVER['DOCUMENT_ROOT'] : '',
+    ]))
+);
+$redirectDestinations = new \Core\Url\Redirect\RedirectDestinations($router);
+$siteOrigin = new \Core\Url\Redirect\SiteOrigin((string) ($settingService->get('base_url') ?: ''));
+$redirectResolver = new \Core\Url\Redirect\RedirectResolver(
+    $urlRedirectRepository,
+    $occupiedPaths,
+    $redirectDestinations,
+    $siteOrigin
+);
+
 // Handle the request
 $maintenanceGate = new \Core\Maintenance\MaintenanceGate($updateHistoryRepository);
 $frontController = new FrontController(
@@ -7470,7 +7554,8 @@ $frontController = new FrontController(
     $helpPageLinkResolver,
     // Built from the account this request is signed in as — the same row
     // the avatar's initials already read, so this costs no extra query.
-    $profileGate
+    $profileGate,
+    $redirectResolver
 );
 
 // Entity change history pages (Core\Audit) — registered here rather than
@@ -7498,6 +7583,20 @@ $frontController->registerController(
 $frontController->registerController(
     \Core\Http\Controller\TextPageConfigController::class,
     new \Core\Http\Controller\TextPageConfigController($twig, $textPageService, $journalService)
+);
+
+$frontController->registerController(
+    \Core\Http\Controller\UrlRedirectController::class,
+    new \Core\Http\Controller\UrlRedirectController(
+        $twig,
+        new \Core\Url\Redirect\RedirectRuleService(
+            $urlRedirectRepository,
+            $occupiedPaths,
+            $redirectDestinations,
+            $siteOrigin
+        ),
+        $journalService
+    )
 );
 
 // Contextual help pages (Core\Http\Controller\HelpController) — needs the
@@ -16245,6 +16344,10 @@ if (session_status() === PHP_SESSION_ACTIVE) {
 // is closed first where the host can (fastcgi_finish_request); where it cannot,
 // nothing was kept and this does nothing. It never throws.
 $afterResponse->flush();
+
+// How often an old link is still followed. Never throws; where the answer
+// could not be finished first, it costs one UPDATE by primary key.
+$redirectResolver->recordUse(new DateTimeImmutable());
 
 // The application firewall counts what this answer says about its source
 // (#2108): an address the site does not have, or a refused form. Nothing for

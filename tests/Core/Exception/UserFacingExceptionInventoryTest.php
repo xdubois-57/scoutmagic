@@ -76,6 +76,7 @@ final class UserFacingExceptionInventoryTest extends TestCase
         \Core\Signature\SignatureException::class,
         \Core\Storage\InsufficientDiskSpaceException::class,
         \Core\Support\SupportPackageException::class,
+        \Core\Url\Redirect\RedirectException::class,
         \Core\View\EditableContentForbiddenException::class,
         \Core\View\RgpdGenerationException::class,
         \Modules\Attestations\Service\AttestationsException::class,

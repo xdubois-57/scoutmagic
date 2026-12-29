@@ -160,6 +160,57 @@ class Router
     }
 
     /**
+     * The declared path of the first route answering at $path, whatever its
+     * METHOD — or null when this application has nothing there.
+     *
+     * The question resolve() cannot answer: a path that only takes a POST
+     * reads there as unknown to a GET, although it is taken. Asked by
+     * Core\Url\Redirect\OccupiedPaths, for which « taken » is the point.
+     */
+    public function declaredPathFor(string $path): ?string
+    {
+        foreach ($this->routes as $route) {
+            if (self::matchPath($route['path'], $path) !== null) {
+                return $route['path'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether a declared path — a route not registered here, read from the
+     * manifest of a module that is switched off — would answer at $path, by
+     * the very rules resolve() applies.
+     */
+    public static function patternMatches(string $declaredPath, string $path): bool
+    {
+        return self::matchPath($declaredPath, $path) !== null;
+    }
+
+    /**
+     * The page a GET of $path would open: pageAtPath()'s answer for a real
+     * address, `/news/128` included, where that one only knows declared
+     * paths. Null for an address nothing serves, and for a route without a
+     * breadcrumb label, which is not a page (see pageAtPath()).
+     *
+     * @return ?array{label: string, roleMin: string}
+     */
+    public function pageServing(string $path): ?array
+    {
+        foreach ($this->routes as $route) {
+            if ($route['method'] !== 'GET' || self::matchPath($route['path'], $path) === null) {
+                continue;
+            }
+            $label = $route['breadcrumb']['label'] ?? '';
+
+            return $label === '' ? null : ['label' => $label, 'roleMin' => $route['roleMin']];
+        }
+
+        return null;
+    }
+
+    /**
      * The ancestor-page steps a route declares, resolved for one reader.
      *
      * A route's `breadcrumb.ancestors` names real pages the visitor came
@@ -269,7 +320,7 @@ class Router
                 continue;
             }
 
-            $params = $this->matchPath($route['path'], $requestPath);
+            $params = self::matchPath($route['path'], $requestPath);
 
             if ($params !== null) {
                 return new ResolvedRoute(
@@ -325,7 +376,7 @@ class Router
      *
      * @return array<string, string>|null Parameters if match, null otherwise
      */
-    private function matchPath(string $pattern, string $path): ?array
+    private static function matchPath(string $pattern, string $path): ?array
     {
         // **The literal parts are quoted, the placeholders are not.**
         //
