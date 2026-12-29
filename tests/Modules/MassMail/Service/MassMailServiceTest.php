@@ -1610,6 +1610,38 @@ class MassMailServiceTest extends TestCase
         $service->sendTestEmail($email->id, 'to@test.be', 1, 'to@test.be', $this->unrestricted);
     }
 
+    /** Issue #2189: the test message's text part is converted like the batch's. */
+    public function testTheTestSendTextPartKeepsParagraphsAndLinks(): void
+    {
+        $to = '';
+        $text = '';
+        $mailer = $this->createMock(MailService::class);
+        $mailer->method('getDefaultSender')->willReturn(['address' => 'unite@test.be', 'name' => 'Unité']);
+        $mailer->expects($this->once())->method('send')
+            ->willReturnCallback(static function (...$args) use (&$to, &$text): void {
+                $to = $args[0];
+                $text = $args[3];
+            });
+        $service = $this->buildServiceWithMailService($mailer);
+        $email = $service->createDraft(
+            'Sujet',
+            '<p>Bonjour à tous,</p><p><a href="https://example.org/w?a=1&amp;b=2">Infos</a></p>',
+            $this->sectionId,
+            Email::LIST_TYPE_DEFAULT_ACTIVE_MEMBERS,
+            null,
+            null,
+            [$this->scoutYearId],
+            null,
+            $this->unrestricted
+        );
+        $service->moveToTest($email->id, null);
+
+        $service->sendTestEmail($email->id, 'to@test.be', 1, 'to@test.be', $this->unrestricted);
+
+        $this->assertSame('to@test.be', $to);
+        $this->assertSame("Bonjour à tous,\n\nInfos : https://example.org/w?a=1&b=2", $text);
+    }
+
     /**
      * **The test send has to show what the batch sends, for the sections this
      * rule is about too** (found in review on #573).

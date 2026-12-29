@@ -11,10 +11,11 @@ namespace Modules\MassMail\Task;
 use Core\Exception\UserFacingMessage;
 use Core\Mail\MailException;
 use Core\Mail\SendTracking;
+use Core\Mail\Template\EmailTemplateRenderer;
+use Core\Member\MemberService;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
-use Core\Member\MemberService;
 use Modules\MassMail\Repository\AudienceRepository;
 use Modules\MassMail\Repository\DeliveryRepository;
 use Modules\MassMail\Repository\Email;
@@ -591,7 +592,7 @@ class SendBatchHandler implements TaskHandlerInterface
                 . '<hr><p style="font-size:12px;color:#999;">Vous recevez cet email en tant que membre de l\'unité. '
                 . '<a href="' . htmlspecialchars($unsubscribeUrl, ENT_QUOTES) . '">Se désinscrire des emails '
                 . 'groupés</a>.</p>';
-            $bodyText = strip_tags($baseBodyHtml)
+            $bodyText = EmailTemplateRenderer::toPlainText($baseBodyHtml)
                 . "\n\n---\nVous recevez cet email en tant que membre de l'unité.\nSe désinscrire des emails groupés : "
                 . $unsubscribeUrl;
 
@@ -682,7 +683,7 @@ class SendBatchHandler implements TaskHandlerInterface
                     // than a sample.
                     bulkCopy: new \Core\Mail\Feedback\Seed\SeedCopyContent(
                         $seedBodyHtml,
-                        strip_tags($seedBodyHtml),
+                        EmailTemplateRenderer::toPlainText($seedBodyHtml),
                         [
                             // **A `mailto:`, not the one-click URL.** The
                             // header has to be there — the large

@@ -1395,6 +1395,35 @@ class SendBatchHandlerTest extends TestCase
         $this->assertStringContainsString('&lt;script&gt;', (string) $capturedBody);
     }
 
+    /**
+     * Issue #2189: the text part keeps paragraphs apart, decodes entities
+     * and keeps a link's address working.
+     */
+    public function testTheTextPartIsReadable(): void
+    {
+        $this->pdo->exec('DELETE FROM mass_mail_deliveries');
+        $this->pdo->exec('DELETE FROM mass_mail_emails');
+        [$emailId] = $this->createMergeEmailWithRecipient(['Prenom' => "L'Aîné", 'Montant' => '1']);
+        $this->pdo->prepare('UPDATE mass_mail_emails SET body_html = ? WHERE id = ?')->execute([
+            '<p>Bonjour {{Prenom}},</p><p><a href="https://example.org/w?a=1&amp;b=2">Infos</a></p><p>À bientôt</p>',
+            $emailId,
+        ]);
+
+        $text = '';
+        $mailService = $this->mailServiceDouble();
+        $mailService->method('send')->willReturnCallback(function (...$args) use (&$text): void {
+            $text = $args[3];
+        });
+
+        (new SendBatchHandler())->handle([], $this->buildContext($mailService));
+
+        $this->assertStringStartsWith(
+            "Bonjour L'Aîné,\n\nInfos : https://example.org/w?a=1&b=2\n\nÀ bientôt\n\n---\n",
+            $text
+        );
+        $this->assertStringContainsString('/mass-mail/unsubscribe/', $text);
+    }
+
     public function testMergeRecipientWhoseAudienceRowWasPurgedFailsExplicitly(): void
     {
         $this->pdo->exec('DELETE FROM mass_mail_deliveries');

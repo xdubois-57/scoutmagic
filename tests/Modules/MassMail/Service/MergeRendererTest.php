@@ -37,6 +37,78 @@ class MergeRendererTest extends TestCase
         $this->assertSame('<p>Cher Louis, tu devras payer 145 €.</p>', $result);
     }
 
+    // ── a column name the editor stores HTML-encoded (issue #2189) ──────
+
+    /**
+     * The body as the editor saves it: « & », « < » and « > » reach the
+     * renderer as entities, the column headers do not.
+     */
+    public function testAColumnNameWithHtmlCharactersIsReplacedInSubjectAndBody(): void
+    {
+        $columns = ['Montant & frais', 'Remarque <b>', 'A > B'];
+        $data = ['Montant & frais' => '80,1', 'Remarque <b>' => 'vu', 'A > B' => 'oui'];
+        $body = (new \Core\Security\HtmlSanitizer())->sanitize(
+            '<p>{{Montant &amp; frais}} | {{Remarque &lt;b&gt;}} | {{A &gt; B}}</p>'
+        );
+        $this->assertStringContainsString('&amp;', $body, 'the stored form is the encoded one');
+
+        $this->assertSame('<p>80,1 | vu | oui</p>', $this->renderer->renderHtml($body, $data));
+        $this->assertSame('80,1 vu', $this->renderer->renderText('{{Montant & frais}} {{Remarque <b>}}', $data));
+        $this->assertSame([], $this->renderer->findUnknownTokens($body, $columns, true));
+    }
+
+    public function testAConditionalBlockWorksOnSuchAColumn(): void
+    {
+        $body = '<p>a{{#Montant &amp; frais}} dû : {{Montant &amp; frais}}{{/Montant &amp; frais}}</p>';
+
+        $this->assertSame('<p>a dû : 3</p>', $this->renderer->renderHtml($body, ['Montant & frais' => '3']));
+        $this->assertSame('<p>a</p>', $this->renderer->renderHtml($body, ['Montant & frais' => '']));
+        $this->assertSame([], $this->renderer->findUnknownTokens($body, ['Montant & frais'], true));
+    }
+
+    public function testAnUnknownOrEmptyVariableIsReportedUnderItsRealName(): void
+    {
+        $body = '<p>{{Frais &amp; taxes}} {{Montant &amp; frais}}</p>';
+
+        $this->assertSame(
+            ['Frais & taxes'],
+            $this->renderer->findUnknownTokens($body, ['Montant & frais'], true)
+        );
+        $this->assertSame(
+            ['Montant & frais'],
+            $this->renderer->findMissingValues($body, ['Montant & frais' => ''], true)
+        );
+    }
+
+    /** The subject is plain text: there, « &amp; » is what somebody typed. */
+    public function testThePlainTextSubjectIsNotEntityDecoded(): void
+    {
+        $data = ['Montant & frais' => '3'];
+
+        $this->assertSame('{{Montant &amp; frais}}', $this->renderer->renderText('{{Montant &amp; frais}}', $data));
+        $this->assertSame(
+            ['Montant &amp; frais'],
+            $this->renderer->findUnknownTokens('{{Montant &amp; frais}}', ['Montant & frais'])
+        );
+    }
+
+    public function testAValueStaysTextWhateverTheColumnIsCalled(): void
+    {
+        $this->assertSame(
+            '<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>',
+            $this->renderer->renderHtml('<p>{{A &amp; B}}</p>', ['A & B' => '<script>alert(1)</script>'])
+        );
+    }
+
+    /** An editor writes a no-break space as soon as two spaces follow each other. */
+    public function testADoubleSpaceInAColumnNameStillMatches(): void
+    {
+        $this->assertSame(
+            '<p>3</p>',
+            $this->renderer->renderHtml('<p>{{Montant &nbsp;dû}}</p>', ['Montant  dû' => '3'])
+        );
+    }
+
     public function testTokensMatchCaseInsensitivelyWithWhitespace(): void
     {
         $result = $this->renderer->renderHtml('<p>{{ prenom }} et {{PRENOM}}</p>', ['Prenom' => 'Louis']);

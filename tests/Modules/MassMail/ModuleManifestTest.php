@@ -87,7 +87,7 @@ class ModuleManifestTest extends TestCase
     /** 1.20.2 proposes the sender section from the account's own record (#2124). */
     public function testTheVersionNamesAddressWideReactivation(): void
     {
-        $this->assertSame('1.20.3', $this->manifest->version);
+        $this->assertSame('1.20.4', $this->manifest->version);
     }
 
     /**
