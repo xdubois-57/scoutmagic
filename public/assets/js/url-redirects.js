@@ -136,84 +136,85 @@
      * @param {string} label what the server calls that kind of page
      * @returns {Promise<string>}
      */
-    function pageTitle(destination, label) {
+    async function pageTitle(destination, label) {
         var url = new URL(destination, window.location.origin);
         if (url.origin !== window.location.origin) {
-            return Promise.resolve(label);
+            return label;
         }
 
-        return fetch(url.href, { headers: { Accept: 'text/html', 'X-Offline-Precache': '1' } }).then(function (res) {
-            if (!res.ok || !(res.headers.get('Content-Type') || '').includes('text/html')) {
-                return res.status === 404 ? '' : label;
+        try {
+            var res = await fetch(url.href, { headers: { Accept: 'text/html', 'X-Offline-Precache': '1' } });
+            if (res.status === 404) {
+                return '';
             }
-            return res.text().then(function (html) {
-                var title = new DOMParser().parseFromString(html, 'text/html').title;
-                return title.split(' — ')[0].trim() || label;
-            });
-        }).catch(function () { return label; });
+            if (!res.ok || !(res.headers.get('Content-Type') || '').includes('text/html')) {
+                return label;
+            }
+            var title = new DOMParser().parseFromString(await res.text(), 'text/html').title;
+
+            return title.split(' — ')[0].trim() || label;
+        } catch {
+            return label;
+        }
     }
 
     /** @returns {Promise<void>} */
-    function check() {
+    async function check() {
         clearErrors();
         var current = ++round;
         var fields = readForm();
         // Nothing to say about a form still being filled in.
         if (fields.source.trim() === '') {
-            return Promise.resolve();
+            return;
         }
 
-        return api.postJson('/config/redirections/verification', fields).then(function (res) {
-            if (current !== round) {
-                return undefined;
-            }
-            if (!res.data?.success) {
-                if (res.data?.field === 'destination' && fields.destination.trim() === '') {
-                    return undefined;
-                }
+        var res = await api.postJson('/config/redirections/verification', fields);
+        if (current !== round) {
+            return;
+        }
+        if (!res.data?.success) {
+            if (res.data?.field !== 'destination' || fields.destination.trim() !== '') {
                 showRefusal(res, true);
-                return undefined;
             }
+            return;
+        }
 
-            return pageTitle(res.data.destination, res.data.destination_label).then(function (title) {
-                if (current !== round) {
-                    return;
-                }
-                if (title === '') {
-                    showRefusal({ status: 404, data: {
-                        field: 'destination',
-                        error: 'Cette page n\'existe pas : vérifiez son adresse.'
-                    } }, true);
-                    return;
-                }
-                /** @type {HTMLElement} */ (found.querySelector('span')).textContent = 'Page du site : « ' + title
-                    + ' ». Les règles d\'accès de cette page s\'appliquent au visiteur.';
-                found.hidden = false;
-            });
-        });
+        var title = await pageTitle(res.data.destination, res.data.destination_label);
+        if (current !== round) {
+            return;
+        }
+        if (title === '') {
+            showRefusal({ status: 404, data: {
+                field: 'destination',
+                error: 'Cette page n\'existe pas : vérifiez son adresse.'
+            } }, true);
+            return;
+        }
+        /** @type {HTMLElement} */ (found.querySelector('span')).textContent = 'Page du site : « ' + title
+            + ' ». Les règles d\'accès de cette page s\'appliquent au visiteur.';
+        found.hidden = false;
     }
 
     /** @returns {Promise<void>} */
-    function readLink() {
+    async function readLink() {
         clearErrors();
         round++;
         var current = ++linkRound;
         if (link.value.trim() === '') {
-            return Promise.resolve();
+            return;
         }
 
-        return api.postJson('/config/redirections/lien', { link: link.value }).then(function (res) {
-            if (current !== linkRound) {
-                return undefined;
-            }
-            if (!res.data?.success) {
-                showRefusal(res, true);
-                return undefined;
-            }
-            input('source').value = res.data.source;
-            setParams(res.data.params);
-            return check();
-        });
+        var res = await api.postJson('/config/redirections/lien', { link: link.value });
+        if (current !== linkRound) {
+            return;
+        }
+        if (!res.data?.success) {
+            showRefusal(res, true);
+            return;
+        }
+        input('source').value = res.data.source;
+        setParams(res.data.params);
+        await check();
     }
 
     /** @param {{id: number, source: string, params: Array<{name: string, value: string}>, destination: string, active: boolean}} rule */
