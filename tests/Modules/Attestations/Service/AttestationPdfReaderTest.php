@@ -1012,6 +1012,27 @@ class AttestationPdfReaderTest extends TestCase
             'an unknown person in the middle' => [
                 [$first, ['Attestation', 'MARTIN Alice'], $figures], LineCheck::UnnamedPage, 2,
             ],
+            'an unknown person in a sentence in the middle' => [
+                [$first, ['Reçu de Martin Dupont, pour le camp.'], $figures], LineCheck::UnnamedPage, 2,
+            ],
+            'an unknown person behind a title' => [
+                [$first, ['Le montant payé par M. Dupont.'], $figures], LineCheck::UnnamedPage, 2,
+            ],
+            'an unknown person with a particle' => [
+                [$first, ['Reçu de Lou van den Berg.'], $figures], LineCheck::UnnamedPage, 2,
+            ],
+            'an unknown person in two labelled fields' => [
+                [$first, ['Nom : MARTIN', 'Prénom : Alice'], $figures], LineCheck::UnnamedPage, 2,
+            ],
+            'an unknown person behind the template\'s label' => [
+                [$first, ['Nom', 'MARTIN'], $figures], LineCheck::UnnamedPage, 2,
+            ],
+            'a national number in the middle' => [
+                [$first, ['Annexe', 'N° 85.07.30-033.28'], $figures], LineCheck::UnnamedPage, 2,
+            ],
+            'an address and an amount in the middle' => [
+                [$first, ['Séjour à Rue Haute, 12', 'Montant : 41,00', 'Le total vaut 41.'], $figures], null, null,
+            ],
             'another member in a sentence in the middle' => [
                 [$first, ['Nous certifions que Timéo Roskam campe.'], $figures], LineCheck::UnnamedPage, 2,
             ],
@@ -1035,10 +1056,11 @@ class AttestationPdfReaderTest extends TestCase
         $path = AttestationsTestHelper::writeTemporaryPdf([
             // The headings are the template's: on every certificate.
             ['ATTESTATION', 'VANDENBRANDE Margaux'],
-            ['Cadre I', 'Une annexe propre à ce membre 39'],
+            ['Cadre I', 'Une annexe propre à ce membre 39', 'Nom', 'Annexe'],
             ['Cadre II', 'VANDENBRANDE Margaux'],
             ...$pages,
             ['ATTESTATION', 'Timéo ROSKAM'],
+            ['Nom', 'Annexe'],
         ]);
 
         try {

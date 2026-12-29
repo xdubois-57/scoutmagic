@@ -116,6 +116,15 @@ class AttestationPdfReader
     /** The word a form prints before each half of a name. */
     private const NAME_LABEL = '/(?<!\p{L})(?:pr[ée])?noms?(?!\p{L})/iu';
 
+    /**
+     * A title and a capital (« M. Dupont »), or capitalised words in a row,
+     * particles aside, that no number follows (« Rue Haute 12 »).
+     */
+    private const NAME_IN_A_SENTENCE = '/(?<!\p{L})(?:'
+        . '(?:Mr?|Mme|Mlle|Monsieur|Madame|Mademoiselle)\.?\s+\p{Lu}'
+        . '|\p{Lu}[\p{L}\'’-]+(?:(?:\s+(?:de|du|des|van|von|der|den|le|la))*\s+(?:d[\'’])?\p{Lu}[\p{L}\'’-]+)++'
+        . '(?![\s,]*\d))/u';
+
     public function __construct(private ?Parser $parser = null)
     {
     }
@@ -322,7 +331,7 @@ class AttestationPdfReader
     /**
      * The pages, 1-based in the file, that a certificate's own first and last
      * pages answer for: both name its member and nobody else, no page of it
-     * names another member, and the page itself prints no other name.
+     * names another member, and the page itself seems to name nobody else.
      *
      * Every page is looked at. One that cannot be searched, or a name several
      * members share, answers for nothing and the usual checks apply.
@@ -356,14 +365,44 @@ class AttestationPdfReader
             }
             // A page with the name in a field of its own needs no clearing:
             // it goes through the usual checks.
-            if (!self::namesAMember($fields, $directory)
-                && self::personNames(self::fieldsNotNaming($fields, $member, $directory), $boilerplate) === []
-            ) {
+            $namesSomebodyElse = $named === []
+                ? self::mayNameAStranger($fields, $directory, $boilerplate)
+                : self::personNames(self::fieldsNotNaming($fields, $member, $directory), $boilerplate) !== [];
+            if (!$namesSomebodyElse && !self::namesAMember($fields, $directory)) {
                 $cleared[$page] = true;
             }
         }
 
         return $cleared;
+    }
+
+    /**
+     * Whether a page that names no member may still be about somebody: a
+     * national number, a title before a capital, two capitalised words in a
+     * row in the middle of a sentence, or a « Nom » label with a value of its
+     * own. Wide on purpose, for the site does not know every family: what it
+     * cannot rule out stays to check. A line several certificates carry is
+     * the template's, and a street followed by its number is no name.
+     *
+     * @param list<string>        $fields
+     * @param array<string, true> $boilerplate fields printed on several certificates
+     */
+    private static function mayNameAStranger(array $fields, MemberNameDirectory $directory, array $boilerplate): bool
+    {
+        if (self::isAboutSomebody($fields, $directory)) {
+            return true;
+        }
+
+        $isOwn = static fn(?string $field): bool => $field !== null && !isset($boilerplate[mb_strtolower($field)]);
+        foreach ($fields as $index => $field) {
+            if (($isOwn($field) && preg_match(self::NAME_IN_A_SENTENCE, $field) === 1)
+                || (preg_match(self::NAME_LABEL, $field) === 1 && ($isOwn($field) || $isOwn($fields[$index + 1] ?? null)))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
