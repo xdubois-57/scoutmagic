@@ -12,7 +12,7 @@ use Core\File\TemporaryDirectory;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
-use Core\Scheduler\TaskHandlerInterface;
+use Core\Scheduler\AbandonAwareTaskHandler;
 use Modules\Gallery\Repository\Album;
 use Modules\Gallery\Repository\AlbumRepository;
 use Modules\Gallery\Repository\Media;
@@ -42,7 +42,7 @@ use Core\Storage\Location\Backend\StorageBackendInterface;
  * either side, so a retry can simply resume (the destination's partial
  * copy is harmless orphaned data, safely overwritten by the retry).
  */
-class MigrateAlbumStorageHandler implements TaskHandlerInterface
+class MigrateAlbumStorageHandler implements AbandonAwareTaskHandler
 {
     /**
      * How long one pass copies before handing back (#2148), checked between
@@ -64,6 +64,44 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
         private ?StorageBackendFactory $storageBackendFactory = null,
         private ?float $passBudgetSeconds = null
     ) {
+    }
+
+    /**
+     * The scheduler gave up on the move (#2148): the album is failed, which
+     * makes it visible again at its origin — where every file still is,
+     * since the origin is emptied only after the switch — and lets the move
+     * be started again by hand.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function onAbandoned(array $payload, TaskContext $context): void
+    {
+        $albumId = (int) ($payload['album_id'] ?? 0);
+        if ($albumId <= 0) {
+            return;
+        }
+        $pdo = $context->connection->getPdo();
+        // The move handed on to a later pass, or a new move started since:
+        // a live row has it, and this one is not its to fail.
+        $live = (new SchedulerRepository($pdo))->liveIdsInPayload('gallery', ['migrate_album_storage'], 'album_id');
+        if (isset($live[$albumId])) {
+            return;
+        }
+        $failed = (new AlbumRepository($pdo, $context->encryption))->failMigrationIfInProgress(
+            $albumId,
+            "Le déplacement de cet album a été interrompu plusieurs fois : l'album reste à son emplacement "
+                . "d'origine, relancez le déplacement."
+        );
+        if (!$failed) {
+            return;
+        }
+        $context->journal->log(
+            'gallery',
+            'album_storage_migration_failed',
+            'warning',
+            "Migration de l'album #{$albumId} abandonnée : elle a été interrompue plusieurs fois.",
+            ['album_id' => $albumId, 'side' => 'scheduler', 'error' => 'abandoned']
+        );
     }
 
     /**

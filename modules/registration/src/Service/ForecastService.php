@@ -513,7 +513,9 @@ class ForecastService
      *         branch_label: string,
      *         branch_sort_order: int,
      *         year_in_branch: int,
+     *         birth_year: int,
      *         capacity: ?int,
+     *         occupied: int,
      *         remaining: ?int,
      *         level: string
      *     }
@@ -523,7 +525,10 @@ class ForecastService
      *     array{
      *         label: string,
      *         color: string,
-     *         rows: array<int, array{year_in_branch: int, capacity: ?int, remaining: ?int, level: string}>
+     *         rows: array<int, array{
+     *             year_in_branch: int, birth_year: int, capacity: ?int, occupied: int,
+     *             remaining: ?int, level: string
+     *         }>
      *     }
      * >
      */
@@ -547,13 +552,48 @@ class ForecastService
 
             $byBranch[$branchId]['rows'][] = [
                 'year_in_branch' => $row['year_in_branch'],
+                'birth_year' => $row['birth_year'],
                 'capacity' => $row['capacity'],
+                'occupied' => $row['occupied'],
                 'remaining' => $row['remaining'],
                 'level' => $row['level'],
             ];
         }
 
         return array_values($byBranch);
+    }
+
+    /**
+     * The one linear scale every bar of the Prévisions chart is drawn on:
+     * past the highest headcount or capacity of any slot, so that a
+     * capacity mark never sits on the track's own edge, and the whole
+     * numbers its header is graduated with.
+     *
+     * @param array<int, array{capacity: ?int, occupied: int}> $capacityBreakdown
+     * @return array{max: int, ticks: list<int>}
+     */
+    public function capacityScale(array $capacityBreakdown): array
+    {
+        $highest = 0;
+        foreach ($capacityBreakdown as $row) {
+            $highest = max($highest, $row['occupied'], (int) $row['capacity']);
+        }
+
+        // The next multiple of five strictly above: 31 gives 35, 0 gives 5.
+        $max = (intdiv($highest, 5) + 1) * 5;
+
+        // 1, 2, 5, 10, 20, 50… : the first step giving at most four intervals.
+        $step = 1;
+        for ($magnitude = 1; $max > 4 * $step; $magnitude *= 10) {
+            foreach ([1, 2, 5] as $factor) {
+                $step = $factor * $magnitude;
+                if ($max <= 4 * $step) {
+                    break;
+                }
+            }
+        }
+
+        return ['max' => $max, 'ticks' => range(0, $max, $step)];
     }
 
     /**

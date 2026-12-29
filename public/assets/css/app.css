@@ -1628,3 +1628,67 @@ div:has(> #image:focus-visible) .editable-image:not(.news-invalid-target) {
         max-width: 78%;
     }
 }
+
+/* Prévisions d'effectifs (#2155) — headcount bars with a capacity mark, one
+   common scale for every row. On a narrow screen each row folds in two:
+   year, figures and badge, then the bar and the places. */
+.capacity-row {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    grid-template-areas:
+        "year count status"
+        "bar bar places";
+    align-items: center;
+    column-gap: 0.75rem;
+    row-gap: 0.4rem;
+}
+.capacity-year { grid-area: year; }
+.capacity-bar { grid-area: bar; position: relative; min-width: 0; }
+.capacity-count { grid-area: count; text-align: right; font-variant-numeric: tabular-nums; }
+.capacity-places { grid-area: places; text-align: right; min-width: 5.5rem; }
+.capacity-status { grid-area: status; }
+.capacity-head { display: none; }
+.capacity-track {
+    display: block;
+    height: 23px;
+    border-radius: 0.2rem;
+    background-color: var(--bs-secondary-bg);
+}
+.capacity-fill {
+    display: block;
+    height: 100%;
+    border-radius: 0.2rem;
+}
+.capacity-mark,
+.capacity-legend-mark {
+    width: 3px;
+    background-color: var(--bs-emphasis-color);
+    box-shadow: 0 0 0 1px var(--bs-body-bg);
+}
+.capacity-mark {
+    position: absolute;
+    top: -4px;
+    bottom: -4px;
+    transform: translateX(-50%);
+}
+.capacity-legend-mark { display: inline-block; height: 1rem; }
+.capacity-legend-bar {
+    display: inline-block;
+    width: 1.5rem;
+    height: 0.6rem;
+    border-radius: 0.2rem;
+    background-color: var(--bs-secondary-color);
+}
+.capacity-ticks { height: 1.25rem; }
+.capacity-ticks > span {
+    position: absolute;
+    transform: translateX(-50%);
+}
+.capacity-ticks > span:first-child { transform: none; }
+@media (min-width: 768px) {
+    .capacity-row {
+        grid-template-columns: 7rem minmax(0, 1fr) 6.5rem 6.5rem 5.5rem;
+        grid-template-areas: "year bar count places status";
+    }
+    .capacity-head { display: grid; }
+}

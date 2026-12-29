@@ -73,6 +73,7 @@ class GalleryTestHelper
             original_path TEXT NULL,
             processing_status TEXT NOT NULL DEFAULT "pending",
             processing_error TEXT NULL,
+            retry_count INTEGER NOT NULL DEFAULT 0,
             width INTEGER NULL,
             height INTEGER NULL,
             duration_seconds INTEGER NULL,

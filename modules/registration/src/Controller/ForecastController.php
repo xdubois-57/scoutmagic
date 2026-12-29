@@ -71,6 +71,7 @@ class ForecastController extends AbstractController
             'current_year_label' => $publicYear['label'],
             'forecast' => $forecast,
             'capacity_by_branch' => $this->forecastService->groupCapacityByBranch($capacityBreakdown),
+            'capacity_scale' => $this->forecastService->capacityScale($capacityBreakdown),
         ]);
     }
 }

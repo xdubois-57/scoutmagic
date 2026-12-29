@@ -312,6 +312,26 @@ class ProcessVideoHandlerTest extends TestCase
         $this->assertSame(ProcessVideoHandler::GENERIC_FAILURE_MESSAGE, $media->processingError);
     }
 
+    /**
+     * A row that took the video over — a deferral during a move, a retry —
+     * is still live: the row given up on leaves the video to it.
+     */
+    public function testTheAbandonHookLeavesAVideoAnotherLiveTaskHasTakenOver(): void
+    {
+        $mediaId = $this->createPendingVideo();
+        (new \Core\Scheduler\SchedulerRepository($this->pdo))->create(
+            'gallery',
+            'process_video',
+            '2099-01-01 00:00:00',
+            (string) json_encode(['media_id' => $mediaId]),
+            null
+        );
+
+        (new ProcessVideoHandler())->onAbandoned(['media_id' => $mediaId], $this->buildContext());
+
+        $this->assertSame(Media::STATUS_PENDING, $this->mediaRepository->findById($mediaId)->processingStatus);
+    }
+
     private function createPendingVideo(string $name = 'test.mp4'): int
     {
         $relativePath = 'gallery/' . $this->albumId . '/orig/' . $name;
@@ -323,5 +343,40 @@ class ProcessVideoHandlerTest extends TestCase
         $fileId = (new FileRepository($this->pdo))->create($relativePath, $name, 'video/mp4', 17, 'identified', 'gallery', null);
 
         return $this->mediaRepository->create($this->albumId, Media::TYPE_VIDEO, $fileId, 0, $name);
+    }
+    /**
+     * #2148: the scheduler gave up on the task — each pass that ran it died
+     * under it. The video is failed with a sentence that says so, instead
+     * of « traitement en cours » for good, and the journal has a line.
+     */
+    public function testAVideoTheSchedulerGaveUpOnIsFailed(): void
+    {
+        $mediaId = $this->createPendingVideo();
+        $this->mediaRepository->markProcessing($mediaId);
+
+        (new ProcessVideoHandler())->onAbandoned(['media_id' => $mediaId], $this->buildContext());
+
+        $media = $this->mediaRepository->findById($mediaId);
+        $this->assertSame(Media::STATUS_FAILED, $media->processingStatus);
+        $this->assertSame(ProcessVideoHandler::INTERRUPTED_MESSAGE, $media->processingError);
+        $this->assertSame(1, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'video_processing_failed'"
+        )->fetchColumn());
+    }
+
+    /** A video done meanwhile, or another media, is never touched by the hook. */
+    public function testTheAbandonHookLeavesADoneVideoAndTheOthersAlone(): void
+    {
+        $done = $this->createPendingVideo('done.mp4');
+        $this->mediaRepository->markVideoDone($done, 't.jpg', 'm.mp4', null, null, 10, 10, 1);
+        $other = $this->createPendingVideo('other.mp4');
+
+        (new ProcessVideoHandler())->onAbandoned(['media_id' => $done], $this->buildContext());
+
+        $this->assertSame(Media::STATUS_DONE, $this->mediaRepository->findById($done)->processingStatus);
+        $this->assertSame(Media::STATUS_PENDING, $this->mediaRepository->findById($other)->processingStatus);
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'video_processing_failed'"
+        )->fetchColumn());
     }
 }

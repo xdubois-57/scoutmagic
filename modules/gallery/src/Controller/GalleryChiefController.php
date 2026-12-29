@@ -520,21 +520,38 @@ class GalleryChiefController extends AbstractController
     }
 
     /**
+     * The CSRF check and the album/media pair a per-media action works on:
+     * the album exists and is not delegated, and the media belongs to it.
+     *
+     * @param array<string, string> $params
+     * @return array{0: Album, 1: Media, 2: null}|array{0: null, 1: null, 2: Response}
+     */
+    private function albumMediaFromRequest(Request $request, array $params): array
+    {
+        $data = json_decode($request->getRawBody(), true);
+        if (!is_array($data) || !CsrfGuard::validateToken((string) ($data['_csrf_token'] ?? ''))) {
+            return [null, null, $this->json(['success' => false, 'error' => 'Requête invalide.'], 400)];
+        }
+
+        $album = $this->albumService->findById((int) $params['id']);
+        $media = $album !== null ? $this->mediaRepository->findById((int) $params['media_id']) : null;
+        if ($album === null || $album->isDelegated() || $media === null || $media->albumId !== $album->id) {
+            return [null, null, $this->json(['success' => false, 'error' => 'Média introuvable.'], 404)];
+        }
+
+        return [$album, $media, null];
+    }
+
+    /**
      * POST /gallery/{id}/media/{media_id}/delete
      *
      * @param array<string, string> $params
      */
     public function deleteMedia(Request $request, array $params): Response
     {
-        $data = json_decode($request->getRawBody(), true);
-        if (!is_array($data) || !CsrfGuard::validateToken((string) ($data['_csrf_token'] ?? ''))) {
-            return $this->json(['success' => false, 'error' => 'Requête invalide.'], 400);
-        }
-
-        $album = $this->albumService->findById((int) $params['id']);
-        $media = $album !== null ? $this->mediaRepository->findById((int) $params['media_id']) : null;
-        if ($album === null || $album->isDelegated() || $media === null || $media->albumId !== $album->id) {
-            return $this->json(['success' => false, 'error' => 'Média introuvable.'], 404);
+        [$album, $media, $refusal] = $this->albumMediaFromRequest($request, $params);
+        if ($refusal !== null) {
+            return $refusal;
         }
 
         [$role, $email] = $this->currentIdentity();
@@ -547,6 +564,41 @@ class GalleryChiefController extends AbstractController
 
         // One line per gesture, and a gesture removes one media.
         $this->recordGesture('media_deleted', 'Média supprimé', ['album_id' => $album->id, 'count' => 1]);
+
+        return $this->json(['success' => true]);
+    }
+
+    /**
+     * POST /gallery/{id}/media/{media_id}/retry — « Réessayer » on a failed
+     * media (#2148). Same checks as a deletion: CSRF, the media belongs to
+     * the album, and MediaService::retry() decides who may.
+     *
+     * @param array<string, string> $params
+     */
+    public function retryMedia(Request $request, array $params): Response
+    {
+        [$album, $media, $refusal] = $this->albumMediaFromRequest($request, $params);
+        if ($refusal !== null) {
+            return $refusal;
+        }
+
+        [$role, $email] = $this->currentIdentity();
+
+        try {
+            $queued = $this->mediaService->retry($media, $album, $role, $email);
+        } catch (GalleryException $e) {
+            return $this->json(['success' => false, 'error' => $e->getMessage()], 422);
+        }
+
+        // Not failed any more — a stale page, a second press: the page reloads
+        // to show where it stands, and the journal records no retry.
+        if ($queued) {
+            $this->recordGesture(
+                'media_retried',
+                'Traitement d\'un média relancé',
+                ['album_id' => $album->id, 'count' => 1]
+            );
+        }
 
         return $this->json(['success' => true]);
     }
@@ -731,6 +783,11 @@ class GalleryChiefController extends AbstractController
                 fn(Media $m) => [
                     'media' => $m,
                     'thumb_url' => $this->mediaService->resolveUrl($m, $album, 'thumb'),
+                    // « Réessayer » only while there is an original to process again (#2148).
+                    'original_available' => $m->processingStatus === Media::STATUS_FAILED
+                        && $this->mediaService->originalAvailable($m),
+                    // … and at most Media::MAX_RETRIES times.
+                    'retries_left' => $m->hasRetriesLeft(),
                 ],
                 $media
             ) : [],

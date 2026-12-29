@@ -18,6 +18,14 @@ final class Media
     public const STATUS_DONE = 'done';
     public const STATUS_FAILED = 'failed';
 
+    /**
+     * « Réessayer » queues a failed media again at most this many times
+     * (#2148): each retry is a new task row whose attempts start at zero, so
+     * without a cap a file that kills the scheduler pass could be sent back
+     * to it for ever, at no cost to whoever presses.
+     */
+    public const MAX_RETRIES = 3;
+
     public function __construct(
         public readonly int $id,
         public readonly int $albumId,
@@ -36,8 +44,16 @@ final class Media
         public readonly string $createdAt,
         // Why processing failed, in French, for the animateur; null unless
         // processingStatus is 'failed' (and on rows failed before it existed).
-        public readonly ?string $processingError = null
+        public readonly ?string $processingError = null,
+        // How many times « Réessayer » queued it again (#2148).
+        public readonly int $retryCount = 0
     ) {
+    }
+
+    /** Whether « Réessayer » may still queue it: at most MAX_RETRIES times (#2148). */
+    public function hasRetriesLeft(): bool
+    {
+        return $this->retryCount < self::MAX_RETRIES;
     }
 
     public function isVideo(): bool

@@ -211,6 +211,15 @@
       "label": ""
     },
     {
+      "path": "/gallery/{id}/media/{media_id}/retry",
+      "method": "POST",
+      "controller": "Modules\\Gallery\\Controller\\GalleryChiefController",
+      "action": "retryMedia",
+      "menu": "espace_chefs",
+      "role_min": "chief",
+      "label": ""
+    },
+    {
       "path": "/gallery/{id}/cover",
       "method": "POST",
       "controller": "Modules\\Gallery\\Controller\\GalleryChiefController",

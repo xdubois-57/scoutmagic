@@ -130,6 +130,80 @@ class MediaRepository
     }
 
     /**
+     * Every media still waiting or being processed (#2148,
+     * `Service\StuckMediaRepair`).
+     *
+     * @return Media[]
+     */
+    public function findUnfinished(): array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM gallery_media WHERE processing_status IN (?, ?) ORDER BY id');
+        $stmt->execute([Media::STATUS_PENDING, Media::STATUS_PROCESSING]);
+
+        return array_map([$this, 'hydrate'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * Fails a media only if it is still waiting or being processed — never
+     * one already done, or failed for a reason of its own (#2148).
+     *
+     * @return bool whether this call failed it
+     */
+    public function failIfUnfinished(int $id, string $error): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE gallery_media SET processing_status = ?, processing_error = ? WHERE id = ? '
+                . 'AND processing_status IN (?, ?)'
+        );
+        $stmt->execute([
+            Media::STATUS_FAILED,
+            mb_substr($error, 0, self::PROCESSING_ERROR_MAX_LENGTH),
+            $id,
+            Media::STATUS_PENDING,
+            Media::STATUS_PROCESSING,
+        ]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    /**
+     * Puts a failed media back in the queue, once: of two « Réessayer » sent
+     * together, only the first finds it failed (#2148). Counts the retry, and
+     * refuses once Media::MAX_RETRIES is reached.
+     *
+     * @return bool whether this call put it back
+     */
+    public function requeueFailed(int $id): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE gallery_media SET processing_status = ?, processing_error = NULL, retry_count = retry_count + 1 '
+                . 'WHERE id = ? AND processing_status = ? AND retry_count < ?'
+        );
+        $stmt->execute([Media::STATUS_PENDING, $id, Media::STATUS_FAILED, Media::MAX_RETRIES]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    /**
+     * Undoes requeueFailed() when its task could not be queued: the media is
+     * failed again with its reason, and the retry it never had is given back.
+     *
+     * @param string|null $error the reason it had before, as markFailed() takes it
+     */
+    public function undoRequeue(int $id, ?string $error): void
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE gallery_media SET processing_status = ?, processing_error = ?, '
+                . 'retry_count = CASE WHEN retry_count > 0 THEN retry_count - 1 ELSE 0 END WHERE id = ?'
+        );
+        $stmt->execute([
+            Media::STATUS_FAILED,
+            $error !== null ? mb_substr($error, 0, self::PROCESSING_ERROR_MAX_LENGTH) : null,
+            $id,
+        ]);
+    }
+
+    /**
      * @param string|null $error why, in French, for the animateur who sees the
      *                           failed media. Shown as written: the CALLER
      *                           gates it (Core\Exception\UserFacingMessage),
@@ -268,7 +342,8 @@ class MediaRepository
             sortOrder: (int) $row['sort_order'],
             originalFilename: $row['original_filename'] !== null ? (string) $row['original_filename'] : null,
             createdAt: (string) $row['created_at'],
-            processingError: isset($row['processing_error']) ? (string) $row['processing_error'] : null
+            processingError: isset($row['processing_error']) ? (string) $row['processing_error'] : null,
+            retryCount: (int) ($row['retry_count'] ?? 0)
         );
     }
 }

@@ -18,6 +18,7 @@ use Modules\Registration\Controller\ForecastController;
 use Modules\Registration\Repository\AgeBracketRepository;
 use Modules\Registration\Repository\RegistrationRequestRepository;
 use Modules\Registration\Repository\SectionTransferRepository;
+use Modules\Registration\Repository\SlotCapacityRepository;
 use Modules\Registration\Service\ForecastService;
 use Modules\Registration\Service\PassageService;
 use PHPUnit\Framework\TestCase;
@@ -119,17 +120,50 @@ class ForecastControllerTest extends TestCase
         $this->assertStringContainsString('/passage', $response->getBody());
     }
 
-    public function testIndexShowsRemainingCapacitySectionAboveUnassigned(): void
+    public function testIndexShowsTheCapacityChartAboveUnassigned(): void
     {
-        $response = $this->controller->index(new Request('GET', '/previsions', [], [], [], []), []);
-        $body = $response->getBody();
+        $body = $this->controller->index(new Request('GET', '/previsions', [], [], [], []), [])->getBody();
 
-        $this->assertStringContainsString('Places restantes par année du parcours scout', $body);
-        $capacityPos = strpos($body, 'Places restantes par année du parcours scout');
+        $chartPos = strpos($body, 'Effectifs prévisionnels par année du parcours scout');
         $unassignedPos = strpos($body, 'Non attribués');
-        $this->assertNotFalse($capacityPos);
+        $this->assertNotFalse($chartPos);
         $this->assertNotFalse($unassignedPos);
-        $this->assertLessThan($unassignedPos, $capacityPos);
+        $this->assertLessThan($unassignedPos, $chartPos);
+        $this->assertStringContainsString('Aucune capacité configurée.', $body);
+    }
+
+    /**
+     * One row per case the card has to tell apart. Nobody is enrolled: the
+     * figures come from accepted requests alone.
+     */
+    public function testEachSlotShowsItsHeadcountAgainstItsCapacity(): void
+    {
+        $branchId = RegistrationTestHelper::insertAgeBranch($this->pdo, 'LOU', 'Louveteaux', 20);
+        $capacities = new SlotCapacityRepository($this->pdo);
+        $capacities->upsert($branchId, 1, 30);
+        $capacities->upsert($branchId, 2, 0);
+        $capacities->upsert($branchId, 3, null);
+        $capacities->upsert($branchId, 4, 1);
+
+        $body = $this->controller->index(new Request('GET', '/previsions', [], [], [], []), [])->getBody();
+        preg_match_all('#<li class="capacity-row">.*?</li>#s', $body, $found);
+        $rows = array_map(
+            static fn(string $row): string => trim((string) preg_replace('/\s+/', ' ', strip_tags($row))),
+            $found[0]
+        );
+
+        $this->assertCount(4, $rows);
+        // Born in target year minus the age: 2027 - 8 for the first year.
+        $this->assertStringContainsString('1re année, nés en 2019', $rows[0]);
+        $this->assertStringContainsString('Effectif 0 / maximum 30 30 libres Disponible', $rows[0]);
+        $this->assertStringContainsString('2e année, nés en 2018', $rows[1]);
+        $this->assertStringContainsString('Effectif 0 / maximum 0 0 libre Complet', $rows[1]);
+        $this->assertStringContainsString('Effectif 0 / maximum — Sans limite Disponible', $rows[2]);
+        $this->assertStringContainsString('1 libre Disponible', $rows[3]);
+        // Zero is a capacity, drawn at zero; no capacity is no mark at all.
+        $this->assertStringContainsString('class="capacity-mark"', $found[0][1]);
+        $this->assertStringContainsString('left: 0%', $found[0][1]);
+        $this->assertStringNotContainsString('capacity-mark', $found[0][2]);
     }
 
     /**

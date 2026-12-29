@@ -736,6 +736,34 @@ class ModuleManager implements \Core\Privacy\ModulePrivacySource
     }
 
     /**
+     * Every route a module on disk declares, **whether or not the module is
+     * enabled** — or even shown on this installation (`visible_when`).
+     *
+     * The router only holds the enabled ones. This is for the one question
+     * the others matter to: an address a module would take the day it is
+     * switched on is not free (Core\Url\Redirect\OccupiedPaths). A manifest
+     * that does not parse declares nothing — its module cannot be enabled.
+     *
+     * @return list<array{module: string, path: string}> the module by its name
+     */
+    public function declaredRoutes(): array
+    {
+        $routes = [];
+        foreach (glob($this->modulesDir . '/*/module.json') ?: [] as $manifestPath) {
+            try {
+                $manifest = $this->manifestFromFileCached($manifestPath);
+            } catch (ModuleException) {
+                continue;
+            }
+            foreach ($manifest->routes as $route) {
+                $routes[] = ['module' => $manifest->name, 'path' => $route['path']];
+            }
+        }
+
+        return $routes;
+    }
+
+    /**
      * @return string[]
      */
     public function getEnabledModuleIds(): array

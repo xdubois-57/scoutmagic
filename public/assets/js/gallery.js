@@ -330,6 +330,24 @@
             });
         });
 
+        // « Réessayer » on a failed media (#2148). Disabled at the first
+        // press, and the server queues one processing however many arrive.
+        grid.querySelectorAll('.gallery-media-retry').forEach(/** @param {HTMLButtonElement} btn */ function (btn) {
+            btn.addEventListener('click', function () {
+                if (btn.disabled) return;
+                btn.disabled = true;
+                void window.ScoutMagicApi.postJson(btn.dataset.url, {}).then(function (res) {
+                    var data = envelopeData(res);
+                    if (data.success) {
+                        window.location.reload();
+                    } else {
+                        btn.disabled = false;
+                        window.ScoutMagicToast.show(data.error || 'Le traitement n\'a pas pu être relancé.', { variant: 'error' });
+                    }
+                });
+            });
+        });
+
         grid.querySelectorAll('.gallery-media-set-cover').forEach(/** @param {HTMLElement} btn */ function (btn) {
             btn.addEventListener('click', function () {
                 void window.ScoutMagicApi.postJson(btn.dataset.url, { media_id: Number.parseInt(btn.dataset.mediaId, 10) }).then(function (res) {

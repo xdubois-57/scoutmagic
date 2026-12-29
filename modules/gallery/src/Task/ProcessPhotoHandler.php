@@ -12,7 +12,7 @@ use Core\Exception\UserFacingMessage;
 use Core\Journal\JournalTextRedaction;
 use Core\File\FileRepository;
 use Core\Scheduler\TaskContext;
-use Core\Scheduler\TaskHandlerInterface;
+use Core\Scheduler\AbandonAwareTaskHandler;
 use Modules\Gallery\Api\GalleryException;
 use Modules\Gallery\Repository\AlbumRepository;
 use Modules\Gallery\Repository\MediaRepository;
@@ -25,7 +25,7 @@ use Modules\Gallery\Service\PhotoMemoryRefusedException;
  * MediaService::upload() right after the original is stored, runs on the
  * next scheduler tick — the crontab pass, at most a minute away.
  */
-class ProcessPhotoHandler implements TaskHandlerInterface
+class ProcessPhotoHandler implements AbandonAwareTaskHandler
 {
     /** Shown on the failed tile when the cause has no sentence of its own. */
     public const GENERIC_FAILURE_MESSAGE = 'Le traitement de cette photo a échoué.';
@@ -36,6 +36,27 @@ class ProcessPhotoHandler implements TaskHandlerInterface
      */
     public function __construct(private readonly ?ImageProcessingService $imageProcessing = null)
     {
+    }
+
+    /** What the tile says once the scheduler has given up on the task (#2148). */
+    public const INTERRUPTED_MESSAGE = 'Le traitement de cette photo a été interrompu plusieurs fois.';
+
+    /**
+     * The scheduler gave up: each pass that ran this task died under it.
+     * The media is failed, so its tile says so and offers « Réessayer »,
+     * instead of reading « traitement en cours » for good.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function onAbandoned(array $payload, TaskContext $context): void
+    {
+        AbandonedMediaProcessing::fail(
+            $payload,
+            $context,
+            self::INTERRUPTED_MESSAGE,
+            'photo_processing_failed',
+            'Traitement d\'une photo abandonné : il a été interrompu plusieurs fois.'
+        );
     }
 
     /**

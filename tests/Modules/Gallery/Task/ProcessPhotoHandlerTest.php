@@ -405,4 +405,15 @@ class ProcessPhotoHandlerTest extends TestCase
 
         return array_map('strval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
     }
+    /** #2148: a photo the scheduler gave up on is failed, with a sentence that says so. */
+    public function testAPhotoTheSchedulerGaveUpOnIsFailed(): void
+    {
+        $mediaId = $this->mediaRepository->create($this->albumId, Media::TYPE_PHOTO, $this->createOriginalFile(), 0, 'test.jpg');
+
+        (new ProcessPhotoHandler())->onAbandoned(['media_id' => $mediaId], $this->buildContext());
+
+        $media = $this->mediaRepository->findById($mediaId);
+        $this->assertSame(Media::STATUS_FAILED, $media->processingStatus);
+        $this->assertSame(ProcessPhotoHandler::INTERRUPTED_MESSAGE, $media->processingError);
+    }
 }

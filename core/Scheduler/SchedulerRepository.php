@@ -733,6 +733,39 @@ class SchedulerRepository
     }
 
     /**
+     * The ids that live rows — queued or running — of these tasks name in
+     * their payload under $payloadKey (#2148): what a task given up on must
+     * leave alone, because another row has taken it over (a deferral, a
+     * move handed to the next pass, a retry).
+     *
+     * @param string[] $taskKeys
+     * @return array<int, true>
+     */
+    public function liveIdsInPayload(string $moduleId, array $taskKeys, string $payloadKey): array
+    {
+        if ($taskKeys === []) {
+            return [];
+        }
+        $placeholders = implode(', ', array_fill(0, count($taskKeys), '?'));
+        $stmt = $this->pdo->prepare(
+            "SELECT payload FROM scheduled_actions WHERE module_id = ? AND task_key IN ({$placeholders})"
+                . " AND status IN ('pending', 'processing')"
+        );
+        $stmt->execute([$moduleId, ...$taskKeys]);
+
+        $ids = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_COLUMN) as $payload) {
+            $decoded = is_string($payload) ? json_decode($payload, true) : null;
+            $id = is_array($decoded) ? (int) ($decoded[$payloadKey] ?? 0) : 0;
+            if ($id > 0) {
+                $ids[$id] = true;
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
      * Hand back the rows that were claimed and never finished — or, past
      * ABANDON_AFTER_ATTEMPTS, give up on them.
      *
@@ -773,7 +806,9 @@ class SchedulerRepository
      * finishes the very same task cannot resurrect a row that has just
      * been marked done.
      *
-     * @return array<int, array{id: int, module_id: string, task_key: string, attempts: int, abandoned: bool}>
+     * @return array<int, array{
+     *     id: int, module_id: string, task_key: string, attempts: int, abandoned: bool, payload: ?string
+     * }>
      *     the rows actually reclaimed (`abandoned` false) or given up on (`abandoned` true)
      */
     public function reclaimAbandoned(): array
@@ -785,7 +820,7 @@ class SchedulerRepository
         $hasStartedAt = true;
         try {
             $candidateStmt = $this->pdo->prepare(
-                "SELECT id, module_id, task_key, attempts FROM scheduled_actions"
+                "SELECT id, module_id, task_key, attempts, payload FROM scheduled_actions"
                 . " WHERE status = 'processing' AND COALESCE(started_at, claimed_at, run_at) <= ?"
             );
             $candidateStmt->execute([$threshold]);
@@ -797,7 +832,7 @@ class SchedulerRepository
             }
             $hasStartedAt = false;
             $candidateStmt = $this->pdo->prepare(
-                "SELECT id, module_id, task_key, attempts FROM scheduled_actions"
+                "SELECT id, module_id, task_key, attempts, payload FROM scheduled_actions"
                 . " WHERE status = 'processing' AND COALESCE(claimed_at, run_at) <= ?"
             );
             $candidateStmt->execute([$threshold]);
@@ -843,6 +878,7 @@ class SchedulerRepository
                     'task_key' => (string) $candidate['task_key'],
                     'attempts' => $attempts,
                     'abandoned' => $abandoned,
+                    'payload' => $candidate['payload'] !== null ? (string) $candidate['payload'] : null,
                 ];
             }
         }
