@@ -98,6 +98,38 @@ final class IndexCommunicationsHandlerTest extends TestCase
         $this->assertSame(0, $this->pending(), 'nor seeded again');
     }
 
+    /** Deleting one of three entered the communication: nothing is left to register, two still share it. */
+    public function testASharedCommunicationAlreadyRegisteredIsToldAllTheSame(): void
+    {
+        $this->declareSetting();
+        $first = $this->olderReceivable(1, self::COMMUNICATION, '2024-03-01 10:00:00');
+        $second = $this->olderReceivable(2, self::COMMUNICATION, '2025-03-01 10:00:00');
+        $this->receivables->registerExistingCommunications();
+
+        $this->handle();
+
+        $entry = $this->journal('communications_shared');
+        $this->assertCount(1, $entry);
+        $this->assertStringContainsString("[[{$first},{$second}]]", str_replace(' ', '', $entry[0]));
+    }
+
+    public function testEverySharedCommunicationIsNamed(): void
+    {
+        $this->declareSetting();
+        $last = 0;
+        for ($i = 0; $i < 21; $i++) {
+            $communication = sprintf('+++000/0000/%05d+++', $i);
+            $this->olderReceivable(2 * $i, $communication, '2024-03-01 10:00:00');
+            $last = $this->olderReceivable(2 * $i + 1, $communication, '2024-03-01 10:00:00');
+        }
+
+        $this->handle();
+
+        $entries = $this->journal('communications_shared');
+        $this->assertCount(2, $entries);
+        $this->assertStringContainsString("{$last}]]", str_replace(' ', '', implode('', $entries)));
+    }
+
     public function testAnUnreadableMovementIsToldAndDoesNotHoldTheRest(): void
     {
         $this->declareSetting();

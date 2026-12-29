@@ -71,7 +71,9 @@ class IndexCommunicationsHandler implements TaskHandlerInterface
                 } catch (SettingException) {
                     // The manifest's settings not synchronised yet: again in
                     // an hour, with nothing left to read.
+                    return;
                 }
+                $this->reportShared($context);
             },
             static function () use ($context, &$next): void {
                 /** @var ?int $next */
@@ -90,9 +92,7 @@ class IndexCommunicationsHandler implements TaskHandlerInterface
         $receivables = new ExpectedReceivableRepository($pdo, $context->encryption);
         $transactions = new TransactionRepository($pdo, $context->encryption);
 
-        if ($receivables->registerExistingCommunications() > 0) {
-            $this->reportShared($context, $receivables->findSharedCommunications());
-        }
+        $receivables->registerExistingCommunications();
 
         $deadline = microtime(true) + self::MAX_RUN_SECONDS;
         $unreadable = 0;
@@ -115,20 +115,30 @@ class IndexCommunicationsHandler implements TaskHandlerInterface
         return $batch['read'] < self::BATCH_SIZE;
     }
 
-    /** @param list<list<int>> $shared */
-    private function reportShared(TaskContext $context, array $shared): void
+    /**
+     * Once, when the task ends: what is shared does not depend on what this
+     * run had to register. Every pair is named, in as many lines as needed.
+     */
+    private function reportShared(TaskContext $context): void
     {
-        if ($shared === []) {
-            return;
+        $shared = (new ExpectedReceivableRepository($context->connection->getPdo(), $context->encryption))
+            ->findSharedCommunications();
+        foreach (array_chunk($shared, self::MAX_NAMED) as $named) {
+            $this->logShared($context, count($shared), $named);
         }
+    }
+
+    /** @param list<list<int>> $named */
+    private function logShared(TaskContext $context, int $total, array $named): void
+    {
         $context->journal->log(
             'finance',
             'communications_shared',
             'warning',
-            'Communications structurées en double : ' . count($shared) . ' communication(s) portée(s) par plusieurs '
+            'Communications structurées en double : ' . $total . ' communication(s) portée(s) par plusieurs '
             . 'demandes de paiement créées autrefois. Rien n\'a été modifié : vérifiez leurs paiements dans '
             . 'Finances › Rapprochement.',
-            ['shared' => count($shared), 'receivable_ids' => array_slice($shared, 0, self::MAX_NAMED)],
+            ['shared' => $total, 'receivable_ids' => $named],
             null
         );
     }

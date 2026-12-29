@@ -49,8 +49,8 @@ Trois réponses possibles :
 - **Valide, mais inconnue ici** : elle est bien formée, et aucun
   paiement attendu ne lui correspond parmi les comptes auxquels vous
   avez accès. Elle vient probablement d'ailleurs. Le site n'attribue
-  jamais deux fois la même communication, ni une communication déjà
-  passée à la banque.
+  jamais deux fois la même communication, ni une communication portée
+  par un mouvement bancaire qu'il connaît.
 - **Valide et reconnue** : la page vous dit ce qu'elle concerne, sur
   quel compte et pour quel montant.
 

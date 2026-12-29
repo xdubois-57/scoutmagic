@@ -38,6 +38,10 @@ final class ImposedCommunicationService implements ImposedCommunicationInterface
             return new ImposedCommunication(ImposedCommunication::STATUS_TAKEN, $communication);
         }
 
+        // Asked before the movements: one indexed between the two reads is
+        // then in the list, and never missing from one said to be complete.
+        $complete = !$this->transactions->hasUnindexedCommunications();
+
         return new ImposedCommunication(
             ImposedCommunication::STATUS_FREE,
             $communication,
@@ -45,7 +49,7 @@ final class ImposedCommunicationService implements ImposedCommunicationInterface
                 fn (Transaction $movement): CarryingMovement => $this->describe($movement, $accountId),
                 $this->transactions->findCarrying($communication)
             ),
-            !$this->transactions->hasUnindexedCommunications()
+            $complete
         );
     }
 
