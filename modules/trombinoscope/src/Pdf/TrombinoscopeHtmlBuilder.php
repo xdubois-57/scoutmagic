@@ -34,6 +34,9 @@ namespace Modules\Trombinoscope\Pdf;
  */
 class TrombinoscopeHtmlBuilder
 {
+    /** The yellow of the page's `text-bg-warning` badges. */
+    private const BADGE_BACKGROUND = '#ffc107';
+
     /** Longest civil name / totem kept on a directory card. */
     private const DIRECTORY_NAME_LIMIT = 30;
 
@@ -376,19 +379,18 @@ class TrombinoscopeHtmlBuilder
             . '<div class="muted" style="font-size:' . $density->civilNameSize . 'pt;">'
             . $this->escape($this->shorten($member->civilName, $density->nameLimit)) . '</div>';
 
-        if ($member->isLead) {
+        if ($member->badges !== []) {
+            $html .= $this->chips($member, $color, $density->contactSize);
+        } elseif ($member->isLead) {
             // A one-cell table rather than a div: dompdf gives a block the
             // full width of its container, which would turn a chip into a
             // band across the card, while a width-less table shrinks to
             // its content.
-            $html .= '<table style="margin-top:1mm;"><tr><td style="font-size:' . max(
-                6.0,
-                $density->contactSize - 0.5
-            ) . 'pt;'
-                . 'font-weight:bold;text-transform:uppercase;color:#ffffff;background-color:'
-                . $color
-                . ';padding:0.4mm 1.2mm;">'
-                . 'Responsable</td></tr></table>';
+            $html .= '<table style="margin-top:1mm;"><tr><td style="' . $this->chipStyle(
+                $density->contactSize,
+                '#ffffff',
+                $color
+            ) . '">Responsable</td></tr></table>';
         }
 
         if ($showContacts) {
@@ -396,6 +398,34 @@ class TrombinoscopeHtmlBuilder
         }
 
         return $html . '</td></tr></table>';
+    }
+
+    /**
+     * « Responsable » then one chip per badge, as inline boxes so that they
+     * sit side by side and wrap when the card is too narrow (issue #2169).
+     * The badges are yellow with dark text, as on the page.
+     */
+    private function chips(StaffView $member, string $sectionColor, float $contactSize): string
+    {
+        $chips = $member->isLead ? [$this->chip('Responsable', $contactSize, '#ffffff', $sectionColor)] : [];
+        foreach ($member->badges as $badge) {
+            $chips[] = $this->chip($this->escape($badge), $contactSize, '#212529', self::BADGE_BACKGROUND);
+        }
+
+        return '<div style="margin-top:1mm;word-wrap:break-word;">' . implode(' ', $chips) . '</div>';
+    }
+
+    /** @param string $label already escaped */
+    private function chip(string $label, float $contactSize, string $text, string $background): string
+    {
+        return '<span style="display:inline-block;margin-bottom:0.6mm;'
+            . $this->chipStyle($contactSize, $text, $background) . '">' . $label . '</span>';
+    }
+
+    private function chipStyle(float $contactSize, string $text, string $background): string
+    {
+        return 'font-size:' . max(6.0, $contactSize - 0.5) . 'pt;font-weight:bold;text-transform:uppercase;'
+            . 'color:' . $text . ';background-color:' . $background . ';padding:0.4mm 1.2mm;';
     }
 
     /**

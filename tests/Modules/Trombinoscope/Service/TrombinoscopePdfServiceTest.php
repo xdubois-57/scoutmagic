@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Trombinoscope\Service;
 
+use Core\Badge\Badge;
 use Core\File\PdfTextExtractor;
 use Core\Member\MemberProfile;
 use Core\Member\SectionService;
@@ -29,7 +30,7 @@ class TrombinoscopePdfServiceTest extends TestCase
     /**
      * @param array<int, string> $sectionTotems
      */
-    private function profile(int $id, string $first, string $last, ?string $totem, ?string $mobile = '0496 88 41 20', ?string $email = 'antonin@sv025.be', array $sectionTotems = []): MemberProfile
+    private function profile(int $id, string $first, string $last, ?string $totem, ?string $mobile = '0496 88 41 20', ?string $email = 'antonin@sv025.be', array $sectionTotems = [], array $badges = []): MemberProfile
     {
         return new MemberProfile(
             memberYearId: $id,
@@ -51,6 +52,11 @@ class TrombinoscopePdfServiceTest extends TestCase
             addresses: [],
             functions: [],
             scoutYearLabel: '2025-2026',
+            badges: array_map(
+                static fn(int $i, string $name): Badge => new Badge($i + 1, $name, false, true),
+                array_keys($badges),
+                $badges
+            ),
             sectionTotems: $sectionTotems
         );
     }
@@ -252,6 +258,42 @@ class TrombinoscopePdfServiceTest extends TestCase
     }
 
     /** A chief setting « Akela » is a new document, not the cached one. */
+    /** Issue #2169: Desk's casing never reaches the sheet. */
+    public function testNamesAreNormalisedAsOnThePage(): void
+    {
+        $this->addSection(1, 'Louveteaux', 'LOU', 1, null, $this->profile(1, 'MARIE-CLAIRE', "D'HONDT", null));
+        $text = $this->textOf($this->generate());
+
+        $this->assertStringContainsString("Marie-Claire D'Hondt", $text);
+        $this->assertStringNotContainsString('MARIE-CLAIRE', $text);
+    }
+
+    /** Issue #2169: the badges of the year, on the card and in the cache key. */
+    public function testEachBadgeIsOnTheCardAndAChangeIsNotServedFromTheCache(): void
+    {
+        $cacheDir = sys_get_temp_dir() . '/trombi_badges_' . bin2hex(random_bytes(6));
+        $lead = $this->profile(1, 'Antonin', 'Dupont', 'Akela', badges: ['Trésorier', 'Infirmier']);
+        $other = $this->profile(2, 'Zoé', 'Martin', 'Bagheera', badges: ['Référent Baladins']);
+        $this->addSection(1, 'Louveteaux', 'LOU', 1, null, $lead, [$other]);
+
+        $text = mb_strtoupper($this->textOf($this->service($cacheDir)->generate(1, '2025-2026', 'Unité', 'https://x.example', true)));
+        foreach (['RESPONSABLE', 'TRÉSORIER', 'INFIRMIER', 'RÉFÉRENT BALADINS'] as $label) {
+            $this->assertStringContainsString($label, $text);
+        }
+
+        $this->sections = [];
+        $this->staffBySection = [];
+        $this->addSection(1, 'Louveteaux', 'LOU', 1, null, $lead, [$this->profile(2, 'Zoé', 'Martin', 'Bagheera', badges: ['Matériel'])]);
+        $text = mb_strtoupper($this->textOf($this->service($cacheDir)->generate(1, '2025-2026', 'Unité', 'https://x.example', true)));
+
+        $this->assertStringContainsString('MATÉRIEL', $text);
+        $this->assertStringNotContainsString('RÉFÉRENT BALADINS', $text);
+
+        array_map('unlink', glob($cacheDir . '/trombinoscope/*.pdf') ?: []);
+        rmdir($cacheDir . '/trombinoscope');
+        rmdir($cacheDir);
+    }
+
     public function testASectionTotemChangeIsNotServedFromTheCache(): void
     {
         $cacheDir = sys_get_temp_dir() . '/scoutmagic-trombi-pdf-' . bin2hex(random_bytes(4));

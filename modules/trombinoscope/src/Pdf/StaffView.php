@@ -31,7 +31,9 @@ class StaffView
         public readonly ?string $photoDataUri,
         public readonly ?string $phone,
         public readonly ?string $email,
-        public readonly bool $isLead
+        public readonly bool $isLead,
+        /** @var list<string> Names of the animateur's active badges for the document's year. */
+        public readonly array $badges = []
     ) {
     }
 }
