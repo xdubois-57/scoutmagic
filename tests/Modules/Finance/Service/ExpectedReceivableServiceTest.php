@@ -241,10 +241,15 @@ class ExpectedReceivableServiceTest extends TestCase
      */
     public function testAValidCommunicationIsStoredInItsCanonicalSpelling(): void
     {
-        foreach (['123456789002', '***123/4567/89002***', '123 4567 89002'] as $i => $spelling) {
-            $id = $this->service->createReceivable('news', 20 + $i, $this->accountId, 2500, $spelling, null, $this->categoryId);
+        $spellings = [
+            '123456789002' => '+++123/4567/89002+++',
+            '***100/0000/00034***' => '+++100/0000/00034+++',
+            '097 0000 00097' => '+++097/0000/00097+++',
+        ];
+        foreach ($spellings as $spelling => $canonical) {
+            $id = $this->service->createReceivable('news', 20, $this->accountId, 2500, (string) $spelling, null, $this->categoryId);
 
-            $this->assertSame('+++123/4567/89002+++', $this->repositoryFor()->findById($id)?->communication);
+            $this->assertSame($canonical, $this->repositoryFor()->findById($id)?->communication);
         }
     }
 
@@ -547,7 +552,7 @@ class ExpectedReceivableServiceTest extends TestCase
     public function testUpdatingOneReceivableLeavesTheOthersAlone(): void
     {
         $first = $this->service->createReceivable('rental', 3, $this->accountId, 46750, '+++100/0000/00034+++', null, $this->categoryId);
-        $second = $this->service->createReceivable('rental', 4, $this->accountId, 12000, '+++100/0000/00034+++', null, $this->categoryId);
+        $second = $this->service->createReceivable('rental', 4, $this->accountId, 12000, '+++123/4567/89002+++', null, $this->categoryId);
 
         $this->service->updateReceivableAmount($first, 40000);
 

@@ -24,6 +24,7 @@ use Core\Security\ProfileCompletionGate;
 use Core\Security\RbacGuard;
 use Core\Security\Role;
 use Core\Service\DateInput;
+use Core\Url\Redirect\RedirectResolver;
 use Core\View\ConfigurationMode;
 use Core\View\MarkdownRenderer;
 use Twig\Environment;
@@ -74,7 +75,11 @@ class FrontController
         // trailing like every late collaborator here: null means no gate
         // was wired for this entry point — tests, and anything that is not
         // the web request — and nothing is ever intercepted.
-        private ?ProfileCompletionGate $profileCompletionGate = null
+        private ?ProfileCompletionGate $profileCompletionGate = null,
+        // Old addresses of this site the superadmin pointed at a page
+        // (Core\Url\Redirect\RedirectResolver). Optional and trailing like
+        // the rest: null means an unknown address answers 404, as before.
+        private ?RedirectResolver $redirectResolver = null
     ) {
         $this->rbacGuard = new RbacGuard();
     }
@@ -127,7 +132,7 @@ class FrontController
         $this->lastResolvedRoute = $resolvedRoute;
 
         if ($resolvedRoute === null) {
-            return $this->renderNotFound();
+            return $this->redirectFromOldAddress($request) ?? $this->renderNotFound();
         }
 
         // RBAC guard — enforced on EVERY route, no exceptions
@@ -399,6 +404,25 @@ class FrontController
         }
 
         return $response->setHeader('ETag', $etag);
+    }
+
+    /**
+     * The last resort, and only that: reached when NO route recognised this
+     * request, never when a controller answered « not found », the guard
+     * « forbidden » or the sign-in page took over — a page of the site always
+     * wins (RedirectResolver checks it again, whatever the method). The
+     * destination is a new request, so its own access rules apply to it.
+     *
+     * 302 and `no-store`: the rule can change tomorrow, and a browser that
+     * remembered it would never ask again.
+     */
+    private function redirectFromOldAddress(Request $request): ?Response
+    {
+        $location = $this->redirectResolver?->locationFor($request);
+
+        return $location === null ? null : (new Response('', 302))
+            ->setHeader('Location', $location)
+            ->setHeader('Cache-Control', 'no-store');
     }
 
     private function renderNotFound(): Response

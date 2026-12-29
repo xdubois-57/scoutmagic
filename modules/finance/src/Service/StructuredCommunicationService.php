@@ -8,19 +8,23 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Service;
 
+use Modules\Finance\Api\CommunicationAlreadyIssued;
 use Modules\Finance\Api\StructuredCommunicationInterface;
 use Modules\Finance\Repository\ExpectedReceivableRepository;
 
 /**
  * Belgian structured communication ("communication structurée normalisée
  * OGM/VCS") generator: +++NNN/NNNN/NNNNN+++ where the last two digits are
- * a mod-97 check of the first 10. The 10-digit base is random, retried on
- * the rare collision against already-issued communications (same pattern
- * as Core\Url\ShortUrlService's code generation).
+ * a mod-97 check of the first 10. The 10-digit base is random, retried
+ * when the communication was ever given to a receivable or is carried by a
+ * bank movement on file (issue #2201). Proposing is not reserving: the
+ * registry's unique key decides at the receivable's creation, and issue()
+ * retries the one that lost.
  */
 class StructuredCommunicationService implements StructuredCommunicationInterface
 {
     private const MAX_ATTEMPTS = 20;
+    private const MAX_ISSUES = 5;
 
     public function __construct(private ExpectedReceivableRepository $repository)
     {
@@ -32,7 +36,7 @@ class StructuredCommunicationService implements StructuredCommunicationInterface
             $base = str_pad((string) random_int(0, 9999999999), 10, '0', STR_PAD_LEFT);
             $communication = self::format($base);
 
-            if (!$this->repository->communicationExists($communication)) {
+            if ($this->repository->mayBeGenerated($communication)) {
                 return $communication;
             }
         }
@@ -40,6 +44,20 @@ class StructuredCommunicationService implements StructuredCommunicationInterface
         throw new \RuntimeException(
             'Unable to generate a unique structured communication after ' . self::MAX_ATTEMPTS . ' attempts.'
         );
+    }
+
+    public function issue(callable $create): array
+    {
+        for ($attempt = 1; true; $attempt++) {
+            $communication = $this->generate();
+            try {
+                return [$communication, $create($communication)];
+            } catch (CommunicationAlreadyIssued $e) {
+                if ($attempt >= self::MAX_ISSUES) {
+                    throw $e;
+                }
+            }
+        }
     }
 
     /**
@@ -83,6 +101,35 @@ class StructuredCommunicationService implements StructuredCommunicationInterface
         }
 
         return $check === $expected;
+    }
+
+    /** The canonical spelling of a communication isValid() accepts, its twelve digits untouched. */
+    public static function canonical(string $communication): string
+    {
+        $digits = preg_replace('/\D/', '', $communication) ?? '';
+
+        return '+++' . substr($digits, 0, 3) . '/' . substr($digits, 3, 4) . '/' . substr($digits, 7, 5) . '+++';
+    }
+
+    /**
+     * extract() over several fields, field by field and never on a
+     * concatenation: a communication must not be assembled across a
+     * boundary where it appears in neither.
+     *
+     * @return list<string> distinct twelve-digit communications
+     */
+    public static function extractFrom(?string ...$fields): array
+    {
+        $found = [];
+        foreach ($fields as $field) {
+            foreach ($field !== null ? self::extract($field) : [] as $communication) {
+                if (!in_array($communication, $found, true)) {
+                    $found[] = $communication;
+                }
+            }
+        }
+
+        return $found;
     }
 
     /**

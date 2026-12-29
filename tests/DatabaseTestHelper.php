@@ -928,6 +928,21 @@ class DatabaseTestHelper
             FOREIGN KEY (created_by) REFERENCES user_accounts(id) ON DELETE SET NULL
         )');
 
+        $pdo->exec('CREATE TABLE url_redirects (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_path TEXT NOT NULL,
+            source_hash TEXT NOT NULL,
+            required_params TEXT NOT NULL,
+            params_hash TEXT NOT NULL,
+            destination TEXT NOT NULL,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            use_count INTEGER NOT NULL DEFAULT 0,
+            last_used_on TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT,
+            UNIQUE (source_hash, params_hash)
+        )');
+
         // The replay guard of the background e-mail handlers (schema/
         // core.sql: sent_email_claims). The UNIQUE key is the whole
         // mechanism — Core\Mail\SentEmailClaimRepository::claim() reads

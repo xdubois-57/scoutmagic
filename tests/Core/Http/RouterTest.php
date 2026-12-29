@@ -503,4 +503,28 @@ class RouterTest extends TestCase
 
         return $router;
     }
+
+    public function testAnAddressIsDeclaredWhateverItsMethod(): void
+    {
+        $router = new Router();
+        $router->addRoute('POST', '/things/{id}/archive', 'C', 'archive', 'public');
+
+        $this->assertNull($router->resolve(new Request('GET', '/things/4/archive', [], [], [], [])));
+        $this->assertSame('/things/{id}/archive', $router->declaredPathFor('/things/4/archive'));
+        $this->assertNull($router->declaredPathFor('/things/four/archive'));
+        $this->assertTrue(Router::patternMatches('/things/{id}', '/things/4'));
+        $this->assertFalse(Router::patternMatches('/things/{id}', '/things'));
+    }
+
+    public function testThePageServingAnAddressIsAGetRouteWithALabel(): void
+    {
+        $router = new Router();
+        $router->addRoute('POST', '/things/{id}', 'C', 'save', 'public', ['label' => 'Saved', 'parents' => []]);
+        $router->addRoute('GET', '/things/{id}', 'C', 'show', 'chief', ['label' => 'Thing', 'parents' => []]);
+        $router->addRoute('GET', '/things/{id}/export', 'C', 'export', 'chief');
+
+        $this->assertSame(['label' => 'Thing', 'roleMin' => 'chief'], $router->pageServing('/things/4'));
+        $this->assertNull($router->pageServing('/things/4/export'));
+        $this->assertNull($router->pageServing('/absent'));
+    }
 }

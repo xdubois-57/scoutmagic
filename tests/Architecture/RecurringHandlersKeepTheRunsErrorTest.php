@@ -76,6 +76,7 @@ final class RecurringHandlersKeepTheRunsErrorTest extends TestCase
             \Modules\Finance\Task\ReconcileReceivablesHandler::class => 'finance',
             \Modules\Finance\Task\PurgeCampaignFilesHandler::class => 'finance',
             \Modules\Finance\Task\RemoveFallbackKeyMovementsHandler::class => 'finance',
+            \Modules\Finance\Task\IndexCommunicationsHandler::class => 'finance',
             // Each module's migration of issue #1733 shares the run of
             // Core\File\Task\EncryptStoredDocumentsHandler; all four go.
             \Modules\Camps\Task\EncryptDocumentsHandler::class => 'camps',

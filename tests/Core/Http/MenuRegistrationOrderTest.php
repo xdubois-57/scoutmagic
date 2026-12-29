@@ -129,7 +129,7 @@ class MenuRegistrationOrderTest extends TestCase
         $this->assertSame('Installation & serveur', $labels[0]);
         $this->assertSame(
             [
-                'Modules', 'Pages de texte', 'Correspondances Desk', 'Paramètres', 'RGPD',
+                'Modules', 'Pages de texte', 'Redirections d\'URL', 'Correspondances Desk', 'Paramètres', 'RGPD',
                 'Actions planifiées', 'Comptes superadmin', 'Maintenance', 'Notifications',
                 "Modèles d'e-mails", 'Courrier sortant', 'Stockage', 'Diagnostic',
                 'Synchronisation des contacts',
