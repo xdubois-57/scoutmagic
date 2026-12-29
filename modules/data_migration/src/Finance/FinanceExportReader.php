@@ -56,6 +56,8 @@ final class FinanceExportReader
     public const COLUMN_COMMUNICATION = 'communication';
     public const COLUMN_CATEGORY = 'category';
     public const COLUMN_COMMENT = 'comment';
+    /** What the bank wrote of the movement, its `REFERENCE BANQUE` among it (issue #2222). */
+    public const COLUMN_DETAILS = 'details';
 
     /** The header of each column, folded (TextNormalizerService::fold()), and the names a person reads. */
     private const HEADERS = [
@@ -70,6 +72,7 @@ final class FinanceExportReader
         self::COLUMN_COMMUNICATION => [['communication'], 'Communication'],
         self::COLUMN_CATEGORY => [['categorie'], 'Catégorie'],
         self::COLUMN_COMMENT => [['commentaires', 'commentaire'], 'Commentaires'],
+        self::COLUMN_DETAILS => [['details'], 'Détails'],
     ];
 
     private const REQUIRED = [self::COLUMN_ACCOUNT, self::COLUMN_DATE, self::COLUMN_AMOUNT];
@@ -307,6 +310,17 @@ final class FinanceExportReader
                 implode(', ', $missing)
             ));
         }
+        if (isset($columns[self::COLUMN_DETAILS]) && !isset($columns[self::COLUMN_COMMUNICATION])) {
+            // The bank's REFERENCE BANQUE is told from one the payer wrote
+            // only by comparing « Détails » with the payer's own
+            // « Communication » (issue #2073): without that column, a
+            // payer's copied reference would pass for the bank's and
+            // designate another movement (issue #2222).
+            throw new SourceRejectedException(
+                'Le fichier a une colonne « Détails » mais pas de colonne « Communication » : '
+                . 'déposez l\'export avec ses deux colonnes, ou sans la colonne « Détails ».'
+            );
+        }
         if (!isset($columns[self::COLUMN_CATEGORY]) && !isset($columns[self::COLUMN_COMMENT])) {
             throw new SourceRejectedException(
                 'Le fichier n\'a ni colonne « Catégorie » ni colonne « Commentaires » : '
@@ -367,6 +381,9 @@ final class FinanceExportReader
             ),
             'category' => $text(self::COLUMN_CATEGORY),
             'comment' => $text(self::COLUMN_COMMENT),
+            // Read as text, never as a number: the reference's digits are
+            // the bank's, leading zeros included.
+            'details' => is_string($cell(self::COLUMN_DETAILS)) ? trim($cell(self::COLUMN_DETAILS)) : '',
             'unreadable' => null,
         ];
 

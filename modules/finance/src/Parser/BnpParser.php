@@ -223,7 +223,8 @@ final class BnpParser implements BankStatementParserInterface
 
             $communication = trim($row[self::COL_COMMUNICATION] ?? '');
             self::refuseSpreadsheetRounding($communication, (string) ($row[self::COL_DETAILS] ?? ''), $line);
-            $bankReference = $this->extractBankReference((string) ($row[self::COL_DETAILS] ?? ''), $communication);
+            // One rule with the data migration (#2222): see BnpBankReference.
+            $bankReference = BnpBankReference::extract((string) ($row[self::COL_DETAILS] ?? ''), $communication);
             if ($bankReference === null) {
                 $unimported[] = UnimportedLine::withoutReference($accountIban, $line, $date, $amount);
                 continue;
@@ -362,34 +363,6 @@ final class BnpParser implements BankStatementParserInterface
         }
 
         return $found;
-    }
-
-    /**
-     * The LAST "REFERENCE BANQUE :" of « Détails » (#2038). The payer's own
-     * communication comes before the bank's reference in that field, so a
-     * payer who writes "REFERENCE BANQUE : <a reference already on the
-     * account>" made the first occurrence theirs — and insertOrSkip() then
-     * set their payment aside as a duplicate, without a trace.
-     *
-     * Digits only, as the bank writes it. With `\S+`, a payer who wrote the
-     * bare label « REFERENCE BANQUE : » made the scan capture the next
-     * word — « REFERENCE », the start of the bank's own marker — and step
-     * over that marker, so every such payer got the same constant key.
-     *
-     * The bank wrote a reference only if « Détails » holds more of these
-     * labels than the payer's own « Communication » does: on a row where
-     * the bank wrote none, the last one is the payer's, and the row has no
-     * reference: null, and it is not imported (#2073).
-     */
-    private function extractBankReference(string $details, string $communication): ?string
-    {
-        $labels = '/REFERENCE\s*BANQUE/iu';
-        $writtenByBank = preg_match_all($labels, $details) > preg_match_all($labels, $communication);
-        if ($writtenByBank && preg_match_all('/REFERENCE BANQUE\s*:\s*(\d+)/u', $details, $matches) > 0) {
-            return $matches[1][array_key_last($matches[1])];
-        }
-
-        return null;
     }
 
     /**

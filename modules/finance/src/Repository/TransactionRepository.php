@@ -186,6 +186,40 @@ class TransactionRepository
     }
 
     /**
+     * The movements of these accounts keyed by one of these bank references
+     * (issue #2222), any date, any fiscal year, by id. The references are
+     * compared as the strings they are: « 0042 » is not « 42 ».
+     *
+     * @param list<int> $accountIds
+     * @param list<string> $bankReferences
+     * @return list<Transaction>
+     */
+    public function findByAccountsBankReferences(array $accountIds, array $bankReferences): array
+    {
+        if ($accountIds === [] || $bankReferences === []) {
+            return [];
+        }
+
+        $accounts = implode(',', array_fill(0, count($accountIds), '?'));
+        $found = [];
+        // A few hundred placeholders per query: a whole file's references
+        // stay well under every engine's limit.
+        foreach (array_chunk(array_values(array_unique($bankReferences)), 500) as $chunk) {
+            $references = implode(',', array_fill(0, count($chunk), '?'));
+            $stmt = $this->pdo->prepare(
+                "SELECT * FROM finance_transactions WHERE account_id IN ({$accounts})"
+                    . " AND bank_reference IN ({$references}) ORDER BY id ASC"
+            );
+            $stmt->execute([...$accountIds, ...$chunk]);
+            foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                $found[] = $this->hydrate($row);
+            }
+        }
+
+        return $found;
+    }
+
+    /**
      * A former site's category and comment on one movement (issue #2074):
      * what is given is written, what is null is kept. The category counts as
      * a manual choice, like one picked on the movements page, so neither a

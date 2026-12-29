@@ -46,6 +46,35 @@ interface MovementNoteImportInterface
     public function movementsOf(array $accountIds, int $amountCents, string $fromDate, string $toDate): array;
 
     /**
+     * The reference BNP Paribas Fortis wrote in this « Détails »
+     * (`REFERENCE BANQUE : …`), read exactly as the BNP statement import
+     * reads it to key the movement (issues #2038, #2073): the bank's last
+     * marker, never the payer's, its digits kept as written. Null when the
+     * bank wrote none, or when the digits a spreadsheet may have rounded
+     * (`2,61201E+12`) cannot be trusted whole.
+     */
+    public function bankReferenceIn(string $details, string $communication): ?string;
+
+    /**
+     * Whether this text names a bank reference at all — `REFERENCE BANQUE`,
+     * readable or not —, so that a « Détails » carrying one that
+     * bankReferenceIn() cannot read is told from one carrying none.
+     */
+    public function mentionsBankReference(string $details): bool;
+
+    /**
+     * The movements of these accounts keyed by one of these bank
+     * references, whatever their date, amount or fiscal year, with
+     * NotedMovement::$bankReference and NotedMovement::$amountCents read.
+     * A reference no movement carries is simply absent.
+     *
+     * @param list<int> $accountIds
+     * @param list<string> $bankReferences
+     * @return list<NotedMovement>
+     */
+    public function movementsWithBankReferences(array $accountIds, array $bankReferences): array;
+
+    /**
      * The active category of this name — case, accents, punctuation and
      * spacing do not count — or null when there is none, or more than one.
      */

@@ -54,6 +54,7 @@ ce fichier.
 | `Séquence` | non | La référence de la ligne sur l'ancien site. `0` désigne un mouvement **non finalisé**, qui peut encore changer : la ligne est ignorée. |
 | `Contrepartie` | non | L'IBAN de l'autre partie : il départage deux mouvements du même jour et du même montant. |
 | `Communication` | non | La communication du virement, structurée (`+++100/0000/00101+++`) ou libre : elle départage ensuite. Une cellule numérique est lue comme ses chiffres, sans remettre le zéro initial qu'un nombre perd : le libellé bancaire qui contient ces chiffres départage. |
+| `Détails` | non | Le texte que la banque donne du mouvement, tel que le CSV de BNP Paribas Fortis l'écrit. La référence qu'il porte (`REFERENCE BANQUE : 2612050000001`) retrouve le mouvement à elle seule (§ 4). Écrit comme du texte, jamais comme un nombre. `Details` est aussi reconnu. Elle exige la colonne `Communication` : c'est en les comparant que la référence de la banque se distingue de celle qu'un payeur aurait recopiée ; un fichier qui a l'une sans l'autre est refusé. |
 
 Une colonne obligatoire absente, ou une colonne nommée deux fois, fait
 **refuser le fichier entier**, avant toute écriture, avec le nom de la
@@ -70,9 +71,10 @@ Exemple de lignes (les colonnes du milieu sont omises) :
 
 ## 3. Ce qui est repris
 
-- **Une cellule remplie remplace** la valeur de ScoutMagic ; **une cellule
-  vide la laisse intacte**. Le commentaire est remplacé en entier, jamais
-  complété.
+- **Une cellule remplie remplace** la valeur de ScoutMagic, **même choisie
+  ou saisie à la main** ; **une cellule vide** (ou d'espaces) **la laisse
+  intacte**, chaque colonne indépendamment. Le commentaire est remplacé en
+  entier, jamais complété.
 - **La catégorie** est cherchée par son nom parmi les catégories **actives**
   de ScoutMagic, sans tenir compte de la casse, des accents ni des espaces.
   Elle devient un **choix manuel** : ni les règles automatiques, ni l'IA, ni
@@ -82,9 +84,9 @@ Exemple de lignes (les colonnes du milieu sont omises) :
 - **Une catégorie inconnue est créée**, active, sous le nom que le fichier
   lui donne, par la première ligne écrite qui la porte ; sa description dit
   qu'elle vient de l'ancien site. L'aperçu nomme chaque catégorie à créer
-  avec son nombre de lignes. Seuls les **vingt premiers noms** de catégorie
-  du fichier, dans l'ordre du fichier, peuvent être créés ; au-delà, les
-  lignes sont comptées sans être nommées et leur catégorie ne change pas.
+  avec son nombre de lignes, parmi les cinquante premiers noms de catégorie
+  du fichier ; au-delà, il compte leurs lignes sans les nommer. **Toutes sont créées**, quelle que
+  soit leur position dans le fichier, et seulement pour une ligne écrite.
 - Une catégorie n'est **pas créée** quand ScoutMagic en a déjà une
   **désactivée** de ce nom, ou plusieurs : la catégorie du mouvement ne
   change pas, l'aperçu le dit. Dans ces deux cas, le commentaire de la
@@ -95,7 +97,34 @@ Exemple de lignes (les colonnes du milieu sont omises) :
 
 ## 4. Retrouver le mouvement
 
-Une ligne désigne le mouvement de ScoutMagic :
+### Par la référence bancaire
+
+Quand `Détails` porte la référence que la banque y a écrite, la ligne
+désigne **le seul mouvement**, des comptes du site qui portent l'IBAN de
+`Numéro de compte` (archivés compris, tout exercice confondu), **qui a
+cette référence**. Rien d'autre n'est comparé : une date, un montant, une
+contrepartie ou une communication différents, ou arrondis par un tableur,
+n'empêchent rien. La référence est lue comme l'import des extraits BNP la
+lit : le **dernier** `REFERENCE BANQUE :` suivi de chiffres, à condition que
+`Détails` en compte plus que `Communication` (sinon le seul est celui du
+payeur), tous ses chiffres gardés, zéros initiaux compris.
+
+| Situation | Effet |
+|---|---|
+| Un seul mouvement porte la référence | La ligne s'applique ; l'aperçu compte les lignes retrouvées ainsi |
+| Aucun | Ignorée : « Aucun mouvement de ce compte ne porte cette référence bancaire ». **La ligne n'est pas cherchée autrement** : un mouvement du même jour et du même montant pourrait être une autre opération |
+| Plusieurs (plusieurs comptes du même IBAN) | Ambiguë : « Plusieurs mouvements portent cette référence bancaire » |
+| `Détails` nomme une référence que la banque n'a pas écrite en entier (celle du payeur seule, un intitulé sans chiffres, des chiffres arrondis) | Ignorée : « Référence bancaire illisible dans la colonne « Détails » ». Rien n'est deviné |
+| Une autre ligne a le même compte et la même référence, où qu'elle soit dans le fichier | Ambiguës toutes les deux : « Une autre ligne du fichier porte la même référence bancaire » |
+
+Un mouvement importé d'un extrait **CODA** n'est pas identifié par cette
+référence : une ligne qui la porte ne le retrouve pas. Importez ces périodes
+depuis le CSV de BNP Paribas Fortis, ou déposez un fichier sans `Détails`.
+
+### Sans référence bancaire
+
+Une ligne sans `Détails`, ou dont `Détails` ne nomme aucune référence,
+désigne le mouvement de ScoutMagic :
 
 1. d'un compte du site qui porte l'IBAN de `Numéro de compte`, archivé ou
    non ;
@@ -117,7 +146,7 @@ Une ligne désigne le mouvement de ScoutMagic :
 | Plusieurs mouvements, dont un au libellé qu'un tableur a arrondi (`1,03195E+11`) | Ambiguë : « … dont un au libellé arrondi par un tableur ». Réimporter l'extrait d'origine de la banque le répare |
 | Plusieurs mouvements, et la `Communication` du fichier est arrondie | Ambiguë : « … la communication du fichier est arrondie par un tableur ». Rien n'est deviné |
 | Une autre ligne du fichier a le même compte, la même date, le même montant, la même contrepartie et la même communication | Ambiguës toutes les deux : « Ligne identique à une autre ligne du fichier ». Rien n'est écrit |
-| Deux lignes du fichier, même différentes, retrouvent le même mouvement | Ambiguës toutes les deux : « Une autre ligne du fichier désigne le même mouvement ». Rien n'est écrit |
+| Deux lignes du fichier, même différentes, retrouvent le même mouvement, l'une par sa référence et l'autre sans, ou toutes deux sans | Ambiguës toutes les deux : « Une autre ligne du fichier désigne le même mouvement ». Rien n'est écrit |
 | `Séquence` vaut `0` | Ignorée : « Mouvement non finalisé sur l'ancien site » |
 | Ni catégorie ni commentaire | Ignorée : « Rien à reprendre sur cette ligne » |
 | Numéro de compte absent, date ou montant illisibles, commentaire trop long | Ignorée : « Ligne illisible : … » |

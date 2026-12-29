@@ -11,6 +11,7 @@ namespace Tests\Modules\DataMigration\Support;
 use Core\Service\TextNormalizerService;
 use Modules\Finance\Api\MovementNoteImportInterface;
 use Modules\Finance\Api\NotedMovement;
+use Modules\Finance\Parser\BnpBankReference;
 
 /**
  * The finance module's half of « Catégories et commentaires des
@@ -34,6 +35,9 @@ final class FakeMovementNoteImport implements MovementNoteImportInterface
     /** @var list<array{0: string, 1: ?int}> name, actor — every category created */
     public array $created = [];
 
+    /** @var int how many times movementsWithBankReferences() was asked */
+    public int $referenceLookups = 0;
+
     /** @var array<string, true> names a disabled category already bears */
     public array $disabled = [];
 
@@ -54,7 +58,8 @@ final class FakeMovementNoteImport implements MovementNoteImportInterface
         ?int $categoryId = null,
         ?string $comment = null,
         int $accountId = 1,
-        bool $categoryIsManual = true
+        bool $categoryIsManual = true,
+        ?string $bankReference = null
     ): void {
         $this->movements[$id] = new NotedMovement(
             $id,
@@ -64,7 +69,9 @@ final class FakeMovementNoteImport implements MovementNoteImportInterface
             $bankText,
             $categoryId,
             $comment,
-            $categoryIsManual
+            $categoryIsManual,
+            $bankReference,
+            $cents
         );
         $this->cents[$id] = $cents;
     }
@@ -82,6 +89,33 @@ final class FakeMovementNoteImport implements MovementNoteImportInterface
                 && $this->cents[$id] === $amountCents
                 && $movement->date >= $fromDate
                 && $movement->date <= $toDate
+            ) {
+                $found[] = $movement;
+            }
+        }
+
+        return $found;
+    }
+
+    /** The finance module's own reading: one rule with its statement import. */
+    public function bankReferenceIn(string $details, string $communication): ?string
+    {
+        return BnpBankReference::extractWhole($details, $communication);
+    }
+
+    public function mentionsBankReference(string $details): bool
+    {
+        return BnpBankReference::isMentioned($details);
+    }
+
+    public function movementsWithBankReferences(array $accountIds, array $bankReferences): array
+    {
+        $this->referenceLookups++;
+        $found = [];
+        foreach ($this->movements as $movement) {
+            if (in_array($movement->accountId, $accountIds, true)
+                && $movement->bankReference !== null
+                && in_array($movement->bankReference, $bankReferences, true)
             ) {
                 $found[] = $movement;
             }
@@ -144,7 +178,9 @@ final class FakeMovementNoteImport implements MovementNoteImportInterface
             $movement->bankText,
             $categoryId ?? $movement->categoryId,
             $comment ?? $movement->comment,
-            $categoryId !== null || $movement->categoryIsManual
+            $categoryId !== null || $movement->categoryIsManual,
+            $movement->bankReference,
+            $movement->amountCents
         );
 
         return true;

@@ -236,6 +236,88 @@ final class FinanceMovementNotesImportOnMysqlTest extends TestCase
     }
 
     /**
+     * Issue #2222 on the production engine: two movements of one day,
+     * amount and structured communication, found each by the bank
+     * reference of its « Détails » — as a string, its leading zeros kept —
+     * and an old one found whatever its date and amount; a movement
+     * annotated by hand takes the file's values; a reference no movement
+     * carries writes nothing, though a movement of that day and amount
+     * exists. Past twenty categories, every missing one is created.
+     */
+    public function testBankReferencesFindTheirMovementsAndNothingElse(): void
+    {
+        $first = $this->movement('2026-12-05', 82.0, 'VIREMENT +++100/0000/00101+++', null, '0026120500000001');
+        $second = $this->movement('2026-12-05', 82.0, 'VIREMENT +++100/0000/00101+++', null, '0026120500000002');
+        $unrelated = $this->movement('2026-12-06', 15.0, 'VIREMENT', null, '2612060000003');
+        // Annotated by hand on this site before the migration.
+        $this->pdo->prepare('INSERT INTO finance_categories (name, description) VALUES (?, ?)')
+            ->execute(['Chocolats', 'Chocolats']);
+        $this->transactions->applyImportedNotes($second, (int) $this->pdo->lastInsertId(), 'saisi à la main');
+        $details = static fn (string $reference): string =>
+            'VIREMENT COMMUNICATION : +++100/0000/00101+++ REFERENCE BANQUE : ' . $reference . ' DATE VALEUR : 05/12/2026';
+        $rows = [['Numéro de compte', 'Date', 'Montant', 'Communication', 'Détails', 'Catégorie', 'Commentaires']];
+        $rows[] = [FinanceExportWorkbook::ACCOUNT, '2026-12-05', 82, '+++100/0000/00101+++', $details('0026120500000002'), 'Cotisations', 'Robin'];
+        $rows[] = [FinanceExportWorkbook::ACCOUNT, '2020-01-01', 1, null, $details('0026120500000001'), 'Nouvelle 0', 'Eden'];
+        $rows[] = [FinanceExportWorkbook::ACCOUNT, '2026-12-06', 15, null, $details('26120600000039'), 'Nouvelle 1', 'Personne'];
+        for ($i = 2; $i < 25; $i++) {
+            $this->movement('2026-11-01', 1.0 + $i, 'VIREMENT', null, 'R' . $i);
+            $rows[] = [FinanceExportWorkbook::ACCOUNT, '2026-11-01', 1 + $i, null, $details((string) (9000 + $i)), 'Nouvelle ' . $i, null];
+        }
+        $items = $this->items($rows);
+
+        $this->assertSame(
+            FinanceMovementNotesImporter::REASON_REFERENCE_NO_MATCH,
+            $this->importer->inspect($items[2], $this->context())->reason,
+            'no fallback to the movement of that day and amount'
+        );
+        foreach ([0, 1] as $position) {
+            $this->assertSame(ItemVerdict::IMPORT, $this->importer->inspect($items[$position], $this->context())->outcome);
+            $this->importer->write($items[$position], $this->context());
+        }
+
+        $this->assertSame('Robin', $this->transactions->findById($second)?->comment);
+        $lookup = $this->pdo->prepare('SELECT id FROM finance_categories WHERE name = ?');
+        $lookup->execute(['Cotisations']);
+        $cotisations = (int) $lookup->fetchColumn();
+        $this->assertSame($cotisations, $this->transactions->findById($second)?->categoryId, 'the file\'s category replaces the hand\'s');
+        $this->assertSame('Eden', $this->transactions->findById($first)?->comment);
+        $this->assertSame(82.0, $this->transactions->findById($first)?->amount, 'nothing else changes');
+        $this->assertSame('0026120500000001', $this->transactions->findById($first)?->bankReference);
+        $this->assertNull($this->transactions->findById($unrelated)?->comment);
+
+        // The lines by amount and date (references 9002…) find nothing by
+        // reference: no category of theirs is created.
+        foreach (array_slice($items, 3) as $item) {
+            $this->assertSame(
+                FinanceMovementNotesImporter::REASON_REFERENCE_NO_MATCH,
+                $this->importer->inspect($item, $this->context())->reason
+            );
+        }
+        $count = $this->createdNouvelles();
+        $this->assertSame(1, $count, 'only the category of the line written');
+    }
+
+    /** Past the twentieth name of the file, a missing category is created like the first. */
+    public function testEveryMissingCategoryIsCreatedPastTheTwentieth(): void
+    {
+        $rows = [['Numéro de compte', 'Date', 'Montant', 'Catégorie']];
+        for ($i = 0; $i < 25; $i++) {
+            $this->movement('2026-11-01', 1.0 + $i, 'VIREMENT');
+            $rows[] = [FinanceExportWorkbook::ACCOUNT, '2026-11-01', 1 + $i, $i === 22 ? 'Cotisations' : 'Nouvelle ' . $i];
+        }
+        foreach ($this->items($rows) as $item) {
+            $this->assertSame(ItemVerdict::IMPORT, $this->importer->inspect($item, $this->context())->outcome);
+            $this->importer->write($item, $this->context());
+        }
+
+        $count = $this->createdNouvelles();
+        $this->assertSame(24, $count);
+        $created = $this->pdo->prepare('SELECT COUNT(*) FROM finance_categories WHERE name = ?');
+        $created->execute(['Nouvelle 24']);
+        $this->assertSame(1, (int) $created->fetchColumn());
+    }
+
+    /**
      * @param list<list<mixed>>|null $rows
      * @return list<SourceItem>
      */
@@ -254,6 +336,14 @@ final class FinanceMovementNotesImportOnMysqlTest extends TestCase
         ));
     }
 
+    private function createdNouvelles(): int
+    {
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM finance_categories WHERE name LIKE ?');
+        $stmt->execute(['Nouvelle %']);
+
+        return (int) $stmt->fetchColumn();
+    }
+
     private function context(): ImportContext
     {
         return new ImportContext(
@@ -267,12 +357,17 @@ final class FinanceMovementNotesImportOnMysqlTest extends TestCase
         );
     }
 
-    private function movement(string $date, float $amount, string $label, ?string $counterparty = null): int
-    {
+    private function movement(
+        string $date,
+        float $amount,
+        string $label,
+        ?string $counterparty = null,
+        ?string $bankReference = null
+    ): int {
         return $this->transactions->create(
             $this->accountId,
             $this->yearId,
-            'REF-' . bin2hex(random_bytes(4)),
+            $bankReference ?? 'REF-' . bin2hex(random_bytes(4)),
             $date,
             $label,
             $amount,

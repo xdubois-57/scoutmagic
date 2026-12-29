@@ -14,6 +14,7 @@ use Core\Service\TextNormalizerService;
 use Modules\Finance\Api\FinanceException;
 use Modules\Finance\Api\MovementNoteImportInterface;
 use Modules\Finance\Api\NotedMovement;
+use Modules\Finance\Parser\BnpBankReference;
 use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\CategoryRepository;
 use Modules\Finance\Repository\Transaction;
@@ -59,23 +60,46 @@ final class MovementNoteImportService implements MovementNoteImportInterface
 
     public function movementsOf(array $accountIds, int $amountCents, string $fromDate, string $toDate): array
     {
-        $noted = [];
-        foreach ($this->transactions->findByAccountsAmountBetween($accountIds, $amountCents, $fromDate, $toDate)
-            as $movement) {
-            $counterparty = IbanNormalizer::normalize((string) $movement->counterpartyAccount);
-            $noted[] = new NotedMovement(
-                $movement->id,
-                $movement->accountId,
-                substr($movement->transactionDate, 0, 10),
-                $counterparty !== '' ? $counterparty : null,
-                trim($movement->label . ' ' . ($movement->structuredCommunication ?? '')),
-                $movement->categoryId,
-                $movement->comment,
-                $movement->categorySource === Transaction::CATEGORY_SOURCE_MANUAL
-            );
-        }
+        return array_map(
+            [self::class, 'noted'],
+            $this->transactions->findByAccountsAmountBetween($accountIds, $amountCents, $fromDate, $toDate)
+        );
+    }
 
-        return $noted;
+    public function bankReferenceIn(string $details, string $communication): ?string
+    {
+        return BnpBankReference::extractWhole($details, $communication);
+    }
+
+    public function mentionsBankReference(string $details): bool
+    {
+        return BnpBankReference::isMentioned($details);
+    }
+
+    public function movementsWithBankReferences(array $accountIds, array $bankReferences): array
+    {
+        return array_map(
+            [self::class, 'noted'],
+            $this->transactions->findByAccountsBankReferences($accountIds, $bankReferences)
+        );
+    }
+
+    private static function noted(Transaction $movement): NotedMovement
+    {
+        $counterparty = IbanNormalizer::normalize((string) $movement->counterpartyAccount);
+
+        return new NotedMovement(
+            $movement->id,
+            $movement->accountId,
+            substr($movement->transactionDate, 0, 10),
+            $counterparty !== '' ? $counterparty : null,
+            trim($movement->label . ' ' . ($movement->structuredCommunication ?? '')),
+            $movement->categoryId,
+            $movement->comment,
+            $movement->categorySource === Transaction::CATEGORY_SOURCE_MANUAL,
+            $movement->bankReference,
+            (int) round($movement->amount * 100)
+        );
     }
 
     public function categoryIdByName(string $name): ?int
