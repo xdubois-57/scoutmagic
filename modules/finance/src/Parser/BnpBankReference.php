@@ -65,7 +65,10 @@ final class BnpBankReference
         // whose reading BnpParser keeps exactly as it was.
         $labels = '/REFERENCE\s*BANQUE/iu';
         if (preg_match_all($labels, $details) <= preg_match_all($labels, $communication)
-            || preg_match_all('/REFERENCE\s*BANQUE(?:\s*:\s*(\S*))?/iu', $details, $tokens) < 1
+            // The token is read in a lookahead: a bare label right before
+            // the bank's marker must not swallow that marker's first word
+            // and hide it (#2038).
+            || preg_match_all('/REFERENCE\s*BANQUE(?=(?:\s*:\s*(\S*))?)/iu', $details, $tokens) < 1
         ) {
             return null;
         }
