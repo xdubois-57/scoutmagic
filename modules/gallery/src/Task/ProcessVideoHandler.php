@@ -152,12 +152,12 @@ class ProcessVideoHandler implements AbandonAwareTaskHandler
             $video->extractPoster($sourceTempPath, $posterTempPath);
 
             $mediumTempPath = $tempDir . '/med.mp4';
-            $video->transcode($sourceTempPath, $mediumTempPath, 720);
+            $video->transcode($sourceTempPath, $mediumTempPath, 720, $probe['hdr']);
 
             $largeTempPath = null;
             if ($probe['height'] > 720) {
                 $largeTempPath = $tempDir . '/lg.mp4';
-                $video->transcode($sourceTempPath, $largeTempPath, 1080);
+                $video->transcode($sourceTempPath, $largeTempPath, 1080, $probe['hdr']);
             }
 
             if ($album === null) {
