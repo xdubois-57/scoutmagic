@@ -8,9 +8,12 @@ declare(strict_types=1);
 
 namespace Modules\Trombinoscope\Service;
 
+use Core\Badge\Badge;
 use Core\Member\MemberProfile;
 use Core\Member\SectionService;
 use Core\Pdf\DompdfOptions;
+use Core\Service\TextNormalizerService;
+use Core\View\MemberNameFilterExtension;
 use Dompdf\Dompdf;
 use Modules\Trombinoscope\Pdf\SectionView;
 use Modules\Trombinoscope\Pdf\StaffPhotoEmbedder;
@@ -184,6 +187,9 @@ class TrombinoscopePdfService
                     $showContacts ? ($profile->mobile ?: $profile->phone) : null,
                     $showContacts ? $profile->email : null,
                     $this->photoEmbedder->fileIdFor($profile->memberId, $scoutYearId),
+                    // Assigning, removing, renaming or retiring a badge
+                    // changes the card (issue #2169).
+                    self::badgeNames($profile),
                 ];
             }
         }
@@ -344,20 +350,31 @@ class TrombinoscopePdfService
         bool $showContacts,
         int $sectionId
     ): StaffView {
-        $civilName = trim($member->firstName . ' ' . $member->lastName);
+        // The same names as on the page (issue #2169): Desk data is shown
+        // normalised, never rewritten.
+        $civilName = MemberNameFilterExtension::fullName($member);
         // The card's title, as on the page (issue #722): « Guépard (Akela) »,
         // « Élie (Akela) » — the civil name always follows underneath.
         $sectionTotem = $member->sectionTotemFor($sectionId);
 
+        $title = TextNormalizerService::normalizeName($member->getDisplayName());
+
         return new StaffView(
-            displayName: $member->getDisplayName() . ($sectionTotem !== null ? ' (' . $sectionTotem . ')' : ''),
+            displayName: $title . ($sectionTotem !== null ? ' (' . $sectionTotem . ')' : ''),
             civilName: $civilName,
             initials: $this->initials($member),
             photoDataUri: $this->photoEmbedder->dataUriFor($member->memberId, $scoutYearId),
             phone: $showContacts ? ($member->mobile ?: $member->phone) : null,
             email: $showContacts ? $member->email : null,
-            isLead: $isLead
+            isLead: $isLead,
+            badges: self::badgeNames($member)
         );
+    }
+
+    /** @return list<string> */
+    private static function badgeNames(MemberProfile $member): array
+    {
+        return array_values(array_map(static fn(Badge $badge): string => $badge->name, $member->badges));
     }
 
     private function initials(MemberProfile $member): string

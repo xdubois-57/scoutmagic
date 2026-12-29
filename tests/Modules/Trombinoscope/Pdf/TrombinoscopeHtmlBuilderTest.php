@@ -224,4 +224,18 @@ class TrombinoscopeHtmlBuilderTest extends TestCase
         $this->assertStringNotContainsString('display:grid', $html);
         $this->assertStringContainsString('<table', $html);
     }
+
+    /** Issue #2169: « Responsable » first, then the badges, escaped, in yellow. */
+    public function testBadgesFollowResponsableAsYellowChips(): void
+    {
+        $member = new StaffView('Akela', 'Antonin Dupont', 'AD', null, null, null, true, ['<b>Trésorier</b>']);
+        $other = new StaffView('Bagheera', 'Zoé Martin', 'ZM', null, null, null, false, ['Matériel']);
+
+        $html = $this->build([$this->section('Louveteaux', staff: [$member, $other])]);
+
+        $this->assertStringContainsString('&lt;b&gt;Trésorier&lt;/b&gt;</span>', $html);
+        $this->assertStringContainsString('color:#212529;background-color:#ffc107;', $html);
+        $this->assertLessThan(strpos($html, 'Trésorier'), strpos($html, 'Responsable</span>'));
+        $this->assertSame(1, substr_count($html, 'Responsable</span>'));
+    }
 }

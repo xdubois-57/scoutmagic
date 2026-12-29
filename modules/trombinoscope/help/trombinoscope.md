@@ -53,7 +53,8 @@ de section restent visibles : on sait toujours à qui écrire.
 Le bouton « Télécharger le PDF », en haut de la page, produit un
 document prêt à imprimer : d'abord un annuaire d'une page — un
 responsable par section, avec ses coordonnées et l'adresse de sa
-section — puis une page par section avec tous ses animateurs.
+section — puis une page par section avec tous ses animateurs et leurs
+badges, comme à l'écran.
 
 Inutile de tout imprimer : la première page suffit à savoir qui
 contacter, et chaque page porte le nom de sa section en tête. Le
