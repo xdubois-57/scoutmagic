@@ -1318,6 +1318,9 @@ function scoutmagicBootstrapScheduler(
         // Once, then never again: the movements imported under a key no
         // import writes any more (issue #2073).
         \Modules\Finance\Task\RemoveFallbackKeyMovementsHandler::bootstrap($schedulerService, $settingService);
+        // The structured communications already given and already seen at
+        // the bank, caught up until a run finds nothing left (issue #2201).
+        \Modules\Finance\Task\IndexCommunicationsHandler::bootstrap($schedulerService, $settingService);
         // The three chains that used to be armed by « Configuration >
         // Finances » alone (issue #1445), a superadmin page a unit may
         // never open: the nightly reconciliation FamilyPaymentService

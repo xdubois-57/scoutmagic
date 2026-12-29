@@ -173,6 +173,22 @@ final class ConstraintViolation
     }
 
     /**
+     * Whether $e says that a table does not exist: 1146 on MySQL and
+     * MariaDB. SQLite has one code for every bad statement, so there the
+     * message decides.
+     */
+    public static function isMissingTable(\PDOException $e): bool
+    {
+        $errorInfo = is_array($e->errorInfo) ? $e->errorInfo : [];
+
+        return match ($errorInfo[1] ?? null) {
+            1146 => true,
+            1 => str_starts_with((string) ($errorInfo[2] ?? ''), 'no such table'),
+            default => false,
+        };
+    }
+
+    /**
      * Whether $e is a foreign key refusing a row whose referenced row does
      * not exist — 1452 on MySQL and MariaDB, SQLite's 19 with its
      * « FOREIGN KEY constraint failed » message — and nothing else: not a

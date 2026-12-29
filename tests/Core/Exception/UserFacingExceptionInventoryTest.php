@@ -84,6 +84,7 @@ final class UserFacingExceptionInventoryTest extends TestCase
         \Modules\Calendar\Service\CalendarException::class,
         \Modules\Finance\Service\CampaignImportException::class,
         \Modules\Finance\Api\FinanceException::class,
+        \Modules\Finance\Api\CommunicationAlreadyIssued::class,
         \Modules\Camps\Service\CampsException::class,
         \Modules\Covoiturage\Service\AudienceWideningException::class,
         \Modules\Covoiturage\Service\CarpoolChangedException::class,

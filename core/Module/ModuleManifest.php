@@ -151,6 +151,7 @@ class ModuleManifest
      *     }
      * > $emails
      * @param string[] $helpAudiences
+     * @param list<string> $restoreKeeps
      */
     public function __construct(
         public readonly string $id,
@@ -233,8 +234,61 @@ class ModuleManifest
         // Core\Help\Discovery\HelpAudienceProvider the module's block of
         // the composition root registers. Same "last parameter with a
         // default" rule as above.
-        public readonly array $helpAudiences = []
+        public readonly array $helpAudiences = [],
+        // The tables of this module whose rows a restore must not lose
+        // (module.json's `restore_keeps`, issue #2201): what this server
+        // promised since the restored date, not the unit's data. Read by
+        // Core\Maintenance\Restore\RestoreStateSnapshot. Same "last
+        // parameter with a default" rule as above.
+        public readonly array $restoreKeeps = []
     ) {
+    }
+
+    /**
+     * A module names its own tables only, each once: the name ends up in a
+     * statement, and a restore must not be told to keep somebody else's rows.
+     *
+     * @return list<string>
+     * @throws ModuleException
+     */
+    private static function validateRestoreKeeps(string $id, mixed $tables): array
+    {
+        if (!is_array($tables) || !array_is_list($tables)) {
+            throw new ModuleException("Module '{$id}' restore_keeps must be a list of table names");
+        }
+        $kept = [];
+        foreach ($tables as $i => $table) {
+            if (!is_string($table) || preg_match('/^[a-z][a-z0-9_]*$/D', $table) !== 1
+                || !str_starts_with($table, $id . '_')
+            ) {
+                throw new ModuleException(
+                    "Module '{$id}' restore_keeps[{$i}] must be one of its own tables, prefixed '{$id}_'"
+                );
+            }
+            if (in_array($table, $kept, true)) {
+                throw new ModuleException("Module '{$id}' restore_keeps[{$i}] duplicates '{$table}'");
+            }
+            $kept[] = $table;
+        }
+
+        return $kept;
+    }
+
+    /**
+     * The tables a manifest names in `restore_keeps`, read even when the
+     * rest of it is refused: a restore must keep what the module promised,
+     * whatever else is wrong with the file (issue #2201).
+     *
+     * @return list<string>
+     * @throws ModuleException when the file, its id or that list cannot be read
+     */
+    public static function restoreKeepsOf(string $path): array
+    {
+        $data = self::decode($path);
+
+        return array_key_exists('restore_keeps', $data)
+            ? self::validateRestoreKeeps(self::idOf($data, $path), $data['restore_keeps'])
+            : [];
     }
 
     /**
@@ -243,6 +297,15 @@ class ModuleManifest
      * @throws ModuleException on validation failure
      */
     public static function fromFile(string $path): self
+    {
+        return self::fromArray(self::decode($path), $path);
+    }
+
+    /**
+     * @return array<string, mixed>
+     * @throws ModuleException
+     */
+    private static function decode(string $path): array
     {
         if (!file_exists($path)) {
             throw new ModuleException("Module manifest not found: {$path}");
@@ -258,7 +321,22 @@ class ModuleManifest
             throw new ModuleException("Invalid JSON in module manifest: {$path}");
         }
 
-        return self::fromArray($data, $path);
+        return $data;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @throws ModuleException
+     */
+    private static function idOf(array $data, string $sourcePath): string
+    {
+        if (empty($data['id']) || !is_string($data['id'])) {
+            throw new ModuleException(
+                "Module manifest missing or invalid 'id'" . ($sourcePath ? " in {$sourcePath}" : '')
+            );
+        }
+
+        return $data['id'];
     }
 
     /**
@@ -269,13 +347,7 @@ class ModuleManifest
      */
     public static function fromArray(array $data, string $sourcePath = ''): self
     {
-        // Validate id
-        if (empty($data['id']) || !is_string($data['id'])) {
-            throw new ModuleException(
-                "Module manifest missing or invalid 'id'" . ($sourcePath ? " in {$sourcePath}" : '')
-            );
-        }
-        $id = $data['id'];
+        $id = self::idOf($data, $sourcePath);
 
         // Validate name
         if (empty($data['name']) || !is_string($data['name'])) {
@@ -554,7 +626,8 @@ class ModuleManifest
             $memberMergeStays,
             $privacyDeclarations,
             $privacyDataProvider,
-            $helpAudiences
+            $helpAudiences,
+            array_key_exists('restore_keeps', $data) ? self::validateRestoreKeeps($id, $data['restore_keeps']) : []
         );
     }
 

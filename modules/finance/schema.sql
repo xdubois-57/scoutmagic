@@ -171,6 +171,10 @@ CREATE TABLE IF NOT EXISTS finance_transactions (
     -- statement format carries it in a field of its own (CODA) — encrypted
     -- like the label it would otherwise be read from (issue #511).
     structured_communication BLOB NULL,
+    -- 0 until finance_movement_communications holds what this movement's
+    -- text carries: a row written before that table existed (issue #2201).
+    -- 1 once it does, 2 when that text could not be decrypted.
+    communications_indexed TINYINT(1) NOT NULL DEFAULT 0,
     -- A treasurer's answer to « Paiements à traiter » > « Non imputés »:
     -- this credit carries a valid structured communication, and still is
     -- not a payment for any ScoutMagic receivable (issue #837). Set once,
@@ -182,6 +186,7 @@ CREATE TABLE IF NOT EXISTS finance_transactions (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE INDEX idx_ft_account_reference (account_id, bank_reference),
     INDEX idx_ft_date (transaction_date),
+    INDEX idx_ft_unindexed (communications_indexed, id),
     -- (account_id, fiscal_year_id, transaction_date): the module's
     -- hottest filter (TransactionRepository::findFiltered and the
     -- dashboard's history reads) plus its ORDER BY, which otherwise
@@ -191,6 +196,20 @@ CREATE TABLE IF NOT EXISTS finance_transactions (
     CONSTRAINT fk_ft_account FOREIGN KEY (account_id) REFERENCES finance_accounts(id) ON DELETE CASCADE,
     CONSTRAINT fk_ft_scout_year FOREIGN KEY (fiscal_year_id) REFERENCES scout_years(id),
     CONSTRAINT fk_ft_category FOREIGN KEY (category_id) REFERENCES finance_categories(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- finance_movement_communications: the structured communications each
+-- movement carries, in the field of its own or in its free text, as blind
+-- indexes (issue #2201) — the text itself stays encrypted. What answers « is
+-- this communication known at the bank? » without decrypting the history.
+-- Written with the movement, rewritten when its label or comment changes,
+-- gone with it by foreign key.
+CREATE TABLE IF NOT EXISTS finance_movement_communications (
+    transaction_id INT UNSIGNED NOT NULL,
+    communication_index CHAR(64) NOT NULL,
+    PRIMARY KEY (transaction_id, communication_index),
+    INDEX idx_fmc_communication (communication_index),
+    CONSTRAINT fk_fmc_transaction FOREIGN KEY (transaction_id) REFERENCES finance_transactions(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- finance_balance_checkpoints: a known-good balance at a point in time,
@@ -501,6 +520,20 @@ CREATE TABLE IF NOT EXISTS finance_expected_receivables (
     CONSTRAINT fk_fer_account FOREIGN KEY (account_id) REFERENCES finance_accounts(id),
     CONSTRAINT fk_fer_member FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE SET NULL,
     CONSTRAINT fk_fer_category FOREIGN KEY (category_id) REFERENCES finance_categories(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- finance_issued_communications: every structured communication ever given
+-- to a receivable, kept when the receivable is deleted (issue #2201). One
+-- communication names at most one receivable for the whole life of the
+-- installation, and this primary key is what enforces it: the reservation is
+-- inserted in the receivable's own transaction. Not a UNIQUE key on
+-- finance_expected_receivables — an installation that already holds a
+-- duplicate could not take it, and it would forget a deleted receivable.
+-- The communication and a date, nothing about the payer. Kept across a
+-- restore (module.json's `restore_keeps`).
+CREATE TABLE IF NOT EXISTS finance_issued_communications (
+    communication VARCHAR(24) NOT NULL PRIMARY KEY,
+    first_issued_at DATETIME NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- finance_receivable_allocations: "this much of that bank movement pays

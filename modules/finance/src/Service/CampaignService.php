@@ -181,20 +181,22 @@ class CampaignService
                     $row['merge_data']
                 );
 
-                $this->receivables->createReceivable(
-                    self::SOURCE_MODULE,
-                    $rowId,
-                    $accountId,
-                    $row['amount_cents'],
-                    $this->communications->generate(),
-                    // No label: the payer is named by member_id, and a
-                    // decrypted name repeated here would be one more copy
-                    // of the same personal data for no reader.
-                    null,
-                    // Where these payments are booked (issue #838): the
-                    // category picked with the account, for every line.
-                    $categoryId,
-                    $row['member_id']
+                $this->communications->issue(
+                    fn (string $communication): int => $this->receivables->createReceivable(
+                        self::SOURCE_MODULE,
+                        $rowId,
+                        $accountId,
+                        $row['amount_cents'],
+                        $communication,
+                        // No label: the payer is named by member_id, and a
+                        // decrypted name repeated here would be one more copy
+                        // of the same personal data for no reader.
+                        null,
+                        // Where these payments are booked (issue #838): the
+                        // category picked with the account, for every line.
+                        $categoryId,
+                        $row['member_id']
+                    )
                 );
             }
 

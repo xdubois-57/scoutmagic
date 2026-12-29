@@ -1467,4 +1467,49 @@ class ModuleManifestTest extends TestCase
         $this->assertStringNotContainsString('isset($data[', $source);
         $this->assertGreaterThanOrEqual(12, count(self::optionalSections()));
     }
+
+    public function testRestoreKeepsNamesTheModulesOwnTables(): void
+    {
+        $base = ['id' => 'demo', 'name' => 'Demo', 'version' => '1.0.0'];
+
+        $this->assertSame([], $this->restoreKeeps($base));
+        $this->assertSame(['demo_promises'], $this->restoreKeeps($base + ['restore_keeps' => ['demo_promises']]));
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('badRestoreKeeps')]
+    public function testRestoreKeepsRefusesAnythingElse(mixed $value): void
+    {
+        $this->expectException(ModuleException::class);
+        $this->expectExceptionMessage('restore_keeps');
+
+        $this->restoreKeeps(['id' => 'demo', 'name' => 'Demo', 'version' => '1.0.0', 'restore_keeps' => $value]);
+    }
+
+    /** @return iterable<string, array{0: mixed}> */
+    public static function badRestoreKeeps(): iterable
+    {
+        yield 'not a list' => ['demo_promises'];
+        yield 'a map' => [['table' => 'demo_promises']];
+        yield 'another module' => [['finance_accounts']];
+        yield 'a core table' => [['members']];
+        yield 'not an identifier' => [['demo_a`; DROP TABLE x']];
+        yield 'a trailing newline' => [["demo_promises\n"]];
+        yield 'not a string' => [[12]];
+        yield 'twice' => [['demo_promises', 'demo_promises']];
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @return list<string>
+     */
+    private function restoreKeeps(array $data): array
+    {
+        $path = (string) tempnam(sys_get_temp_dir(), 'manifest_');
+        file_put_contents($path, (string) json_encode($data));
+        try {
+            return ModuleManifest::fromFile($path)->restoreKeeps;
+        } finally {
+            unlink($path);
+        }
+    }
 }

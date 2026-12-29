@@ -2,7 +2,7 @@
   "id": "finance",
   "name": "Finances",
   "description": "Comptes, mouvements et justificatifs.",
-  "version": "1.38.0",
+  "version": "1.39.0",
   "privacy": {
     "declarations": "Modules\\Finance\\Privacy\\FinanceProcessingDeclarations",
     "data_provider": "Modules\\Finance\\Privacy\\FinancePersonalDataProvider"
@@ -767,6 +767,14 @@
       "editable": false
     },
     {
+      "key": "finance_communications_indexed_at",
+      "default_value": "",
+      "type": "text",
+      "label": "Index des communications structurées terminé",
+      "description": "Horodatage interne : les communications structurées des demandes de paiement et des mouvements déjà présents ont été relevées. Non modifiable.",
+      "editable": false
+    },
+    {
       "key": "finance_fallback_key_movements_removed_at",
       "default_value": "",
       "type": "text",
@@ -776,6 +784,7 @@
     }
   ],
   "cookies": [],
+  "restore_keeps": ["finance_issued_communications"],
   "scheduled_tasks": [
     {
       "key": "purge_old_movements",
@@ -796,6 +805,10 @@
     {
       "key": "remove_fallback_key_movements",
       "handler": "Modules\\Finance\\Task\\RemoveFallbackKeyMovementsHandler"
+    },
+    {
+      "key": "index_communications",
+      "handler": "Modules\\Finance\\Task\\IndexCommunicationsHandler"
     },
     {
       "key": "run_categorization_rules",

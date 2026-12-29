@@ -96,7 +96,7 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
             $sourceReferenceId,
             $accountId,
             $amountCents,
-            StructuredCommunicationService::format(substr($this->digitsOnly($communication), 0, 10)),
+            StructuredCommunicationService::canonical($communication),
             $label,
             $memberId,
             $category->id
@@ -458,10 +458,5 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
     private function currentReads(): bool
     {
         return !$this->repository->seesCommittedWrites();
-    }
-
-    private function digitsOnly(string $value): string
-    {
-        return preg_replace('/\D+/', '', $value) ?? '';
     }
 }

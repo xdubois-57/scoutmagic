@@ -111,10 +111,16 @@ class SqlInjectionAuditTest extends TestCase
         ],
         'core/Maintenance/Restore/RestoreStateSnapshot.php' => [
             '$pdo->prepare(\'INSERT INTO `\' . $table . \'` (\' . $columnList . \') VALUES (\' . $placeholders . \')\')' =>
-                '$table is typed to six literal names (backups, files, event_log, settings, privacy_erasures, '
-                . 'privacy_pending_file_deletions); the columns are '
+                '$table is one of six literal core names, or a module table ModuleManifest validated '
+                . '(restore_keeps: letters, digits, underscores, prefixed by the module id) and this class '
+                . 'checked again; the columns are '
                 . 'today\'s own result metadata for that table intersected with the held row\'s keys, every value '
                 . 'is bound, and $placeholders is a run of literal question marks.',
+            ': self::rows($pdo, \'SELECT * FROM `\' . $table . \'`\');' =>
+                'Reads a module\'s restore_keeps table whole: the name was validated by ModuleManifest and passed '
+                . 'columnsOfModuleTable()\'s own identifier pattern one line above.',
+            'return self::columnNames($pdo->query(\'SELECT * FROM `\' . $table . \'` LIMIT 0\'));' =>
+                'The columns of that same table, right after the identifier pattern let its name through.',
         ],
         'core/Http/Controller/SetupController.php' => [
             '$pdo->exec(\'DROP TABLE IF EXISTS `\' . $table . \'`\');' =>
