@@ -21,9 +21,9 @@ final class ImposedCommunication
      * @param ?string $communication the canonical `+++NNN/NNNN/NNNNN+++`,
      *        null when invalid
      * @param list<CarryingMovement> $movements oldest first; empty unless free
-     * @param bool $historyComplete false while the movements imported before
-     *        the index existed are still being read: one of them may carry
-     *        the communication and not be listed yet
+     * @param bool $historyComplete false when a movement may carry the
+     *        communication and not be listed: one imported before the index
+     *        existed and not read yet, or one whose text is unreadable
      */
     public function __construct(
         public readonly string $status,

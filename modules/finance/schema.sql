@@ -173,6 +173,7 @@ CREATE TABLE IF NOT EXISTS finance_transactions (
     structured_communication BLOB NULL,
     -- 0 until finance_movement_communications holds what this movement's
     -- text carries: a row written before that table existed (issue #2201).
+    -- 1 once it does, 2 when that text could not be decrypted.
     communications_indexed TINYINT(1) NOT NULL DEFAULT 0,
     -- A treasurer's answer to « Paiements à traiter » > « Non imputés »:
     -- this credit carries a valid structured communication, and still is

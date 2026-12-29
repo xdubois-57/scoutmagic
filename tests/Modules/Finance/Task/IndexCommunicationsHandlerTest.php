@@ -139,7 +139,9 @@ final class IndexCommunicationsHandlerTest extends TestCase
 
         $this->handle();
 
-        $this->assertFalse($this->transactions->hasUnindexedCommunications());
+        $this->assertTrue($this->transactions->hasUnindexedCommunications(), 'what it carries is not known');
+        $this->assertSame(['read' => 0, 'unreadable' => 0], $this->transactions->indexNextCommunications(10));
+        $this->assertNotSame('', $this->done(), 'the task ends all the same');
         $this->assertFalse($this->receivables->mayBeGenerated(self::COMMUNICATION));
         $this->assertCount(1, $this->journal('communications_index_unreadable'));
         $this->assertSame([], $this->journal('communications_shared'));
