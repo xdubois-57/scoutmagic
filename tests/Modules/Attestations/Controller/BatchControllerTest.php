@@ -287,7 +287,7 @@ class BatchControllerTest extends TestCase
 
         $this->assertSame('Publier 2 attestations', $label());
 
-        $this->pdo->exec('UPDATE attestation_batch_lines SET is_selected = 0');
+        $this->pdo->prepare('UPDATE attestation_batch_lines SET is_selected = 0')->execute();
         $this->assertSame('Publier 0 attestation', $label());
     }
 

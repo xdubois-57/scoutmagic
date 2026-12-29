@@ -1045,6 +1045,19 @@ class AttestationPdfReaderTest extends TestCase
             'a second name beside a sentence' => [
                 [$first, ['Cadre II', 'Montant payé pour Sacha Meunier.', 'MARTIN Alice']], LineCheck::SeveralNames, 2,
             ],
+            // The letter is often addressed to a parent: it opens the
+            // certificate and names the member, so it is this one's.
+            'a parent on the first page' => [
+                [['ATTESTATION', 'MARTIN Alice', 'Sacha MEUNIER'], $annex, $figures], null, null,
+            ],
+            'the member alone far down a page, nobody at the end' => [
+                [
+                    $first,
+                    [...array_map(static fn(int $n): string => 'Ligne ' . $n, range(1, 60)), 'Sacha MEUNIER'],
+                    ['Cadre II'],
+                ],
+                LineCheck::UnnamedPage, 2,
+            ],
             'more text than a page can hold' => [[$first, self::endlessText(), $figures], LineCheck::UnnamedPage, 2],
         ];
     }

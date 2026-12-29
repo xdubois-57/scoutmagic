@@ -2526,8 +2526,9 @@ prises, et le lot partirait amputé.
 **La commande d'ensemble n'agit que sur les lignes affichées, et son libellé porte leur nombre** :
 « Désélectionner les 12 lignes affichées », jamais « tout désélectionner ». Agir en silence sur des
 lignes masquées amputerait le lot sans que personne ne le voie. Elle prend toutes les lignes affichées
-dont la case peut être cochée, « à vérifier » comprises (#2157) ; quand certaines lignes affichées ne
-peuvent pas l'être, le libellé donne les deux nombres.
+dont la case peut être cochée, « à vérifier » comprises (#2157). Avec un filtre, une ligne restée
+affichée sans être d'une fonction choisie n'est pas touchée. Quand des lignes affichées lui échappent,
+le libellé donne les deux nombres.
 
 **Les lignes non appariées et ambiguës restent visibles quel que soit le filtre.** Elles n'ont pas de
 fonction ; les masquer au premier tri les ferait disparaître sans jamais être traitées.

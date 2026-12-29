@@ -315,7 +315,7 @@ class AttestationPdfReader
             if (!self::namesAMember($fields, $directory)) {
                 // A member named in a sentence beside somebody else's name:
                 // « ne nomme aucun membre » would be false.
-                $named = self::personNames($fields, $boilerplate) !== []
+                $named = self::personNames(self::fieldsNamingNoMember($fields, $directory), $boilerplate) !== []
                     && (self::membersNamedOn($fields, $directory) ?? []) !== [];
 
                 return [$named ? LineCheck::SeveralNames : LineCheck::UnnamedPage, $page];
@@ -367,7 +367,7 @@ class AttestationPdfReader
             // it goes through the usual checks.
             $namesSomebodyElse = $named === []
                 ? self::mayNameAStranger($fields, $directory, $boilerplate)
-                : self::personNames(self::fieldsNotNaming($fields, $member, $directory), $boilerplate) !== [];
+                : self::personNames(self::fieldsNamingNoMember($fields, $directory), $boilerplate) !== [];
             if (!$namesSomebodyElse && !self::namesAMember($fields, $directory)) {
                 $cleared[$page] = true;
             }
@@ -406,18 +406,18 @@ class AttestationPdfReader
     }
 
     /**
-     * The fields that are not, whole, the name of this member.
+     * The fields that are not, whole, the name of a member.
      *
      * @param list<string> $fields
      *
      * @return list<string>
      */
-    private static function fieldsNotNaming(array $fields, int $member, MemberNameDirectory $directory): array
+    private static function fieldsNamingNoMember(array $fields, MemberNameDirectory $directory): array
     {
         $others = [];
         foreach ($fields as $field) {
             $people = array_map($directory->lookup(...), self::candidates($field));
-            if (!in_array([$member], $people, true)) {
+            if (array_filter($people) === []) {
                 $others[] = $field;
             }
         }
