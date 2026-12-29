@@ -163,6 +163,17 @@ final class RestoreStateSnapshotTest extends TestCase
         $this->assertSame(0, RestoreStateSnapshot::putBack($this->pdo, $path, 0, false)['module_rows']);
     }
 
+    /** Only « no such table » means nothing to keep: a table that is there and cannot be read stops the restore. */
+    public function testAModulesTableThatCannotBeReadStopsTheRestore(): void
+    {
+        $this->pdo->exec('CREATE VIEW demo_promises AS SELECT no_such_column FROM event_log');
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('L\'état du site n\'a pas pu être mis de côté');
+
+        RestoreStateSnapshot::holdAside($this->pdo, $this->storagePath, ['demo_promises']);
+    }
+
     /** A held file is read back from the disk: a name in it is not trusted for having been written here. */
     public function testATableNameThatIsNotAnIdentifierIsIgnored(): void
     {
@@ -178,6 +189,33 @@ final class RestoreStateSnapshotTest extends TestCase
             RestoreStateSnapshot::moduleTables(dirname(__DIR__, 3))
         );
         $this->assertSame([], RestoreStateSnapshot::moduleTables($this->storagePath));
+    }
+
+    /** A manifest refused for its routes still says what it promised; one that is not JSON holds nobody back. */
+    public function testAManifestRefusedForSomethingElseStillKeepsItsTables(): void
+    {
+        $manifests = ['demo' => '{"id":"demo","routes":null,"restore_keeps":["demo_promises"]}', 'broken' => '{"id":'];
+        $log = ini_set('error_log', $this->storagePath . '/temp-error.log');
+        try {
+            foreach ($manifests as $id => $json) {
+                mkdir($this->storagePath . '/modules/' . $id, 0755, true);
+                file_put_contents($this->storagePath . '/modules/' . $id . '/module.json', $json);
+            }
+
+            $this->assertSame(['demo_promises'], RestoreStateSnapshot::moduleTables($this->storagePath));
+            $this->assertStringContainsString(
+                'modules/broken/module.json',
+                (string) file_get_contents($this->storagePath . '/temp-error.log')
+            );
+        } finally {
+            ini_set('error_log', (string) $log);
+            @unlink($this->storagePath . '/temp-error.log');
+            foreach (array_keys($manifests) as $id) {
+                @unlink($this->storagePath . '/modules/' . $id . '/module.json');
+                @rmdir($this->storagePath . '/modules/' . $id);
+            }
+            @rmdir($this->storagePath . '/modules');
+        }
     }
 
     /**

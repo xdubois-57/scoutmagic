@@ -137,8 +137,10 @@ final class RestoreStateSnapshot
     /**
      * The tables the modules under $basePath ask to keep (module.json's
      * `restore_keeps`, issue #2201) — of every module, enabled or not: a
-     * disabled one keeps its promises too. A manifest that cannot be read
-     * names none; the Modules page is where that shows.
+     * disabled one keeps its promises too, and so does one whose manifest
+     * is refused for something else. A file that says nothing readable names
+     * none and is told in the server's log: refusing the restore would take
+     * away the way to repair that very module.
      *
      * @return list<string>
      */
@@ -147,9 +149,9 @@ final class RestoreStateSnapshot
         $tables = [];
         foreach (glob($basePath . '/modules/*/module.json') ?: [] as $path) {
             try {
-                array_push($tables, ...ModuleManifest::fromFile($path)->restoreKeeps);
-            } catch (ModuleException) {
-                continue;
+                array_push($tables, ...ModuleManifest::restoreKeepsOf($path));
+            } catch (ModuleException $e) {
+                error_log('ScoutMagic: no table kept across the restore for a module. ' . $e->getMessage());
             }
         }
 
@@ -399,7 +401,8 @@ final class RestoreStateSnapshot
     }
 
     /**
-     * Empty when the table does not exist. The name comes from a manifest
+     * Empty when the table does not exist, and for no other failure: rows
+     * that could not be read or put back stop the restore. The name comes from a manifest
      * ModuleManifest validated; checked again here because it is read back
      * from a file.
      *
@@ -412,7 +415,11 @@ final class RestoreStateSnapshot
         }
         try {
             return self::columnNames($pdo->query('SELECT * FROM `' . $table . '` LIMIT 0'));
-        } catch (\PDOException) {
+        } catch (\PDOException $e) {
+            if (!ConstraintViolation::isMissingTable($e)) {
+                throw $e;
+            }
+
             return [];
         }
     }

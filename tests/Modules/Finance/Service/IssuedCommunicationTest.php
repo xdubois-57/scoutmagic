@@ -167,6 +167,7 @@ final class IssuedCommunicationTest extends TestCase
                     $tries++;
                     throw $refusal;
                 });
+                $this->fail('The refusal was swallowed.');
             } catch (FinanceException $e) {
                 $this->assertSame($refusal, $e);
             }
@@ -498,6 +499,26 @@ final class IssuedCommunicationTest extends TestCase
             static fn (array $row): array => [(int) $row[0], (int) $row[1], (string) $row[2]],
             $stmt->fetchAll(\PDO::FETCH_NUM)
         );
+    }
+
+    /** The last movement indexed between the two reads: missing from the list, so the list is not complete. */
+    public function testAHistoryIndexedDuringTheCheckIsNotSaidToBeComplete(): void
+    {
+        $unindexed = true;
+        $transactions = $this->createStub(TransactionRepository::class);
+        $transactions->method('findCarrying')->willReturnCallback(static function () use (&$unindexed): array {
+            $unindexed = false;
+
+            return [];
+        });
+        $transactions->method('hasUnindexedCommunications')->willReturnCallback(
+            static function () use (&$unindexed): bool {
+                return $unindexed;
+            }
+        );
+        $this->transactions = $transactions;
+
+        $this->assertFalse($this->imposed()->check(self::COMMUNICATION, $this->accountId)->historyComplete);
     }
 
     private function imposed(): ImposedCommunicationService
