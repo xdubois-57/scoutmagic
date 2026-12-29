@@ -61,7 +61,7 @@ final class VideoProcessingServiceTest extends TestCase
     {
         $service = $this->service('video/mp4', 1800, ['returnCode' => 0, 'output' => $this->probeJson()]);
 
-        $this->assertSame(['width' => 1920, 'height' => 1080, 'durationSeconds' => 12], $service->probe('/work/source'));
+        $this->assertSame(['width' => 1920, 'height' => 1080, 'durationSeconds' => 12, 'hdr' => false], $service->probe('/work/source'));
         $this->assertCount(1, $this->calls);
         $this->assertSame(VideoProcessingService::PROBE_TIMEOUT_SECONDS, $this->calls[0]['timeout']);
         $this->assertSame(30, $this->calls[0]['timeout']);
@@ -234,7 +234,7 @@ final class VideoProcessingServiceTest extends TestCase
         $service->extractPoster($source, $this->directory . '/poster.jpg');
         $service->transcode($source, $this->directory . '/med.mp4', 720);
 
-        $this->assertSame(['width' => 640, 'height' => 360, 'durationSeconds' => 2], $probe);
+        $this->assertSame(['width' => 640, 'height' => 360, 'durationSeconds' => 2, 'hdr' => false], $probe);
         $this->assertGreaterThan(0, filesize($this->directory . '/poster.jpg'));
         $this->assertGreaterThan(0, filesize($this->directory . '/med.mp4'));
     }
@@ -301,6 +301,117 @@ final class VideoProcessingServiceTest extends TestCase
 
         $this->expectException(GalleryException::class);
         $service->probe($source);
+    }
+
+    /**
+     * A runner that answers the filter list with $filters and every other
+     * command with success, recording what it was asked.
+     */
+    private function serviceAnsweringFilters(string $filters): VideoProcessingService
+    {
+        return new VideoProcessingService('video/mp4', 60, function (string $command, int $timeout) use ($filters): array {
+            $this->calls[] = ['command' => $command, 'timeout' => $timeout];
+            if (str_contains($command, '-filters')) {
+                return ['returnCode' => 0, 'output' => $filters];
+            }
+            if (preg_match("/'([^']+\\.mp4)' 2>&1$/", $command, $m) === 1) {
+                touch($m[1]);
+            }
+
+            return ['returnCode' => 0, 'output' => ''];
+        });
+    }
+
+    /** #2148: PQ and HLG are HDR; a stream without a transfer, or BT.709, is not. */
+    public function testProbeSaysWhetherTheStreamIsHdr(): void
+    {
+        foreach (['arib-std-b67' => true, 'smpte2084' => true, 'bt709' => false, null => false] as $transfer => $hdr) {
+            $stream = ['width' => 1920, 'height' => 1080] + ($transfer === '' ? [] : ['color_transfer' => $transfer]);
+            $answer = ['returnCode' => 0, 'output' => (string) json_encode(['streams' => [$stream], 'format' => ['duration' => '3']])];
+
+            $this->assertSame($hdr, $this->service('video/mp4', 60, $answer)->probe('/work/source')['hdr'], (string) $transfer);
+        }
+        $this->assertStringContainsString('color_transfer', $this->calls[0]['command']);
+    }
+
+    /**
+     * #2148: every rendition is 8-bit yuv420p, and an HDR one is tone mapped
+     * first when ffmpeg has the filters — asked once for both renditions.
+     */
+    public function testAnHdrSourceIsToneMappedToEightBitWhenFfmpegCan(): void
+    {
+        $service = $this->serviceAnsweringFilters(
+            " .SC zscale            V->V       Apply resizing\n .S. tonemap           V->V       Conversion\n"
+        );
+
+        $service->transcode('/work/source', $this->directory . '/med.mp4', 720, true);
+        $service->transcode('/work/source', $this->directory . '/lg.mp4', 1080, true);
+
+        $transcodes = array_values(array_filter($this->calls, fn(array $c): bool => str_contains($c['command'], 'libx264')));
+        $this->assertCount(2, $transcodes);
+        $this->assertCount(1, array_filter($this->calls, fn(array $c): bool => str_contains($c['command'], '-filters')));
+        foreach ($transcodes as $call) {
+            $this->assertStringContainsString('tonemap=tonemap=hable', $call['command']);
+            $this->assertStringContainsString('format=yuv420p', $call['command']);
+            $this->assertStringContainsString('-pix_fmt yuv420p', $call['command']);
+        }
+    }
+
+    /** Without the filters, an HDR video is converted all the same — 8 bits, no tone mapping — never failed. */
+    public function testAnHdrSourceIsConvertedWithoutToneMappingWhenFfmpegCannot(): void
+    {
+        $service = $this->serviceAnsweringFilters(" ... scale             V->V       Scale the input video size\n");
+
+        $service->transcode('/work/source', $this->directory . '/med.mp4', 720, true);
+
+        $last = end($this->calls)['command'];
+        $this->assertStringNotContainsString('tonemap', $last);
+        $this->assertStringContainsString('format=yuv420p', $last);
+        $this->assertStringContainsString('-pix_fmt yuv420p', $last);
+    }
+
+    /** An SDR source never asks for the filter list. */
+    public function testAnSdrSourceIsNotToneMapped(): void
+    {
+        $service = $this->serviceAnsweringFilters('');
+
+        $service->transcode('/work/source', $this->directory . '/med.mp4', 720);
+
+        $this->assertCount(1, $this->calls);
+        $this->assertStringNotContainsString('tonemap', $this->calls[0]['command']);
+        $this->assertStringContainsString('format=yuv420p', $this->calls[0]['command']);
+    }
+
+    /**
+     * #2148, with the real binaries: a 10-bit HLG source — what an iPhone
+     * films — comes out yuv420p, not H.264 « High 10 ».
+     */
+    public function testRealBinariesTurnATenBitHdrSourceIntoEightBit(): void
+    {
+        $this->requireFfmpeg();
+        $source = $this->directory . '/hdr.mp4';
+        $made = ShellExecutor::run(sprintf(
+            'ffmpeg -nostdin -y -loglevel error -f lavfi -i %s -c:v libx264 -pix_fmt yuv420p10le '
+                . '-color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc %s 2>&1',
+            escapeshellarg('testsrc=duration=1:size=640x360:rate=10'),
+            escapeshellarg($source)
+        ), 60);
+        if ($made['returnCode'] !== 0) {
+            $this->markTestSkipped('this ffmpeg cannot write 10-bit H.264: ' . $made['output']);
+        }
+        $service = new VideoProcessingService('video/mp4', 60);
+
+        $probe = $service->probe($source);
+        $service->transcode($source, $this->directory . '/med.mp4', 360, $probe['hdr']);
+
+        $this->assertTrue($probe['hdr']);
+        $out = ShellExecutor::run(sprintf(
+            'ffprobe -v error -select_streams v:0 -show_entries stream=pix_fmt,profile -of json %s',
+            escapeshellarg($this->directory . '/med.mp4')
+        ), 30);
+        $stream = json_decode($out['output'], true)['streams'][0];
+        $this->assertSame('yuv420p', $stream['pix_fmt']);
+        $this->assertStringNotContainsString('10', (string) $stream['profile']);
     }
 
     private function requireFfmpeg(): void

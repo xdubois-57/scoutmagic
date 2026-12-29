@@ -66,8 +66,26 @@ class VideoProcessingService
         'video/webm' => 'matroska',
     ];
 
+    /**
+     * The transfer functions of HDR video (#2148): PQ (HDR10, Dolby Vision)
+     * and HLG, which an iPhone films in by default.
+     */
+    private const HDR_TRANSFERS = ['smpte2084', 'arib-std-b67'];
+
+    /**
+     * HDR to SDR before the 8-bit conversion: to linear light, BT.709
+     * primaries, Hable tone mapping, back to BT.709. Needs ffmpeg's `zscale`
+     * (zimg) and `tonemap` filters.
+     */
+    private const TONE_MAPPING = 'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,'
+        . 'tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv';
+
+    private const FILTERS_TIMEOUT_SECONDS = 30;
+
     /** @var \Closure(string, int): array{returnCode: int, output: string} */
     private \Closure $run;
+
+    private ?bool $toneMappingAvailable = null;
 
     /**
      * @param string        $mimeType           the type detected at upload
@@ -96,13 +114,17 @@ class VideoProcessingService
     }
 
     /**
-     * @return array{width: int, height: int, durationSeconds: int}
+     * `hdr` is true for a PQ or HLG stream: transcode() then converts its
+     * colours to SDR when this ffmpeg can (#2148).
+     *
+     * @return array{width: int, height: int, durationSeconds: int, hdr: bool}
      * @throws GalleryException when ffprobe fails, takes too long or returns no video stream
      */
     public function probe(string $sourcePath): array
     {
         $cmd = sprintf(
-            'ffprobe -v error -protocol_whitelist file -f %s -select_streams v:0 -show_entries stream=width,height '
+            'ffprobe -v error -protocol_whitelist file -f %s -select_streams v:0 '
+                . '-show_entries stream=width,height,color_transfer '
                 . '-show_entries format=duration -of json %s '
                 . '2>/dev/null',
             escapeshellarg($this->demuxer()),
@@ -123,6 +145,7 @@ class VideoProcessingService
             'width' => (int) $stream['width'],
             'height' => (int) $stream['height'],
             'durationSeconds' => (int) round($duration),
+            'hdr' => in_array($stream['color_transfer'] ?? null, self::HDR_TRANSFERS, true),
         ];
     }
 
@@ -131,18 +154,28 @@ class VideoProcessingService
      * (width auto, even-number-safe for yuv420p). Bitrate follows the
      * module spec's rough targets (~2 Mbps@720p, ~5 Mbps@1080p). The output
      * stops at the longest duration the unit allows.
+     *
+     * Always 8-bit `yuv420p` (#2148): a 10-bit source otherwise gives H.264
+     * « High 10 », which many phones and browsers cannot play — and the
+     * original is deleted once converted. An HDR source ($hdr) is tone
+     * mapped to SDR first when this ffmpeg has the filters for it; without
+     * them it is converted all the same, its colours a little dull, rather
+     * than failed.
      */
-    public function transcode(string $sourcePath, string $outputPath, int $targetHeight): void
+    public function transcode(string $sourcePath, string $outputPath, int $targetHeight, bool $hdr = false): void
     {
         $bitrate = $targetHeight >= 1080 ? '5M' : '2M';
+        $filters = "scale=-2:{$targetHeight},"
+            . ($hdr && $this->toneMappingAvailable() ? self::TONE_MAPPING . ',' : '')
+            . 'format=yuv420p';
         $cmd = sprintf(
             'ffmpeg -nostdin -y -hide_banner -nostats -loglevel error -protocol_whitelist file -f %s -i %s -t %d '
-                . '-vf %s -map_metadata -1 -map_chapters -1 -c:v libx264 -preset medium -b:v %s '
+                . '-vf %s -map_metadata -1 -map_chapters -1 -c:v libx264 -pix_fmt yuv420p -preset medium -b:v %s '
                 . '-c:a aac -b:a 128k -movflags +faststart %s 2>&1',
             escapeshellarg($this->demuxer()),
             escapeshellarg($sourcePath),
             $this->maxDurationSeconds,
-            escapeshellarg("scale=-2:{$targetHeight}"),
+            escapeshellarg($filters),
             escapeshellarg($bitrate),
             escapeshellarg($outputPath)
         );
@@ -194,6 +227,22 @@ class VideoProcessingService
         if ($result['returnCode'] !== 0 || !is_file($outputPath)) {
             throw new GalleryException("Échec de l'extraction de la vignette vidéo.");
         }
+    }
+
+    /**
+     * Whether this ffmpeg has `zscale` and `tonemap`, asked once. A failed
+     * or slow answer counts as no: the video is converted without them.
+     */
+    private function toneMappingAvailable(): bool
+    {
+        if ($this->toneMappingAvailable === null) {
+            $result = ($this->run)('ffmpeg -nostdin -hide_banner -filters 2>/dev/null', self::FILTERS_TIMEOUT_SECONDS);
+            $this->toneMappingAvailable = $result['returnCode'] === 0
+                && preg_match('/^\s*\S+\s+zscale\s/m', $result['output']) === 1
+                && preg_match('/^\s*\S+\s+tonemap\s/m', $result['output']) === 1;
+        }
+
+        return $this->toneMappingAvailable;
     }
 
     /**

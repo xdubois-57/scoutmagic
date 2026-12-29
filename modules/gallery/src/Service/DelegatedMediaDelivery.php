@@ -33,7 +33,13 @@ class DelegatedMediaDelivery
 
     public function __construct(
         private GalleryLocationService $galleryLocationService,
-        private StorageBackendFactory $storageBackendFactory
+        private StorageBackendFactory $storageBackendFactory,
+        /**
+         * Where a media read from elsewhere is spooled: `storage/temp`, the
+         * same for both callers (#2148). Required, so a caller that forgets
+         * it fails PHPStan instead of falling back to the system directory.
+         */
+        private string $temporaryDirectory
     ) {
     }
 
@@ -89,15 +95,22 @@ class DelegatedMediaDelivery
                 ->setHeader('Cache-Control', 'private, no-store');
         }
 
-        try {
-            $contents = $backend->get($path);
-        } catch (\RuntimeException) {
+        $localPath = $backend->localPath($path);
+        $file = $localPath ?? MediaSpool::toTemporaryFile(
+            $backend,
+            $path,
+            $this->temporaryDirectory
+        );
+        if ($file === null || !is_file($file)) {
             return new Response('Not Found', 404);
         }
 
-        return (new Response($contents))
+        // Off the disk, or through a working file read in slices and deleted
+        // once sent (#2148) — never the whole video in memory.
+        return (new Response())
+            ->setBodyFile($file, $localPath === null)
             ->setHeader('Content-Type', $media->isVideo() && $size !== 'thumb' ? 'video/mp4' : 'image/jpeg')
-            ->setHeader('Content-Length', (string) strlen($contents))
+            ->setHeader('Content-Length', (string) (filesize($file) ?: 0))
             ->setHeader('Cache-Control', 'private, no-store');
     }
 }
