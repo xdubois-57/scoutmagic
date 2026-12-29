@@ -433,6 +433,58 @@ class DeskImportServiceTest extends TestCase
     }
 
     /**
+     * Issue #2184: a Windows-1252 file used to be stored with control
+     * characters in place of « ’ » and « œ ». Importing the year again
+     * repairs the name and the street, on the same member.
+     */
+    public function testReImportingRepairsADamagedNameWithoutCreatingASecondMember(): void
+    {
+        $content = (string) file_get_contents($this->fixturePath);
+        $renamed = static fn(string $name, string $street): string => str_replace(
+            ['Dupont;', 'Rue de la Liberté;'],
+            [$name . ';', $street . ';'],
+            $content
+        );
+
+        $this->importContent($renamed("D\u{92}H\u{9C}dt", "Rue du Sacré-C\u{9C}ur"));
+        $this->service = $this->createService();
+        $this->importContent((string) mb_convert_encoding(
+            $renamed('D’Hœdt', 'Rue du Sacré-Cœur'),
+            'Windows-1252',
+            'UTF-8'
+        ));
+
+        $this->assertSame(3, (int) $this->pdo->query('SELECT COUNT(*) FROM members')->fetchColumn());
+        $names = $this->decrypted('SELECT last_name_encrypted FROM member_years', 'member_years.last_name');
+        $this->assertContains('D’Hœdt', $names);
+        $streets = $this->decrypted('SELECT street_encrypted FROM member_addresses', 'member_addresses.street');
+        $this->assertContains('Rue du Sacré-Cœur', $streets);
+        $this->assertDoesNotMatchRegularExpression('/[\x{80}-\x{9F}]/u', implode('', [...$names, ...$streets]));
+    }
+
+    private function importContent(string $content): void
+    {
+        $tmpFile = (string) tempnam(sys_get_temp_dir(), 'csv');
+        file_put_contents($tmpFile, $content);
+        $this->service->import($tmpFile, $this->scoutYearId, 1);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function decrypted(string $sql, string $field): array
+    {
+        $values = [];
+        foreach ($this->pdo->query($sql)->fetchAll(\PDO::FETCH_COLUMN) as $value) {
+            if ($value !== null) {
+                $values[] = $this->encryption->decrypt((string) $value, $field);
+            }
+        }
+
+        return $values;
+    }
+
+    /**
      * Issue #722: a section totem (« Akela ») is set by a chief, never by
      * Desk — so a re-import, which rewrites the Desk totem, must leave it.
      */

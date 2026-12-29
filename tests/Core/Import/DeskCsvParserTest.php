@@ -6,8 +6,10 @@ namespace Tests\Core\Import;
 
 use Core\Import\DeskCsvParser;
 use Core\Import\ImportException;
+use Core\Import\ParsedMember;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 
@@ -150,6 +152,73 @@ class DeskCsvParserTest extends TestCase
 
         try {
             $this->parser->parse($tmpFile);
+        } finally {
+            @unlink($tmpFile);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function encodings(): iterable
+    {
+        yield 'UTF-8' => ['UTF-8', ''];
+        yield 'UTF-8 with a BOM' => ['UTF-8', "\xEF\xBB\xBF"];
+        yield 'Windows-1252' => ['Windows-1252', ''];
+    }
+
+    #[DataProvider('encodings')]
+    public function testNamesAndStreetsReadTheSameInEveryEncoding(string $encoding, string $prefix): void
+    {
+        $member = $this->parseRenamed('D’Hœdt €', 'Rue du Sacré-Cœur', $encoding, $prefix);
+
+        $this->assertSame('D’Hœdt €', $member->lastName);
+        $this->assertSame('Rue du Sacré-Cœur', $member->addresses[0]->street);
+    }
+
+    public function testAnIso88591FileKeepsItsAccents(): void
+    {
+        $member = $this->parseRenamed('Lefèvre', 'Rue de la Liberté', 'ISO-8859-1');
+
+        $this->assertSame('Lefèvre', $member->lastName);
+        $this->assertSame('Rue de la Liberté', $member->addresses[0]->street);
+    }
+
+    public function testAByteWindows1252DoesNotDefineNeitherStopsTheImportNorBreaksUtf8(): void
+    {
+        // The é makes the file invalid UTF-8 on its own; 0x81 is the byte
+        // Windows-1252 leaves undefined.
+        $member = $this->parseRenamed("Andr\xE9\x81", 'Rue de la Gare', null);
+
+        $this->assertStringStartsWith('André', $member->lastName);
+        $this->assertTrue(mb_check_encoding($member->lastName, 'UTF-8'));
+    }
+
+    /**
+     * The fixture's first member under another name and street, saved in the
+     * given encoding (null: the two values are already raw bytes).
+     */
+    private function parseRenamed(
+        string $lastName,
+        string $street,
+        ?string $encoding,
+        string $prefix = ''
+    ): ParsedMember {
+        $content = (string) file_get_contents($this->fixturePath);
+        if ($encoding === null) {
+            $content = (string) mb_convert_encoding($content, 'Windows-1252', 'UTF-8');
+        }
+        $original = $encoding === null ? "Rue de la Libert\xE9;" : 'Rue de la Liberté;';
+        $content = str_replace(['Dupont;', $original], [$lastName . ';', $street . ';'], $content);
+        if ($encoding !== null) {
+            $content = (string) mb_convert_encoding($content, $encoding, 'UTF-8');
+        }
+
+        $tmpFile = (string) tempnam(sys_get_temp_dir(), 'csv');
+        file_put_contents($tmpFile, $prefix . $content);
+
+        try {
+            return $this->parser->parse($tmpFile)->members[0];
         } finally {
             @unlink($tmpFile);
         }
