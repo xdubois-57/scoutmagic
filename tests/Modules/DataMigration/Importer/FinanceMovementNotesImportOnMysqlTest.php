@@ -276,7 +276,9 @@ final class FinanceMovementNotesImportOnMysqlTest extends TestCase
         }
 
         $this->assertSame('Robin', $this->transactions->findById($second)?->comment);
-        $cotisations = (int) $this->pdo->query("SELECT id FROM finance_categories WHERE name = 'Cotisations'")->fetchColumn();
+        $lookup = $this->pdo->prepare('SELECT id FROM finance_categories WHERE name = ?');
+        $lookup->execute(['Cotisations']);
+        $cotisations = (int) $lookup->fetchColumn();
         $this->assertSame($cotisations, $this->transactions->findById($second)?->categoryId, 'the file\'s category replaces the hand\'s');
         $this->assertSame('Eden', $this->transactions->findById($first)?->comment);
         $this->assertSame(82.0, $this->transactions->findById($first)?->amount, 'nothing else changes');
@@ -291,7 +293,7 @@ final class FinanceMovementNotesImportOnMysqlTest extends TestCase
                 $this->importer->inspect($item, $this->context())->reason
             );
         }
-        $count = (int) $this->pdo->query("SELECT COUNT(*) FROM finance_categories WHERE name LIKE 'Nouvelle %'")->fetchColumn();
+        $count = $this->createdNouvelles();
         $this->assertSame(1, $count, 'only the category of the line written');
     }
 
@@ -308,7 +310,7 @@ final class FinanceMovementNotesImportOnMysqlTest extends TestCase
             $this->importer->write($item, $this->context());
         }
 
-        $count = (int) $this->pdo->query("SELECT COUNT(*) FROM finance_categories WHERE name LIKE 'Nouvelle %'")->fetchColumn();
+        $count = $this->createdNouvelles();
         $this->assertSame(24, $count);
         $created = $this->pdo->prepare('SELECT COUNT(*) FROM finance_categories WHERE name = ?');
         $created->execute(['Nouvelle 24']);
@@ -332,6 +334,14 @@ final class FinanceMovementNotesImportOnMysqlTest extends TestCase
         return array_values(iterator_to_array(
             $this->importer->items(new ImportSource(null, null, [], $accepted->filePath), 0)
         ));
+    }
+
+    private function createdNouvelles(): int
+    {
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM finance_categories WHERE name LIKE ?');
+        $stmt->execute(['Nouvelle %']);
+
+        return (int) $stmt->fetchColumn();
     }
 
     private function context(): ImportContext

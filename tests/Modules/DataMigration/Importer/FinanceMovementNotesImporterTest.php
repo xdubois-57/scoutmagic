@@ -272,9 +272,9 @@ final class FinanceMovementNotesImporterTest extends TestCase
     /**
      * Issue #2222 — no category of the file is left aside for its position:
      * past the twentieth, existing ones are matched and missing ones
-     * created. Past the MAX_SHOWN_CATEGORIES first missing ones, the preview
-     * counts their lines rather than naming each — what is shown is
-     * bounded, never what is taken.
+     * created. Past the MAX_SHOWN_CATEGORIES first names of the file, the
+     * preview counts their lines rather than naming each — what is shown
+     * is bounded, never what is taken.
      */
     public function testEveryCategoryOfTheFileIsTakenWhateverItsPosition(): void
     {
@@ -295,10 +295,10 @@ final class FinanceMovementNotesImporterTest extends TestCase
         $this->assertSame(ItemVerdict::IMPORT, $existing->outcome);
         $this->assertSame([FinanceMovementNotesImporter::TAG_CATEGORY], $existing->tags, 'an existing one, matched');
         $this->assertContains(
-            FinanceMovementNotesImporter::TAG_NEW_CATEGORY . 'Nouvelle ' . $shown,
-            $this->inspect($items[$shown])->tags,
-            'an existing category takes no place among the ones shown'
+            FinanceMovementNotesImporter::TAG_NEW_CATEGORY . 'Nouvelle ' . ($shown - 1),
+            $this->inspect($items[$shown - 1])->tags
         );
+        $this->assertContains(FinanceMovementNotesImporter::TAG_NEW_CATEGORY_OTHER, $this->inspect($items[$shown])->tags);
         $last = $this->inspect($items[$count - 1]);
         $this->assertSame(ItemVerdict::IMPORT, $last->outcome);
         $this->assertContains(FinanceMovementNotesImporter::TAG_NEW_CATEGORY_OTHER, $last->tags);
@@ -642,6 +642,47 @@ final class FinanceMovementNotesImporterTest extends TestCase
         $this->assertSame([[82, null, 'Ancien', 7]], $this->finance->applied);
     }
 
+    /** A rounded number in the payer's own text does not hide the bank's whole reference after it. */
+    public function testThePayersRoundedTextDoesNotHideTheBanksReference(): void
+    {
+        $this->finance->add(97, '2026-12-05', 8200, null, 'VIREMENT', bankReference: '0042');
+        $item = $this->items([
+            ['Numéro de compte', 'Date', 'Montant', 'Communication', 'Détails', 'Commentaires'],
+            [self::ACCOUNT, '2026-12-05', 82, 'REFERENCE BANQUE : 2,61201E+12',
+                'COMMUNICATION : REFERENCE BANQUE : 2,61201E+12 REFERENCE BANQUE : 0042', 'Camp'],
+        ])[0];
+
+        $this->assertContains(FinanceMovementNotesImporter::TAG_BANK_REFERENCE, $this->inspect($item)->tags);
+        $this->assertSame('97', $this->importer->write($item, $this->context())->id);
+    }
+
+    /**
+     * The names the preview may show are the file's first, whatever exists:
+     * a slice after categories were created names no others, so the run's
+     * tags stay bounded.
+     */
+    public function testTheNamesShownStayTheSameFromOneSliceToTheNext(): void
+    {
+        $shown = FinanceMovementNotesImporter::MAX_SHOWN_CATEGORIES;
+        $rows = [['Numéro de compte', 'Date', 'Montant', 'Catégorie']];
+        for ($i = 0; $i <= $shown; $i++) {
+            $this->finance->add(400 + $i, '2026-11-01', 100 + $i, null, '', null, null);
+            $rows[] = [self::ACCOUNT, '2026-11-01', (100 + $i) / 100, 'Lot ' . $i];
+        }
+        $accepted = $this->accept($rows);
+        $source = new ImportSource(null, null, [], $accepted->filePath);
+        foreach (iterator_to_array($this->importer->items($source, 0)) as $position => $item) {
+            if ($position < $shown) {
+                $this->importer->write($item, $this->context());
+            }
+        }
+
+        $next = iterator_to_array($this->importer->items($source, $shown));
+        $tags = $this->inspect($next[$shown])->tags;
+        $this->assertContains(FinanceMovementNotesImporter::TAG_NEW_CATEGORY_OTHER, $tags);
+        $this->assertNotContains(FinanceMovementNotesImporter::TAG_NEW_CATEGORY . 'Lot ' . $shown, $tags);
+    }
+
     /**
      * A reference no movement of the account carries never falls back to
      * the amount and the date: the movement found that way could be another.
@@ -676,6 +717,11 @@ final class FinanceMovementNotesImporterTest extends TestCase
         yield 'a bare label' => ['VIREMENT REFERENCE BANQUE : DATE VALEUR : 05/12/2026', ''];
         yield 'a label and a word' => ['VIREMENT REFERENCE BANQUE : CAMP', ''];
         yield 'rounded digits' => ['VIREMENT REFERENCE BANQUE : 2,61205E+12 DATE VALEUR : 05/12/2026', ''];
+        yield 'digits glued to letters' => ['VIREMENT REFERENCE BANQUE : 2612050000001ABC', ''];
+        yield 'a last marker without digits after the payer\'s' => [
+            'COMMUNICATION : REFERENCE BANQUE : 2612050000001 REFERENCE BANQUE : CAMP',
+            'REFERENCE BANQUE : 2612050000001',
+        ];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('unreadableReferences')]

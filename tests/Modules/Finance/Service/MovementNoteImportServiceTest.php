@@ -106,6 +106,15 @@ final class MovementNoteImportServiceTest extends TestCase
         ), 'only the payer wrote one');
         $this->assertNull($this->service->bankReferenceIn('VIREMENT REFERENCE BANQUE : 2,61201E+12', ''));
         $this->assertNull($this->service->bankReferenceIn('VIREMENT REFERENCE BANQUE : CAMP', ''));
+        $this->assertNull($this->service->bankReferenceIn('VIREMENT REFERENCE BANQUE : 0042ABC', ''), 'never a prefix');
+        $this->assertNull($this->service->bankReferenceIn(
+            'COMMUNICATION : REFERENCE BANQUE : 123 REFERENCE BANQUE : CAMP',
+            'REFERENCE BANQUE : 123'
+        ), 'an unreadable last marker is never replaced by the payer\'s digits');
+        $this->assertSame('0042', $this->service->bankReferenceIn(
+            'COMMUNICATION : REFERENCE BANQUE : 2,61201E+12 REFERENCE BANQUE : 0042',
+            'REFERENCE BANQUE : 2,61201E+12'
+        ), 'the payer\'s rounded text is not the bank\'s reference');
         $this->assertNull($this->service->bankReferenceIn('PAIEMENT CARTE', ''));
         $this->assertTrue($this->service->mentionsBankReference('x reference  banque : ?'));
         $this->assertFalse($this->service->mentionsBankReference('PAIEMENT CARTE'));

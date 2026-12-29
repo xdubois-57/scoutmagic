@@ -84,8 +84,8 @@ Exemple de lignes (les colonnes du milieu sont omises) :
 - **Une catégorie inconnue est créée**, active, sous le nom que le fichier
   lui donne, par la première ligne écrite qui la porte ; sa description dit
   qu'elle vient de l'ancien site. L'aperçu nomme chaque catégorie à créer
-  avec son nombre de lignes, pour les cinquante premières ; au-delà, il
-  compte leurs lignes sans les nommer. **Toutes sont créées**, quelle que
+  avec son nombre de lignes, parmi les cinquante premiers noms de catégorie
+  du fichier ; au-delà, il compte leurs lignes sans les nommer. **Toutes sont créées**, quelle que
   soit leur position dans le fichier, et seulement pour une ligne écrite.
 - Une catégorie n'est **pas créée** quand ScoutMagic en a déjà une
   **désactivée** de ce nom, ou plusieurs : la catégorie du mouvement ne

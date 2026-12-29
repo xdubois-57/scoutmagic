@@ -49,18 +49,24 @@ final class BnpBankReference
 
     /**
      * extract(), for a « Détails » that went through a spreadsheet — a
-     * former site's export (issue #2222): null when the digits after the
-     * bank's marker are the start of a rounded number (`2,61201E+12`),
-     * which would otherwise leave a few of them as the reference. The
-     * statement import itself refuses such a file whole (#2159).
+     * former site's export (issue #2222) — and that will be trusted alone
+     * to designate a movement: the LAST marker must be followed by digits
+     * and nothing else up to a space or the end. A last marker followed by
+     * a word, digits glued to letters (`0042ABC`) or the start of a number
+     * a spreadsheet rounded (`2,61201E+12`) is null — never a part of it,
+     * and never an earlier marker's digits, which may be the payer's.
      */
     public static function extractWhole(string $details, string $communication): ?string
     {
-        if (preg_match('/REFERENCE\s*BANQUE\s*:\s*\d+\s*(?:[.,]\d|[eE]\+?\d)/iu', $details) === 1) {
+        $reference = self::extract($details, $communication);
+        if ($reference === null
+            || preg_match_all('/REFERENCE\s*BANQUE\s*:?\s*(\S*)/iu', $details, $tokens) < 1
+            || $tokens[1][array_key_last($tokens[1])] !== $reference
+        ) {
             return null;
         }
 
-        return self::extract($details, $communication);
+        return $reference;
     }
 
     /** Whether the text names a bank reference at all, readable or not. */

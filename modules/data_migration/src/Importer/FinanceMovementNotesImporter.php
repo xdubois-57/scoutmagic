@@ -92,11 +92,14 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     public const TAG_UNKNOWN_CATEGORY_OTHER = 'unknown-category-other';
 
     /**
-     * How many category names ScoutMagic lacks, in file order, the preview
-     * names one by one. Each name is a tag, kept with the run's counts and
-     * rewritten at every slice: a free-text column must not make thousands.
-     * It bounds what is shown, never what is taken — a category past them
-     * is created all the same, and the preview counts its lines (#2222).
+     * How many category names of the file, in file order, the preview and
+     * the report may name one by one. Each name is a tag, kept with the
+     * run's counts and rewritten at every slice: a free-text column must not
+     * make thousands. The first ones of the file, whatever exists: the same
+     * at every slice, so categories created by a slice do not let the next
+     * one name others. It bounds what is shown, never what is taken — a
+     * category past them is created all the same, and its lines are counted
+     * (#2222).
      */
     public const MAX_SHOWN_CATEGORIES = 50;
 
@@ -264,7 +267,7 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
                 $this->file['byAmount'][$line['account'] . '|' . $line['cents']][] = self::matchable($line);
             }
         }
-        [$labels, $shown] = $this->categoryNames($lines);
+        [$labels, $shown] = self::categoryNames($lines);
 
         foreach ($lines as $position => $line) {
             if ($position < $from) {
@@ -284,13 +287,13 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
     /**
      * The category names of the lines it writes, folded as the finance
      * module compares them (« Dons » and « dons » are one category), each
-     * with its first spelling in the file; and which of them the preview
-     * names — the first MAX_SHOWN_CATEGORIES ScoutMagic lacks.
+     * with its first spelling in the file; and which of them may be named —
+     * the first MAX_SHOWN_CATEGORIES.
      *
      * @param array<int, array<string, mixed>|null> $lines
      * @return array{0: array<string, string>, 1: array<string, true>}
      */
-    private function categoryNames(array $lines): array
+    private static function categoryNames(array $lines): array
     {
         $labels = [];
         foreach ($lines as $line) {
@@ -302,15 +305,7 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
                 $labels[$key] = $name;
             }
         }
-        $shown = [];
-        foreach ($labels as $key => $label) {
-            if (count($shown) >= self::MAX_SHOWN_CATEGORIES) {
-                break;
-            }
-            if ($this->finance()->categoryIdByName($label) === null) {
-                $shown[$key] = true;
-            }
-        }
+        $shown = array_fill_keys(array_slice(array_keys($labels), 0, self::MAX_SHOWN_CATEGORIES), true);
 
         return [$labels, $shown];
     }
