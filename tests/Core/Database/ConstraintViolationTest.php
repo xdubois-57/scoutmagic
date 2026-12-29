@@ -146,6 +146,18 @@ class ConstraintViolationTest extends TestCase
      * the repositories run on — and nothing else under SQLSTATE 23000
      * (issue #592).
      */
+    public function testOnlyAMissingTableIsAMissingTable(): void
+    {
+        $is = fn (string $state, int $code, string $message): bool
+            => ConstraintViolation::isMissingTable($this->pdoException($state, $code, $message));
+
+        $this->assertTrue($is('42S02', 1146, "Table 'db.t' doesn't exist"));
+        $this->assertTrue($is('HY000', 1, 'no such table: t'));
+        $this->assertFalse($is('HY000', 1, 'no such column: c'));
+        $this->assertFalse($is('42S22', 1054, "Unknown column 'c'"));
+        $this->assertFalse($is('HY000', 2006, 'MySQL server has gone away'));
+    }
+
     #[DataProvider('duplicateKeyVerdicts')]
     public function testIsDuplicateKeyRecognisesOnlyAUniqueIndex(
         string $sqlstate,
