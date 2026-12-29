@@ -73,6 +73,10 @@ Production runs **MariaDB 10.11**. CI runs the suite twice:
 - `test` — **MySQL 8**, with coverage, feeding SonarQube
 - `database-mariadb` — **MariaDB 10.11**, the whole suite, no coverage
 
+Each runs in four parts, one job and one database each (issue #2224), put
+back together by `test-report` and `database-mariadb-report`: see § PHPUnit
+in parts.
+
 They disagree on how `INFORMATION_SCHEMA` reports column defaults, display
 widths and `CURRENT_TIMESTAMP`, which is why `SchemaIntrospector` reads the
 server version. `npm run test:engines` runs both locally.
@@ -102,6 +106,37 @@ schema change deserves the CI `test` job's verdict before it is trusted;
 `npm run test:engines` runs both locally where a MySQL is available, which
 in that container it is not.
 
+
+### PHPUnit in parts
+
+The suite took 68 to 108 minutes in one job with coverage, twice per
+release, under a 180-minute cut (issue #2224). It now runs in four parts,
+for each engine, the way the browser suite already did:
+
+- `scripts/phpunit-parts.php split <part> 4` gives each part its share of
+  the test files **PHPUnit itself lists from `phpunit.xml`**
+  (`--list-test-files`), so a test suite added there is split with the
+  others and there is no second list to forget. Shares are balanced by
+  `tests/phpunit-timings.json`, seconds per file; a file it does not know
+  weighs the median. Regenerate it from a run's `phpunit-reports` artifact
+  with `php scripts/phpunit-parts.php timings phpunit-report.xml` when the
+  parts drift apart — a stale file costs balance, never coverage.
+- `scripts/phpunit-parts.php merge` (`test report`, `database-mariadb
+  report`) **refuses** a missing part, a test file no part ran and a file
+  two parts ran, then writes the one JUnit log and, for MySQL, the one
+  Clover report, merged with php-code-coverage's own `Merger`, that
+  SonarQube Cloud and the evidence pack read as before.
+- `tests/Architecture/PhpunitPartsAreCompleteTest.php` keeps the matrices,
+  the `split`s, the `merge`s and the job names on the same number of parts.
+
+What a part cannot see: a test that only passes after another one ran in
+the same process. Splitting moves files between processes, so such a test
+goes red the day the balance moves it — on a pull request that did not
+touch it. Fix the test's dependency; never pin a file to a part.
+
+PHPStan and the syntax check moved to their own job, `PHP syntax and
+PHPStan`, beside the tests rather than before them. The syntax check is one
+pass, `php -l` on 64 files at a time on every core.
 ### The skip that looks like a pass
 
 Database-backed tests call `markTestSkipped` when no server answers. They do
@@ -393,8 +428,11 @@ cannot drift apart. Because they are called, a pull request shows them as
 
 | Job | What it runs | Engine |
 |---|---|---|
-| `Checks / test` | `phpstan analyse --memory-limit=1G`, then `phpunit --coverage-clover --log-junit` | MySQL 8 |
-| `Checks / database-mariadb (ubuntu-24.04)`, `Checks / database-mariadb (ubuntu-26.04)` | the whole PHPUnit suite on the named runner image, `--log-junit` | MariaDB 10.11 |
+| `Checks / PHP syntax and PHPStan` | `php -l` on every file in one parallel pass, then `phpstan analyse --memory-limit=1G` | — |
+| `Checks / test (1/4)`, `… 2/4`, `… 3/4`, `… 4/4` | `scripts/phpunit-parts.php split <part> 4`, then `phpunit --test-files-file` on that share of the suite, `--coverage-php --log-junit` | MySQL 8 |
+| `Checks / test report` | `scripts/phpunit-parts.php merge`: one JUnit log and one Clover report from the parts above, refused unless they ran every test file once | — |
+| `Checks / database-mariadb (ubuntu-24.04, 1/4)` to `… 4/4`, and the same for `ubuntu-26.04` | the same four shares of the PHPUnit suite on the named runner image, `--log-junit` | MariaDB 10.11 |
+| `Checks / database-mariadb report (ubuntu-24.04)`, `Checks / database-mariadb report (ubuntu-26.04)` | `scripts/phpunit-parts.php merge`, one runner image's parts: one JUnit log, the same completeness check | — |
 | `Checks / javascript-tests` | `npm ci`, `npm run typecheck`, `npm run test:coverage` | — |
 | `Checks / End-to-end (browser) (confidence 1/3)`, `… 2/3`, `… 3/3` | `npm run e2e -- --shard=1/3` (2/3, 3/3) with `E2E_COVERAGE=1` | MySQL 8 |
 | `Checks / End-to-end report` | `scripts/e2e-merge-parts.sh`: one coverage report from the parts above | — |
@@ -1602,8 +1640,8 @@ draft at all.
 
 | Evidence | Where it comes from |
 |---|---|
-| PHP tests on MySQL 8, with coverage | PHPUnit `--log-junit`, `--coverage-clover` (`Checks / test`) |
-| PHP tests on MariaDB 10.11 | PHPUnit `--log-junit` (`Checks / database-mariadb (ubuntu-24.04)`, `Checks / database-mariadb (ubuntu-26.04)`) |
+| PHP tests on MySQL 8, with coverage | PHPUnit `--log-junit`, `--coverage-php` of the four parts, merged into one JUnit log and one Clover report (`Checks / test report`) |
+| PHP tests on MariaDB 10.11 | PHPUnit `--log-junit` of the four parts, merged (`Checks / database-mariadb report (ubuntu-24.04)`, `Checks / database-mariadb report (ubuntu-26.04)`) |
 | PHP static analysis | PHPStan's verdict, its version, level, paths, baseline size, **and the list of every file it analysed** (from `--debug`; the JSON report lists only files with errors, so on a clean run it is empty) |
 | JavaScript static analysis | `tsc`'s verdict through `npm run typecheck`, its version, baseline size, and the files it checked |
 | JavaScript tests, with coverage | Vitest `--reporter=junit`, plus the lcov |

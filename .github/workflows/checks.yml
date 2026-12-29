@@ -62,53 +62,40 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    # PHP's bundled HTML5 parser no longer depends on runner libxml (#1014).
+  # PHP's syntax and PHPStan, apart from the tests (issue #2224): they need
+  # neither a database nor coverage, and inside the `test` job they ran
+  # before the suite, adding six minutes to the slowest job of the pipeline
+  # rather than running beside it.
+  php-static:
+    name: PHP syntax and PHPStan
     runs-on: ubuntu-26.04
-
-    # The whole PHP suite runs in this one job, `database`-tagged tests
-    # included (phpunit.xml no longer excludes them anywhere) — which is
-    # why it needs MySQL. Most of that group actually runs on in-memory
-    # SQLite, but the six files reading TEST_DB_* below need a real
-    # server. This used to be a separate `database-tests` job with no
-    # coverage instrumentation, so those tests never reached the Clover
-    # report the sonarqube job consumes and every module tested mainly
-    # through them read as near-zero coverage on new code.
-    services:
-      mysql:
-        image: mysql:8.0
-        env:
-          MYSQL_ROOT_PASSWORD: test_password
-          MYSQL_DATABASE: test_db
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=3
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v4
-        with:
-          # Full history, not just the checked-out commit: SonarQube Cloud's
-          # analysis (sonarqube job below) needs it for accurate blame/new-code
-          # detection, and this checkout's coverage/report artifacts are what
-          # that job consumes.
-          fetch-depth: 0
-
-      - name: Install Ghostscript (PDF rasterization for Core\File\PdfRasterizer)
-        run: sudo apt-get update && sudo apt-get install -y ghostscript
 
       - name: Setup PHP
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
         with:
           php-version: '8.4'
           extensions: mbstring, pdo, pdo_mysql, openssl, imagick, sockets
-          coverage: pcov
+          coverage: none
 
       - name: PHP syntax check
-        run: find core/ modules/ public/ -name '*.php' -exec php -l {} \; | grep -v 'No syntax errors' | head -20 && find core/ modules/ public/ -name '*.php' -exec php -l {} \; | grep -q 'Parse error' && exit 1 || true
+        # One pass over the files, as many at once as the runner has cores
+        # (issue #2224): it used to start one PHP per file, twice — once to
+        # print the errors, once to look for them again. `php -l` takes
+        # several files at once since PHP 8.3 and exits non-zero on any
+        # error, and xargs then exits non-zero too.
+        shell: bash
+        run: |
+          if ! find core/ modules/ public/ -name '*.php' -print0 \
+              | xargs -0 -n 64 -P "$(nproc)" php -l > php-lint.txt 2>&1; then
+            grep -v '^No syntax errors detected' php-lint.txt
+            echo "::error::the PHP syntax check found an error."
+            exit 1
+          fi
+          echo "PHP syntax: $(grep -c '^No syntax errors detected' php-lint.txt) files, no error."
 
       - name: Install dependencies
         run: composer install --prefer-dist --no-progress
@@ -151,20 +138,132 @@ jobs:
           cat evidence/phpstan-scope.txt
           vendor/bin/phpstan analyse --memory-limit=1G | tee evidence/phpstan.txt
 
-      - name: Run tests
-        # The complete suite, with no group excluded — coverage (Clover XML)
-        # and the JUnit report are generated here, once, for SonarQube Cloud
-        # to consume in the sonarqube job below (see
-        # sonar.php.coverage.reportPaths / sonar.php.tests.reportPath in
-        # sonar-project.properties). Nothing re-runs PHPUnit a second time.
-        # On an evidence run the same two files are what goes into the pack.
+      - name: Upload the evidence (PHPStan)
+        if: ${{ inputs.evidence }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-php-static
+          path: evidence/
+          retention-days: 7
+
+  # The whole PHP suite, `database`-tagged tests included (phpunit.xml no
+  # longer excludes them anywhere) — which is why it needs MySQL. Most of
+  # that group actually runs on in-memory SQLite, but the files reading
+  # TEST_DB_* below need a real server. This used to be a separate
+  # `database-tests` job with no coverage instrumentation, so those tests
+  # never reached the Clover report the sonarqube job consumes and every
+  # module tested mainly through them read as near-zero coverage on new code.
+  #
+  # In four parts, one job and one database each (issue #2224): in one job
+  # the suite took 68 to 108 minutes with coverage, twice per release.
+  # scripts/phpunit-parts.php gives each part its share of the test files
+  # PHPUnit itself lists from phpunit.xml, balanced by
+  # tests/phpunit-timings.json; `test-report` puts the parts back together
+  # and fails unless they ran every test file of the suite exactly once.
+  # The number of parts is written in the matrix and in both `4`s below;
+  # tests/Architecture/PhpunitPartsAreCompleteTest.php keeps them equal.
+  test:
+    name: test (${{ matrix.part }}/4)
+    # PHP's bundled HTML5 parser no longer depends on runner libxml (#1014).
+    runs-on: ubuntu-26.04
+    # About twice what the longest part takes on a quiet runner.
+    timeout-minutes: 60
+    strategy:
+      # A red part must not hide what the others would have said.
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test_password
+          MYSQL_DATABASE: test_db
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=3
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ghostscript (PDF rasterization for Core\File\PdfRasterizer)
+        run: sudo apt-get update && sudo apt-get install -y ghostscript
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo, pdo_mysql, openssl, imagick, sockets
+          coverage: pcov
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-progress
+
+      - name: Run this part of the tests
+        # Coverage (serialized, for test-report to merge into the Clover
+        # XML SonarQube Cloud reads — sonar.php.coverage.reportPaths in
+        # sonar-project.properties) and the JUnit log are generated here,
+        # once. Nothing re-runs PHPUnit a second time.
         env:
           TEST_DB_HOST: 127.0.0.1
           TEST_DB_PORT: 3306
           TEST_DB_NAME: test_db
           TEST_DB_USER: root
           TEST_DB_PASSWORD: test_password
-        run: vendor/bin/phpunit --coverage-clover coverage.xml --log-junit phpunit-report.xml
+          PART: ${{ matrix.part }}
+        run: |
+          mkdir -p phpunit-part
+          php scripts/phpunit-parts.php split "${PART}" 4 "phpunit-part/${PART}.files"
+          vendor/bin/phpunit --test-files-file "phpunit-part/${PART}.files" \
+            --coverage-php "phpunit-part/${PART}.cov" --log-junit "phpunit-part/${PART}.xml"
+
+      - name: Upload what this part leaves for the report
+        uses: actions/upload-artifact@v4
+        with:
+          name: phpunit-part-${{ matrix.part }}
+          path: phpunit-part/
+          if-no-files-found: error
+          retention-days: 1
+
+  # The parts of `test` as one run: one JUnit log, one Clover report, the
+  # files SonarQube Cloud and the evidence pack read, exactly as before the
+  # split. It fails when a part is missing, or when a test file of the
+  # suite ran in no part or in two — every part green and part of the suite
+  # never run is the failure a split makes possible, and nothing else would
+  # turn it red.
+  test-report:
+    name: test report
+    runs-on: ubuntu-26.04
+    needs: [test]
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo, pdo_mysql, openssl, imagick, sockets
+          coverage: pcov
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-progress
+
+      - name: Download the parts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: phpunit-part-*
+          path: phpunit-parts
+          merge-multiple: true
+
+      - name: Merge the parts
+        run: php scripts/phpunit-parts.php merge phpunit-parts 4 phpunit-report.xml coverage.xml
 
       - name: Upload coverage and test reports for SonarQube
         uses: actions/upload-artifact@v4
@@ -175,13 +274,14 @@ jobs:
             phpunit-report.xml
           retention-days: 1
 
-      - name: Keep PHPUnit's JUnit log and coverage, and PHPStan's output, as evidence
+      - name: Keep PHPUnit's JUnit log and coverage as evidence
         if: ${{ inputs.evidence }}
         run: |
+          mkdir -p evidence
           cp phpunit-report.xml evidence/phpunit-mysql8.xml
           cp coverage.xml evidence/coverage-phpunit.xml
 
-      - name: Upload the evidence (PHPUnit on MySQL 8, PHPStan)
+      - name: Upload the evidence (PHPUnit on MySQL 8)
         if: ${{ inputs.evidence }}
         uses: actions/upload-artifact@v4
         with:
@@ -206,14 +306,19 @@ jobs:
   # passes here and breaks production. Two extra minutes buys away the
   # entire question of which tests are engine-sensitive.
   #
-  # No coverage: the `test` job stays the single source of the Clover
-  # report SonarQube consumes, and duplicating it would double the cost of
-  # the slowest job here for nothing.
+  # In the same four parts as `test` (issue #2224), put back together per
+  # runner image by database-mariadb-report with the same completeness
+  # check. No coverage: the `test` job stays the single source of the
+  # Clover report SonarQube consumes, and duplicating it would double the
+  # cost of the slowest job here for nothing.
   database-mariadb:
+    name: database-mariadb (${{ matrix.os }}, ${{ matrix.part }}/4)
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-26.04]
+        part: [1, 2, 3, 4]
     runs-on: ${{ matrix.os }}
 
     services:
@@ -252,17 +357,65 @@ jobs:
       - name: Install dependencies
         run: composer install --prefer-dist --no-progress
 
-      - name: Run the full suite against MariaDB
-        # --log-junit on every run, not only in evidence mode: it costs
-        # nothing, and one command for both modes is one fewer place for
-        # the release run to differ from the run a pull request had.
+      - name: Run this part of the suite against MariaDB
+        # --log-junit on every run, not only in evidence mode: the report
+        # job needs it to check the parts, and one command for both modes
+        # is one fewer place for the release run to differ from the run a
+        # pull request had.
         env:
           TEST_DB_HOST: 127.0.0.1
           TEST_DB_PORT: 3306
           TEST_DB_NAME: test_db
           TEST_DB_USER: root
           TEST_DB_PASSWORD: test_password
-        run: vendor/bin/phpunit --log-junit phpunit-mariadb.xml
+          PART: ${{ matrix.part }}
+        run: |
+          mkdir -p mariadb-part
+          php scripts/phpunit-parts.php split "${PART}" 4 "mariadb-part/${PART}.files"
+          vendor/bin/phpunit --test-files-file "mariadb-part/${PART}.files" --log-junit "mariadb-part/${PART}.xml"
+
+      - name: Upload what this part leaves for the report
+        uses: actions/upload-artifact@v4
+        with:
+          name: mariadb-part-${{ matrix.os }}-${{ matrix.part }}
+          path: mariadb-part/
+          if-no-files-found: error
+          retention-days: 1
+
+  # The parts of one runner image's database-mariadb as one run, checked
+  # as test-report checks those of `test`.
+  database-mariadb-report:
+    name: database-mariadb report (${{ matrix.os }})
+    needs: [database-mariadb]
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ubuntu-26.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo, pdo_mysql, openssl, imagick, sockets
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-progress
+
+      - name: Download the parts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mariadb-part-${{ matrix.os }}-*
+          path: mariadb-parts
+          merge-multiple: true
+
+      - name: Merge the parts
+        run: php scripts/phpunit-parts.php merge mariadb-parts 4 phpunit-mariadb.xml
 
       - name: Upload the evidence (PHPUnit on MariaDB 10.11)
         if: ${{ inputs.evidence }}
@@ -840,7 +993,7 @@ jobs:
   sonarqube:
     name: SonarQube Cloud
     runs-on: ubuntu-26.04
-    needs: [test, javascript-tests, e2e-report]
+    needs: [test-report, javascript-tests, e2e-report]
     # Secrets aren't exposed to pull_request runs triggered from a fork, so
     # SONAR_TOKEN wouldn't be available there — skip cleanly instead of
     # failing the check for external contributors. Same-repo pushes and PRs
