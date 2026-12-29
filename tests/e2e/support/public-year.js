@@ -23,7 +23,28 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
  * @param {string} label « 2025-2026 »
  * @returns {Promise<number>}
  */
-export async function setPublicYear(label) {
+export function setPublicYear(label) {
+    return yearCommand('set-public-year', label);
+}
+
+/**
+ * Gives the site the year $label when it does not have it, and leaves the
+ * public year where it is. A new instance only has the current one, and the
+ * bank import refuses a date no year covers.
+ *
+ * @param {string} label « 2024-2025 »
+ * @returns {Promise<number>}
+ */
+export function ensureScoutYear(label) {
+    return yearCommand('ensure-scout-year', label);
+}
+
+/**
+ * @param {string} command
+ * @param {string} label
+ * @returns {Promise<number>} the year's id
+ */
+async function yearCommand(command, label) {
     if (!process.env.E2E_DB_NAME) {
         throw new Error(
             'E2E_DB_NAME is not set. Run the end-to-end tests via `npm run e2e` '
@@ -34,18 +55,18 @@ export async function setPublicYear(label) {
     try {
         const { stdout } = await execFileAsync(
             'php',
-            [path.join(REPO_ROOT, 'scripts/e2e-support.php'), 'set-public-year', label],
+            [path.join(REPO_ROOT, 'scripts/e2e-support.php'), command, label],
             { timeout: 30_000 },
         );
         const id = Number.parseInt(stdout.trim(), 10);
         if (!Number.isInteger(id) || id <= 0) {
-            throw new Error(`set-public-year printed no year id: « ${stdout.trim()} »`);
+            throw new Error(`${command} printed no year id: « ${stdout.trim()} »`);
         }
 
         return id;
     } catch (error) {
         const details = [error.stdout, error.stderr].filter(Boolean).join('\n').trim();
-        throw new Error(`setting the public year to ${label} failed:\n${details || error.message}`);
+        throw new Error(`${command} ${label} failed:\n${details || error.message}`);
     }
 }
 

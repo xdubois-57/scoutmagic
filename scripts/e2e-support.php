@@ -46,6 +46,10 @@ declare(strict_types=1);
  *                              (created if missing) and print its id —
  *                              the one state no page can move backwards;
  *                              see e2eSetPublicYear().
+ *   ensure-scout-year <label>  Create the scout year <label> when the site does
+ *                              not have it, without making it public, and
+ *                              print its id: an instance older than one
+ *                              year, whose bank statements go back to it.
  *   seed-shared-address-siblings <instance> <stamp> [three]
  *                              Seed two siblings in a section of their
  *                              own, sharing a family address that is also
@@ -235,6 +239,17 @@ function e2eSupportMain(array $argv): void
             require_once $repoRoot . '/vendor/autoload.php';
             e2eApplyApplicationClock();
             echo e2eSetPublicYear($label), "\n";
+            exit(0);
+
+        case 'ensure-scout-year':
+            $label = $argv[2] ?? '';
+            if (preg_match('/^\d{4}-\d{4}$/', $label) !== 1) {
+                fwrite(STDERR, "Usage: e2e-support.php ensure-scout-year <YYYY-YYYY>\n");
+                exit(1);
+            }
+            require_once $repoRoot . '/vendor/autoload.php';
+            e2eApplyApplicationClock();
+            echo (new Core\Config\ScoutYearService(e2eYearPdo()))->ensureYear($label), "\n";
             exit(0);
 
         case 'seed-shared-address-siblings':
@@ -2390,19 +2405,25 @@ function e2eRelaxHumanCheck(): void
  */
 function e2eSetPublicYear(string $label): int
 {
-    $config = e2eDatabaseConfig();
-    $pdo = new PDO(
-        sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $config['host'], $config['port'], $config['name']),
-        $config['user'],
-        $config['password'],
-        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-    );
+    $pdo = e2eYearPdo();
 
     $yearId = (new Core\Config\ScoutYearService($pdo))->ensureYear($label);
     (new Core\Config\SettingService(new Core\Config\SettingRepository($pdo)))
         ->setInternal(Core\ScoutYear\ScoutYearResolver::SETTING_PUBLIC_YEAR, (string) $yearId);
 
     return $yearId;
+}
+
+/** The instance's database, for the two commands about scout years. */
+function e2eYearPdo(): PDO
+{
+    $config = e2eDatabaseConfig();
+    return new PDO(
+        sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $config['host'], $config['port'], $config['name']),
+        $config['user'],
+        $config['password'],
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+    );
 }
 
 /**
