@@ -11761,6 +11761,25 @@ if ($isEnabled('gallery')) {
     $galleryAlbumActions = new \Modules\Gallery\Service\AlbumActionRegistry();
     $galleryAlbumRepo = new \Modules\Gallery\Repository\AlbumRepository($pdo, $encryptionService);
     $galleryMediaRepo = new \Modules\Gallery\Repository\MediaRepository($pdo);
+    // What the scheduler left stuck before it learnt to say so (#2148):
+    // repaired once, behind an internal settings flag — see
+    // Service\StuckMediaRepair.
+    // A failure here must not take down a page that has nothing to do with
+    // the gallery: it goes to the PHP error log, and the next request tries
+    // again — the flag is set only once the repair went through.
+    try {
+        (new \Modules\Gallery\Service\StuckMediaRepair(
+            $pdo,
+            $galleryMediaRepo,
+            $galleryAlbumRepo,
+            $uploadHandler,
+            $schedulerService,
+            $settingService,
+            $journalService
+        ))->runOnce();
+    } catch (\Throwable $e) {
+        error_log('ScoutMagic gallery: stuck media repair failed (' . $e::class . ': ' . $e->getMessage() . ')');
+    }
     // The gallery standing on its locations: what makes a deletion refuse
     // with « Galeries photo » rather than a foreign-key error, and what
     // the storage screen reads to say who is served by what.

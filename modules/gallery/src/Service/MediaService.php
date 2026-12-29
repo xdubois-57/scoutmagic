@@ -234,6 +234,71 @@ class MediaService
         $this->remove($media, $album);
     }
 
+    /** Shown instead of « Réessayer » when there is nothing left to process again (#2148). */
+    public const ORIGINAL_MISSING_MESSAGE =
+        'Le fichier d\'origine n\'est plus disponible : supprimez ce média et renvoyez-le.';
+
+    /** What the tile says once « Réessayer » was used Media::MAX_RETRIES times (#2148). */
+    public const RETRIES_EXHAUSTED_MESSAGE =
+        'Ce média a déjà été relancé plusieurs fois sans succès : supprimez-le et renvoyez-le.';
+
+    /**
+     * Whether a failed media can be processed again: its original is still
+     * on the server. A processed media's original is removed (#2148).
+     */
+    public function originalAvailable(Media $media): bool
+    {
+        return $this->uploadHandler->storedFileExists($media->fileId);
+    }
+
+    /**
+     * « Réessayer » on a failed media (#2148): queued again from the
+     * original still on the server, without sending the file again.
+     *
+     * Pressed twice, it queues one processing: only the first press finds
+     * the media failed (`MediaRepository::requeueFailed()`), the second
+     * one finds it waiting and does nothing.
+     *
+     * @return bool whether a processing was queued — false when the media
+     *              was no longer failed, so the caller journals nothing
+     * @throws GalleryException when the current chief does not manage the
+     *                          album, it is being moved, or the original is gone
+     */
+    public function retry(Media $media, Album $album, Role $role, string $email): bool
+    {
+        if ($album->isDelegated()) {
+            throw new GalleryException('Album introuvable.');
+        }
+        if (!$this->accessService->canManageAlbum($role, $album->sectionId, $email)) {
+            throw new GalleryException('Vous ne gérez pas cette section.');
+        }
+        $this->assertNotMigrating($album);
+        if ($media->processingStatus !== Media::STATUS_FAILED) {
+            return false;
+        }
+        if (!$this->originalAvailable($media)) {
+            throw new GalleryException(self::ORIGINAL_MISSING_MESSAGE);
+        }
+        if (!$media->hasRetriesLeft()) {
+            throw new GalleryException(self::RETRIES_EXHAUSTED_MESSAGE);
+        }
+        if (!$this->mediaRepository->requeueFailed($media->id)) {
+            return false;
+        }
+        $taskKey = $media->mediaType === Media::TYPE_VIDEO ? 'process_video' : 'process_photo';
+        try {
+            $this->schedulerService->scheduleAfter('gallery', $taskKey, 0, ['media_id' => $media->id]);
+        } catch (\Throwable $e) {
+            // Waiting with no task to run it would never move again: the
+            // media goes back to failed, with its reason, and the retry it
+            // never had is given back, so « Réessayer » stays offered.
+            $this->mediaRepository->undoRequeue($media->id, $media->processingError);
+            throw $e;
+        }
+
+        return true;
+    }
+
     /**
      * Removes a media from an already-resolved, already-authorised
      * delegated album — same "no gallery authorisation" contract as

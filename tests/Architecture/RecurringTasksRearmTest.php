@@ -74,6 +74,12 @@ class RecurringTasksRearmTest extends TestCase
     public function testTheScanActuallyFoundTheTaskHandlers(): void
     {
         $this->assertGreaterThanOrEqual(30, count(self::handlerFiles()));
+        // A handler implementing an interface that extends TaskHandlerInterface
+        // is scanned too: the gallery's abandon-aware handlers (#2148).
+        $this->assertContains(
+            dirname(__DIR__, 2) . '/modules/gallery/src/Task/ProcessPhotoHandler.php',
+            self::handlerFiles()
+        );
     }
 
     /**
@@ -93,7 +99,7 @@ class RecurringTasksRearmTest extends TestCase
                     continue;
                 }
                 $source = (string) file_get_contents($file->getPathname());
-                if (preg_match('/implements[^{]*TaskHandlerInterface/', $source) === 1) {
+                if (preg_match('/implements[^{]*\b(?:TaskHandlerInterface|AbandonAwareTaskHandler)\b/', $source) === 1) {
                     $found[] = $file->getPathname();
                 }
             }

@@ -383,6 +383,53 @@ class MigrateAlbumStorageHandlerTest extends TestCase
         $this->assertSame('target', json_decode($this->failureEntry()['context'], true)['side']);
     }
 
+    /**
+     * #2148: the scheduler gave up on the move. The album is failed, so it
+     * is shown again at its origin — every file is still there — and the
+     * move can be started again; the journal says it was abandoned.
+     */
+    public function testAMoveTheSchedulerGaveUpOnLeavesTheAlbumAtItsOrigin(): void
+    {
+        $this->createMediaWithFiles();
+        $this->startMigration();
+
+        (new MigrateAlbumStorageHandler())->onAbandoned(['album_id' => $this->albumId], $this->buildContext());
+
+        $album = $this->albumRepository->findById($this->albumId);
+        $this->assertSame(Album::MIGRATION_FAILED, $album->migrationStatus);
+        $this->assertNotSame($this->targetId, $album->locationId, 'the album stays where its files are');
+        $this->assertStringContainsString('abandoned', $this->failureEntry()['context']);
+    }
+
+    /** A move already finished, or never started, is not touched by the hook. */
+    public function testTheAbandonHookLeavesAnAlbumNotMovingAlone(): void
+    {
+        (new MigrateAlbumStorageHandler())->onAbandoned(['album_id' => $this->albumId], $this->buildContext());
+
+        $this->assertNotSame(Album::MIGRATION_FAILED, $this->albumRepository->findById($this->albumId)->migrationStatus);
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'album_storage_migration_failed'"
+        )->fetchColumn());
+    }
+
+    /** The move handed on to a later pass is still live: the row given up on leaves the album to it. */
+    public function testTheAbandonHookLeavesAMoveAnotherLiveTaskCarriesOn(): void
+    {
+        $this->createMediaWithFiles();
+        $this->startMigration();
+        (new \Core\Scheduler\SchedulerRepository($this->pdo))->create(
+            'gallery',
+            'migrate_album_storage',
+            '2099-01-01 00:00:00',
+            (string) json_encode(['album_id' => $this->albumId, 'after_media_id' => 1]),
+            null
+        );
+
+        (new MigrateAlbumStorageHandler())->onAbandoned(['album_id' => $this->albumId], $this->buildContext());
+
+        $this->assertSame(Album::MIGRATION_IN_PROGRESS, $this->albumRepository->findById($this->albumId)->migrationStatus);
+    }
+
     private function assertNothingIsLostMovingTo(int $twinId, bool $createMedia = true): void
     {
         $mediaId = $createMedia

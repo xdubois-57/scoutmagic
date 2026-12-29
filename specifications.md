@@ -997,6 +997,8 @@ The projected headcount for next year combines, without counting anyone twice:
 3. Plus passages, placed in their chosen destination section.
 4. Plus accepted-but-not-yet-encoded registrations, placed in their chosen "section prévue".
 
+The page also charts, per branch and year of the journey, the projected headcount (accepted requests included) against the configured capacity, all rows on one scale, with the typical birth year, the free places or the excess and the public availability level — the figures of the Inscriptions page.
+
 A registration already encoded into Desk and reimported exists as a real member, not as a pending request any more — it is counted once, through source 1, never also through source 4.
 
 Every number on the page distinguishes what's **certain** (already in Desk) from what's a **hypothesis** (a passage or registration not yet encoded, even once a destination has been picked) — a small icon/label pair next to every count, not just a one-time notice at the top.

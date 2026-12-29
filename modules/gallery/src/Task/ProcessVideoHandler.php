@@ -12,7 +12,7 @@ use Core\Exception\UserFacingMessage;
 use Core\File\TemporaryDirectory;
 use Core\File\FileRepository;
 use Core\Scheduler\TaskContext;
-use Core\Scheduler\TaskHandlerInterface;
+use Core\Scheduler\AbandonAwareTaskHandler;
 use Core\Storage\Location\FileTransfer;
 use Modules\Gallery\Api\GalleryException;
 use Modules\Gallery\Repository\AlbumRepository;
@@ -27,7 +27,7 @@ use Modules\Gallery\Service\VideoProcessingService;
  * between upload and processing, this fails gracefully like any other
  * processing error).
  */
-class ProcessVideoHandler implements TaskHandlerInterface
+class ProcessVideoHandler implements AbandonAwareTaskHandler
 {
     /** What the tile says when the failure has no sentence fit for the animateur. */
     public const GENERIC_FAILURE_MESSAGE = 'Le traitement de cette vidéo a échoué.';
@@ -40,6 +40,27 @@ class ProcessVideoHandler implements TaskHandlerInterface
      */
     public function __construct(private ?\Closure $run = null)
     {
+    }
+
+    /** What the tile says once the scheduler has given up on the task (#2148). */
+    public const INTERRUPTED_MESSAGE = 'Le traitement de cette vidéo a été interrompu plusieurs fois.';
+
+    /**
+     * The scheduler gave up: each pass that ran this task died under it.
+     * The media is failed, so its tile says so and offers « Réessayer »,
+     * instead of reading « traitement en cours » for good.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function onAbandoned(array $payload, TaskContext $context): void
+    {
+        AbandonedMediaProcessing::fail(
+            $payload,
+            $context,
+            self::INTERRUPTED_MESSAGE,
+            'video_processing_failed',
+            'Traitement d\'une vidéo abandonné : il a été interrompu plusieurs fois.'
+        );
     }
 
     /**

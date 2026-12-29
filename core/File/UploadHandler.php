@@ -45,6 +45,18 @@ class UploadHandler
     }
 
     /**
+     * Whether a stored file is still on this server's disk — the gallery
+     * offers « Réessayer » on a failed media only while its original is
+     * there to be processed again (#2148).
+     */
+    public function storedFileExists(int $fileId): bool
+    {
+        $file = $this->fileRepository->findById($fileId);
+
+        return $file !== null && is_file($this->storagePath . '/' . $file->relativePath);
+    }
+
+    /**
      * Handle a file upload.
      *
      * @param array<string, mixed> $uploadedFile $_FILES entry

@@ -40,6 +40,8 @@ les vignettes. Un triangle rouge signale un traitement échoué, et sa
 raison s'affiche sous la vignette dans « Éditer l'album ». Une photo
 trop lourde pour la mémoire du serveur est ainsi refusée sans bloquer
 les autres : réduisez sa définition, puis envoyez-la à nouveau.
+« Réessayer », sous la raison, relance le traitement sans renvoyer le
+fichier, tant que le serveur l'a encore, et trois fois au plus.
 
 Le traitement d'une vidéo a lui aussi un temps limite : une vidéo dont la
 conversion dure trop longtemps est abandonnée, et la vignette affiche

@@ -59,7 +59,9 @@ Déplace les photos et vidéos d'un album d'un emplacement vers un autre,
 en arrière-plan. **L'album est indisponible pour les membres pendant
 l'opération**, puis tout reprend sans autre intervention. Un
 déplacement qui échoue laisse l'album exactement comme avant : la
-source n'est libérée qu'à la toute dernière étape. Deux emplacements
+source n'est libérée qu'à la toute dernière étape, et un déplacement
+interrompu plusieurs fois s'arrête de la même façon : relancez-le.
+Deux emplacements
 qui désignent en fait le même dossier sont refusés avant toute copie :
 il n'y a rien à déplacer, et rien n'est effacé.
 

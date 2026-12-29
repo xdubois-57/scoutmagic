@@ -105,6 +105,16 @@ class MediaServiceTest extends TestCase
         $this->albumId = $this->albumRepository->create(Album::TYPE_LOCAL, 'Camp', null, '2026-01-01', null, $scoutYearId, null, $locationId, $this->authorId);
     }
 
+    /** @var string[] originals a retry test wrote under the system temp directory */
+    private array $retryOriginals = [];
+
+    protected function tearDown(): void
+    {
+        foreach ($this->retryOriginals as $path) {
+            @unlink($path);
+        }
+    }
+
     private function otherLocationId(): int
     {
         return $this->storageLocationRepository->create(
@@ -808,5 +818,161 @@ class MediaServiceTest extends TestCase
         $url = $this->service->resolveUrl($this->mediaRepository->findById($media->id), $album, 'thumb');
 
         $this->assertNull($url);
+    }
+    /**
+     * A failed media whose original is on the server (#2148). The upload
+     * handler of this test stores under the system temp directory.
+     */
+    private function failedMediaWithOriginal(bool $originalPresent = true, string $type = Media::TYPE_VIDEO): Media
+    {
+        $relativePath = 'gallery_retry_' . uniqid() . '.bin';
+        if ($originalPresent) {
+            $this->retryOriginals[] = sys_get_temp_dir() . '/' . $relativePath;
+            file_put_contents(end($this->retryOriginals), 'original bytes');
+        }
+        $fileId = $this->fileRepository->create($relativePath, 'clip.mp4', 'video/mp4', 14, 'identified', 'gallery', null);
+        $mediaId = $this->mediaRepository->create($this->albumId, $type, $fileId, 0, 'clip.mp4');
+        $this->mediaRepository->markFailed($mediaId, 'Le traitement de cette vidéo a été interrompu plusieurs fois.');
+
+        return $this->mediaRepository->findById($mediaId);
+    }
+
+    private function queuedProcessings(int $mediaId): int
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT COUNT(*) FROM scheduled_actions WHERE module_id = 'gallery' AND task_key IN ('process_video', "
+                . "'process_photo') AND status = 'pending' AND payload = ?"
+        );
+        $stmt->execute([json_encode(['media_id' => $mediaId])]);
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    /** #2148: « Réessayer » queues the media again from its original, its message cleared. */
+    public function testRetryQueuesAFailedMediaAgain(): void
+    {
+        $media = $this->failedMediaWithOriginal();
+
+        $this->service->retry($media, $this->albumRepository->findById($this->albumId), Role::CHIEF, 'chief@test.com');
+
+        $after = $this->mediaRepository->findById($media->id);
+        $this->assertSame(Media::STATUS_PENDING, $after->processingStatus);
+        $this->assertNull($after->processingError);
+        $this->assertSame(1, $this->queuedProcessings($media->id));
+    }
+
+    /**
+     * A file whose processing kills the scheduler pass fails again each
+     * time; each retry is a new task whose attempts start at zero. So a
+     * media is queued again at most Media::MAX_RETRIES times, and the next
+     * press says to delete it and send it again — the pass is not handed the
+     * same file for ever.
+     */
+    public function testRetryStopsAfterTheMaximumNumberOfRetries(): void
+    {
+        $media = $this->failedMediaWithOriginal();
+        $album = $this->albumRepository->findById($this->albumId);
+        for ($i = 0; $i < Media::MAX_RETRIES; $i++) {
+            $this->assertTrue($this->service->retry($media, $album, Role::CHIEF, 'chief@test.com'));
+            $this->mediaRepository->markFailed($media->id, 'Interrompu.');
+            $media = $this->mediaRepository->findById($media->id);
+        }
+        $this->assertFalse($media->hasRetriesLeft());
+
+        try {
+            $this->service->retry($media, $album, Role::CHIEF, 'chief@test.com');
+            $this->fail('a retry beyond the maximum must be refused');
+        } catch (GalleryException $e) {
+            $this->assertSame(MediaService::RETRIES_EXHAUSTED_MESSAGE, $e->getMessage());
+        }
+        $this->assertSame(Media::STATUS_FAILED, $this->mediaRepository->findById($media->id)->processingStatus);
+        $this->assertSame(Media::MAX_RETRIES, $this->queuedProcessings($media->id));
+        // The repository holds the line too, for a caller that skips the service.
+        $this->assertFalse($this->mediaRepository->requeueFailed($media->id));
+    }
+
+    /** Pressed twice, « Réessayer » queues one processing: the second press finds it waiting. */
+    public function testRetryPressedTwiceQueuesOneProcessing(): void
+    {
+        $media = $this->failedMediaWithOriginal(true, Media::TYPE_PHOTO);
+        $album = $this->albumRepository->findById($this->albumId);
+
+        $this->assertTrue($this->service->retry($media, $album, Role::CHIEF, 'chief@test.com'));
+        $this->assertFalse($this->service->retry($media, $album, Role::CHIEF, 'chief@test.com'));
+
+        $this->assertSame(1, $this->queuedProcessings($media->id));
+    }
+
+    /** Without its original there is nothing to process again: the sentence says what to do. */
+    public function testRetryWithoutTheOriginalSaysToSendItAgain(): void
+    {
+        $media = $this->failedMediaWithOriginal(false);
+        $this->assertFalse($this->service->originalAvailable($media));
+
+        try {
+            $this->service->retry($media, $this->albumRepository->findById($this->albumId), Role::CHIEF, 'chief@test.com');
+            $this->fail('a retry without its original must be refused');
+        } catch (GalleryException $e) {
+            $this->assertSame(MediaService::ORIGINAL_MISSING_MESSAGE, $e->getMessage());
+        }
+        $this->assertSame(Media::STATUS_FAILED, $this->mediaRepository->findById($media->id)->processingStatus);
+        $this->assertSame(0, $this->queuedProcessings($media->id));
+    }
+
+    /** A chief who does not manage the album cannot retry its media. */
+    public function testRetryIsRefusedToAChiefWhoDoesNotManageTheAlbum(): void
+    {
+        $media = $this->failedMediaWithOriginal();
+        $access = $this->createStub(GalleryAccessService::class);
+        $access->method('canManageAlbum')->willReturn(false);
+        $ffmpegAvailability = $this->createStub(FfmpegAvailability::class);
+        $service = new MediaService(
+            $this->mediaRepository, $this->albumRepository, new UploadHandler($this->fileRepository, sys_get_temp_dir()),
+            new SchedulerService(new SchedulerRepository($this->pdo)), $this->settingService, $access,
+            $this->storageBackendFactory, $this->galleryLocationService, $ffmpegAvailability, $this->storedFileCleaner
+        );
+
+        $this->expectException(GalleryException::class);
+        try {
+            $service->retry($media, $this->albumRepository->findById($this->albumId), Role::CHIEF, 'other@test.com');
+        } finally {
+            $this->assertSame(0, $this->queuedProcessings($media->id));
+        }
+    }
+
+    /** During a move, the media's files are being copied: no retry until it ends. */
+    public function testRetryIsRefusedWhileTheAlbumIsMoving(): void
+    {
+        $media = $this->failedMediaWithOriginal();
+        $this->albumRepository->startMigration($this->albumId, $this->otherLocationId());
+
+        $this->expectException(GalleryException::class);
+        try {
+            $this->service->retry($media, $this->albumRepository->findById($this->albumId), Role::CHIEF, 'chief@test.com');
+        } finally {
+            $this->assertSame(0, $this->queuedProcessings($media->id));
+        }
+    }
+
+    /**
+     * The task could not be queued after the media was set waiting: it goes
+     * back to failed with its reason, so « Réessayer » is still offered,
+     * rather than waiting for ever with nothing to run it.
+     */
+    public function testARetryWhoseTaskCannotBeQueuedLeavesTheMediaFailed(): void
+    {
+        $media = $this->failedMediaWithOriginal();
+        $this->pdo->exec('DROP TABLE scheduled_actions');
+
+        try {
+            $this->service->retry($media, $this->albumRepository->findById($this->albumId), Role::CHIEF, 'chief@test.com');
+            $this->fail('the scheduling failure must reach the caller');
+        } catch (\PDOException) {
+        }
+
+        $after = $this->mediaRepository->findById($media->id);
+        $this->assertSame(Media::STATUS_FAILED, $after->processingStatus);
+        $this->assertSame($media->processingError, $after->processingError);
+        $this->assertSame($media->retryCount, $after->retryCount, 'a retry never queued is not counted');
     }
 }
