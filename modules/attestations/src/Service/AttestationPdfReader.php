@@ -375,15 +375,15 @@ class AttestationPdfReader
      */
     private static function fieldsNotNaming(array $fields, int $member, MemberNameDirectory $directory): array
     {
-        return array_values(array_filter($fields, static function (string $field) use ($member, $directory): bool {
-            foreach (self::candidates($field) as $candidate) {
-                if ($directory->lookup($candidate) === [$member]) {
-                    return false;
-                }
+        $others = [];
+        foreach ($fields as $field) {
+            $people = array_map($directory->lookup(...), self::candidates($field));
+            if (!in_array([$member], $people, true)) {
+                $others[] = $field;
             }
+        }
 
-            return true;
-        }));
+        return $others;
     }
 
     /**
