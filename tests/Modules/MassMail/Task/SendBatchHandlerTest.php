@@ -996,7 +996,7 @@ class SendBatchHandlerTest extends TestCase
         $update = $this->pdo->prepare(
             "UPDATE mass_mail_emails
                 SET subject = 'Camp de {{Prenom}}',
-                    body_html = '<p>Bonjour {{Prenom}}, le camp approche.</p>',
+                    body_html = '<p>Bonjour {{Prenom}}, le camp approche.</p><p>À bientôt &amp; merci</p>',
                     list_type = 'mail_merge',
                     audience_id = ?
               WHERE id = ?"
@@ -1042,6 +1042,8 @@ class SendBatchHandlerTest extends TestCase
         $this->assertSame('Camp de Prenom', $copy->subject);
         $this->assertStringContainsString('Bonjour Prenom,', $copy->bodyHtml);
         $this->assertStringNotContainsString('{{', $copy->bodyHtml);
+        // Its text part is converted like the real message's (#2189).
+        $this->assertSame("Bonjour Prenom, le camp approche.\n\nÀ bientôt & merci", $copy->bodyText);
     }
 
     /** An ordinary mailing personalises no subject, so the copy keeps it. */
