@@ -1,0 +1,156 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+{#
+  Configuration > Redirections d'URL (Core\Url\Redirect). The dialog is filled
+  and posted by public/assets/js/url-redirects.js; every rule it states is
+  checked again on the server.
+#}
+{% extends "base.html.twig" %}
+
+{% block title %}Redirections d'URL — {{ site_name }}{% endblock %}
+
+{% block content %}
+    {% include 'partials/page_header.html.twig' with {
+        title: "Redirections d'URL",
+        subtitle: "Pour qu'un ancien lien vers ce site mène à la bonne page. Une page du site l'emporte toujours sur une redirection.",
+    } only %}
+
+    <button type="button" class="btn btn-sm btn-primary mb-3" data-redirect-new>
+        <i class="bi bi-plus-lg" aria-hidden="true"></i> Ajouter une redirection
+    </button>
+
+    {% if redirects is empty %}
+        {% include 'partials/empty_state.html.twig' with { message: 'Aucune redirection.' } only %}
+    {% else %}
+        <div class="table-responsive">
+            <table class="table table-sm align-middle small" id="redirect-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Ancienne adresse</th>
+                        <th scope="col">Destination</th>
+                        <th scope="col">État</th>
+                        <th scope="col"><span class="visually-hidden">Actions</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for redirect in redirects %}
+                        {% set _name = redirect.source_path ~ redirect.query_label %}
+                        <tr data-redirect="{{ redirect.form|json_encode }}">
+                            <td class="font-monospace text-break">{{ redirect.source_path }}<span class="text-body-secondary">{{ redirect.query_label }}</span></td>
+                            <td class="font-monospace text-break">{{ redirect.destination }}</td>
+                            <td>
+                                {% if redirect.conflict %}
+                                    {% include 'partials/status_badge.html.twig' with { status: 'pending', label: 'Conflit' } only %}
+                                    <div class="text-body-secondary">{{ redirect.conflict }}</div>
+                                {% elseif redirect.is_active %}
+                                    {% include 'partials/status_badge.html.twig' with { status: 'active', label: 'Active' } only %}
+                                {% else %}
+                                    {% include 'partials/status_badge.html.twig' with { status: 'inactive', label: 'Inactive' } only %}
+                                {% endif %}
+                                {% if redirect.warning and not redirect.conflict %}
+                                    <div class="text-body-secondary">{{ redirect.warning }}</div>
+                                {% endif %}
+                                {% if redirect.use_count > 0 %}
+                                    <div class="text-body-secondary">utilisée {{ redirect.use_count }} fois, la dernière le {{ redirect.last_used_on|date_fr }}</div>
+                                {% endif %}
+                            </td>
+                            <td class="text-nowrap text-end">
+                                <button type="button" class="btn btn-sm btn-outline-secondary" data-redirect-edit
+                                        title="Modifier" aria-label="Modifier la redirection de {{ _name }}">
+                                    <i class="bi bi-pencil" aria-hidden="true"></i>
+                                </button>
+                                {% if redirect.conflict %}
+                                    {# The page wins whatever the switch says. #}
+                                {% elseif redirect.is_active %}
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" data-redirect-toggle
+                                            title="Désactiver" aria-label="Désactiver la redirection de {{ _name }}">
+                                        <i class="bi bi-pause" aria-hidden="true"></i>
+                                    </button>
+                                {% else %}
+                                    <button type="button" class="btn btn-sm btn-outline-success" data-redirect-toggle
+                                            title="Activer" aria-label="Activer la redirection de {{ _name }}">
+                                        <i class="bi bi-play" aria-hidden="true"></i>
+                                    </button>
+                                {% endif %}
+                                <button type="button" class="btn btn-sm btn-outline-danger" data-redirect-delete
+                                        title="Supprimer" aria-label="Supprimer la redirection de {{ _name }}">
+                                    <i class="bi bi-trash" aria-hidden="true"></i>
+                                </button>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endif %}
+
+    {% embed 'partials/modal.html.twig' with { id: 'redirect-modal', title: 'Redirection', size: 'lg', site_prefix: site_prefix } only %}
+        {% block body %}
+            <form id="redirect-form" novalidate>
+                <div class="mb-3">
+                    <label class="form-label" for="redirect-link">Coller un ancien lien <span class="text-body-secondary fw-normal">(facultatif)</span></label>
+                    <input type="text" class="form-control font-monospace" id="redirect-link" autocomplete="off" inputmode="url"
+                           placeholder="{{ site_prefix }}/v4/nouvelles.php?uuid=…"
+                           aria-describedby="redirect-link-help redirect-link-error">
+                    <p class="form-text mb-0" id="redirect-link-help">Le chemin et les paramètres sont repris ci-dessous. Seules les adresses de ce site sont acceptées.</p>
+                    <div class="text-danger small mt-1" id="redirect-link-error" role="alert" hidden></div>
+                </div>
+
+                <fieldset class="mb-3">
+                    <legend class="form-label fs-6 fw-semibold mb-1">Ancienne adresse</legend>
+                    <div class="input-group">
+                        <span class="input-group-text font-monospace text-break">{{ site_prefix }}</span>
+                        <input type="text" class="form-control font-monospace" id="redirect-source" autocomplete="off" maxlength="500"
+                               aria-label="Chemin de l'ancienne adresse" aria-describedby="redirect-source-error">
+                    </div>
+                    <div class="text-danger small mt-1" id="redirect-source-error" role="alert" hidden></div>
+                    <div class="mt-2 small">Paramètres qui doivent être présents :</div>
+                    <div id="redirect-params"></div>
+                    <button type="button" class="btn btn-sm btn-link px-0 mt-1" id="redirect-param-add">+ Ajouter un paramètre</button>
+                    <p class="form-text mb-0">Les autres paramètres de l'ancien lien (comme <span class="font-monospace">xsrf_token</span>) sont ignorés et ne sont jamais transmis.</p>
+                    <div class="text-danger small mt-1" id="redirect-params-error" role="alert" hidden></div>
+                </fieldset>
+
+                <fieldset class="mb-3">
+                    <legend class="form-label fs-6 fw-semibold mb-1">Destination</legend>
+                    <div class="input-group">
+                        <span class="input-group-text font-monospace text-break">{{ site_prefix }}</span>
+                        <input type="text" class="form-control font-monospace" id="redirect-destination" autocomplete="off" maxlength="1000"
+                               aria-label="Chemin de la destination" aria-describedby="redirect-destination-found redirect-destination-error">
+                    </div>
+                    <p class="form-text mb-0" id="redirect-destination-found" aria-live="polite" hidden>
+                        <i class="bi bi-check-circle-fill text-success me-1" aria-hidden="true"></i><span></span>
+                    </p>
+                    <div class="text-danger small mt-1" id="redirect-destination-error" role="alert" hidden></div>
+                </fieldset>
+
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="redirect-active">
+                    <label class="form-check-label" for="redirect-active">Active</label>
+                </div>
+            </form>
+
+            <template id="redirect-param-template">
+                <div class="d-flex gap-2 align-items-center mt-1 flex-wrap" data-redirect-param>
+                    <input type="text" class="form-control form-control-sm font-monospace w-auto" size="10" maxlength="100"
+                           autocomplete="off" aria-label="Nom du paramètre" data-param-name>
+                    <span aria-hidden="true">=</span>
+                    <input type="text" class="form-control form-control-sm font-monospace w-auto flex-grow-1" maxlength="500"
+                           autocomplete="off" aria-label="Valeur du paramètre" data-param-value>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-param-remove
+                            title="Retirer" aria-label="Retirer ce paramètre"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+                </div>
+            </template>
+        {% endblock %}
+        {% block footer %}
+            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annuler</button>
+            <button type="submit" class="btn btn-primary" form="redirect-form" id="redirect-save">Enregistrer</button>
+        {% endblock %}
+    {% endembed %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ asset('/assets/js/url-redirects.js') }}" defer></script>
+{% endblock %}
