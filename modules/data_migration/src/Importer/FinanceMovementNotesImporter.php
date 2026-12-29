@@ -497,7 +497,15 @@ final class FinanceMovementNotesImporter implements FormSourceImporter
             }
         }
         $createdOthers = $summary->tag(self::TAG_NEW_CATEGORY_OTHER);
-        if ($createdOthers > 0) {
+        if ($createdOthers > 0 && $created === []) {
+            // The names shown are the file's first fifty, existing or not:
+            // every one of them may already exist, leaving none to name.
+            $notes[] = PreviewNote::info(sprintf(
+                'Des catégories seront créées dans ScoutMagic, non nommées ici (%s). Renommez-les ou complétez '
+                . 'leur description ensuite dans Configuration › Finances › Catégories si besoin.',
+                self::counted($createdOthers, 'ligne', 'lignes')
+            ));
+        } elseif ($createdOthers > 0) {
             $created[] = sprintf(
                 'et d\'autres, non nommées ici (%s)',
                 self::counted($createdOthers, 'ligne', 'lignes')

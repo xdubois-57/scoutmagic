@@ -318,6 +318,24 @@ final class FinanceMovementNotesImporterTest extends TestCase
         $this->assertStringContainsString('« Camp » (1 ligne), et d\'autres, non nommées ici (4 lignes)', $notes[0]->text);
     }
 
+    /**
+     * The fifty names shown may all already exist in ScoutMagic: a category
+     * created past them is then announced without a dangling « et d'autres ».
+     */
+    public function testCategoriesCreatedWithNoneNamedAreAnnouncedAsSuch(): void
+    {
+        $notes = $this->importer->previewNotes(new AnalysisSummary(1, 1, 0, 0, [], [
+            FinanceMovementNotesImporter::TAG_NEW_CATEGORY_OTHER => 1,
+        ], []));
+
+        $this->assertSame(PreviewNote::INFO, $notes[0]->level);
+        $this->assertStringStartsWith(
+            'Des catégories seront créées dans ScoutMagic, non nommées ici (1 ligne).',
+            $notes[0]->text
+        );
+        $this->assertStringNotContainsString('et d\'autres', $notes[0]->text);
+    }
+
     public function testACategoryPastTheShownOnesThatCannotBeCreatedIsCountedAndTheCommentTaken(): void
     {
         $notes = $this->importer->previewNotes(new AnalysisSummary(1, 1, 0, 0, [], [
