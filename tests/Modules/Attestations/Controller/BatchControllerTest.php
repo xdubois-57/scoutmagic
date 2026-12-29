@@ -271,6 +271,24 @@ class BatchControllerTest extends TestCase
 
         $this->assertStringContainsString('data-select-label="Sélectionner les {n} lignes affichées"', $body);
         $this->assertStringContainsString('data-deselect-label="Désélectionner les {n} lignes affichées"', $body);
+        // When some shown rows cannot be ticked, both figures (issue #2157).
+        $this->assertStringContainsString(
+            'data-select-part-label="Sélectionner {n} des {m} lignes affichées"',
+            $body
+        );
+        $this->assertStringContainsString('data-none-label="Aucune ligne affichée à sélectionner"', $body);
+    }
+
+    public function testThePublishButtonAgreesWithTheNumberOfTickedLines(): void
+    {
+        $label = fn(): string => preg_match('#id="attestations-publish">(.*?)</button>#s', $this->body(), $found) === 1
+            ? trim((string) preg_replace('/\\s+/', ' ', strip_tags($found[1])))
+            : '';
+
+        $this->assertSame('Publier 2 attestations', $label());
+
+        $this->pdo->exec('UPDATE attestation_batch_lines SET is_selected = 0');
+        $this->assertSame('Publier 0 attestation', $label());
     }
 
     public function testAnAmbiguousLineOffersItsCandidatesAndNobodyElse(): void

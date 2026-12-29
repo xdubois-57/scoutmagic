@@ -127,7 +127,12 @@
                     <button type="button" class="btn btn-sm btn-outline-secondary"
                             id="attestations-toggle-visible"
                             data-select-label="Sélectionner les {n} lignes affichées"
-                            data-deselect-label="Désélectionner les {n} lignes affichées">
+                            data-select-one-label="Sélectionner la ligne affichée"
+                            data-select-part-label="Sélectionner {n} des {m} lignes affichées"
+                            data-deselect-label="Désélectionner les {n} lignes affichées"
+                            data-deselect-one-label="Désélectionner la ligne affichée"
+                            data-deselect-part-label="Désélectionner {n} des {m} lignes affichées"
+                            data-none-label="Aucune ligne affichée à sélectionner">
                         Sélectionner les lignes affichées
                     </button>
                 {% endif %}
@@ -266,7 +271,7 @@
                                 <p class="small text-warning-emphasis mb-0 mt-2" data-line-check>
                                     <i class="bi bi-eye" aria-hidden="true"></i>
                                     À vérifier — {{ check }}
-                                    Non cochée d'avance : ouvrez le PDF découpé avant de la cocher.
+                                    Non cochée d'avance : ouvrez le PDF découpé avant de la publier.
                                 </p>
                             {% endif %}
 
@@ -301,11 +306,14 @@
             {% if is_editable %}
                 <p class="small text-body-secondary" id="attestations-discard-note">
                     Les lignes non cochées seront supprimées. Le lot conservera leur nombre, pas leur contenu.
+                    Vous répondez des lignes « à vérifier » que vous cochez, une à une ou toutes ensemble :
+                    contrôlez leur PDF avant de publier.
                 </p>
                 <div class="d-flex flex-column flex-sm-row gap-2">
-                    <button type="submit" class="btn btn-primary w-100-below-sm">
+                    <button type="submit" class="btn btn-primary w-100-below-sm" id="attestations-publish">
                         <i class="bi bi-send" aria-hidden="true"></i>
-                        Publier <span id="attestations-publish-count">{{ selected_count }}</span> attestations
+                        Publier <span id="attestations-publish-count">{{ selected_count }}</span>
+                        <span id="attestations-publish-noun" data-one="attestation" data-many="attestations">attestation{{ selected_count > 1 ? 's' : '' }}</span>
                     </button>
                     <a href="/admin/attestations" class="btn btn-outline-secondary w-100-below-sm">Annuler</a>
                 </div>

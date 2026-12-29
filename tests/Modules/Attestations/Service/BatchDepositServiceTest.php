@@ -271,6 +271,31 @@ class BatchDepositServiceTest extends TestCase
         $this->assertTrue($this->lines->findByBatch($line->batchId)[0]->isSelected);
     }
 
+    /**
+     * Issue #2157: a page naming nobody between two that name the member. The
+     * line is whole, so it is its owner's and ticked like any other animé's.
+     */
+    public function testALineItsFirstAndLastPagesNameIsTickedAndOwned(): void
+    {
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            ['ATTESTATION FISCALE', 'VANDENBRANDE Margaux'],
+            ['Une annexe propre à ce membre'],
+            ['Nom : VANDENBRANDE', 'Prénom : Margaux'],
+            ['ATTESTATION FISCALE', 'Timéo ROSKAM'],
+        ]);
+
+        try {
+            $line = $this->lines->findByBatch($this->deposit($path))[0];
+        } finally {
+            @unlink($path);
+        }
+
+        $this->assertSame('1–3', $line->pageRangeLabel());
+        $this->assertNull($line->check);
+        $this->assertTrue($line->isSelected);
+        $this->assertSame([$line->memberId, 'identified'], $this->ownerAndFloor($line->fileId));
+    }
+
     /** @return array<string, array{0: list<list<string>|null>, 1: LineCheck, 2: int|null}> */
     public static function swallowedPages(): array
     {

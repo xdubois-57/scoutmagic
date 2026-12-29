@@ -618,6 +618,21 @@ class AttestationPdfReaderTest extends TestCase
     }
 
     /**
+     * The same pages with the one about the organisation at the end, where
+     * the member's name on both sides of it says nothing about it (#2157).
+     *
+     * @param list<string> $common
+     *
+     * @return list<list<string>>
+     */
+    private static function commonPageLast(string $name, array $common = self::COMMON): array
+    {
+        [$letter, , $figures] = self::threePages($name);
+
+        return [$letter, $figures, $common];
+    }
+
+    /**
      * @param list<list<string>|null> $pages
      *
      * @return list<array{0: LineCheck|null, 1: int|null}>
@@ -678,28 +693,28 @@ class AttestationPdfReaderTest extends TestCase
     /** @return array<string, array{0: list<list<string>|null>, 1: list<array{0: LineCheck|null, 1: int|null}>}> */
     public static function pagesStillToCheck(): array
     {
-        $unnamed = [LineCheck::UnnamedPage, 2];
+        $unnamed = [LineCheck::UnnamedPage, 3];
         $kept = [null, null];
 
         return [
             'one word apart in each' => [
                 [
-                    ...self::threePages('VANDENBRANDE Margaux', [...self::COMMON, 'Montant : 39,00']),
-                    ...self::threePages('Sacha MEUNIER', [...self::COMMON, 'Montant : 41,00']),
-                    ...self::threePages('Timéo ROSKAM', [...self::COMMON, 'Montant : 43,00']),
+                    ...self::commonPageLast('VANDENBRANDE Margaux', [...self::COMMON, 'Montant : 39,00']),
+                    ...self::commonPageLast('Sacha MEUNIER', [...self::COMMON, 'Montant : 41,00']),
+                    ...self::commonPageLast('Timéo ROSKAM', [...self::COMMON, 'Montant : 43,00']),
                 ],
                 [$unnamed, $unnamed, $unnamed],
             ],
             'two certificates only' => [
-                [...self::threePages('VANDENBRANDE Margaux'), ...self::threePages('Sacha MEUNIER')],
+                [...self::commonPageLast('VANDENBRANDE Margaux'), ...self::commonPageLast('Sacha MEUNIER')],
                 [$unnamed, $unnamed],
             ],
             'one of a kind among common ones' => [
                 [
-                    ...self::threePages('VANDENBRANDE Margaux'),
-                    ...self::threePages('Sacha MEUNIER'),
-                    ...self::threePages('Timéo ROSKAM'),
-                    ...self::threePages('Alix PEETERS', ['Cadre I', 'Une annexe à part']),
+                    ...self::commonPageLast('VANDENBRANDE Margaux'),
+                    ...self::commonPageLast('Sacha MEUNIER'),
+                    ...self::commonPageLast('Timéo ROSKAM'),
+                    ...self::commonPageLast('Alix PEETERS', ['Cadre I', 'Une annexe à part']),
                 ],
                 [$kept, $kept, $kept, $unnamed],
             ],
@@ -711,63 +726,63 @@ class AttestationPdfReaderTest extends TestCase
                     self::COMMON,
                     ['Chers parents,', 'Sacha MEUNIER'],
                 ],
-                [$unnamed, $kept],
+                [[LineCheck::UnnamedPage, 2], $kept],
             ],
             'the same certificate three times' => [
                 [
-                    ...self::threePages('Sacha MEUNIER'),
-                    ...self::threePages('Sacha MEUNIER'),
-                    ...self::threePages('Sacha MEUNIER'),
+                    ...self::commonPageLast('Sacha MEUNIER'),
+                    ...self::commonPageLast('Sacha MEUNIER'),
+                    ...self::commonPageLast('Sacha MEUNIER'),
                 ],
                 [$unnamed, $unnamed, $unnamed],
             ],
             'certificates nobody could be matched to' => [
                 [
-                    ...self::threePages('VANDENBRANDE Margaux'),
-                    ...self::threePages('Sacha MEUNIER'),
-                    ...self::threePages('MARTIN Alice'),
-                    ...self::threePages('Zoé HERREMANS'),
+                    ...self::commonPageLast('VANDENBRANDE Margaux'),
+                    ...self::commonPageLast('Sacha MEUNIER'),
+                    ...self::commonPageLast('MARTIN Alice'),
+                    ...self::commonPageLast('Zoé HERREMANS'),
                 ],
                 [$unnamed, $unnamed, [LineCheck::UnnamedPage, 1], $unnamed],
             ],
             'brothers and sisters, a page about their parents' => [
                 [
-                    ...self::threePages('Alix PEETERS', ['Debiteur', 'Annexe commune']),
-                    ...self::threePages('Billie PEETERS', ['Debiteur', 'Annexe commune']),
-                    ...self::threePages('Charlie PEETERS', ['Debiteur', 'Annexe commune']),
-                    ...self::threePages('Sacha MEUNIER', ['Debiteur', 'Autre annexe']),
+                    ...self::commonPageLast('Alix PEETERS', ['Debiteur', 'Annexe commune']),
+                    ...self::commonPageLast('Billie PEETERS', ['Debiteur', 'Annexe commune']),
+                    ...self::commonPageLast('Charlie PEETERS', ['Debiteur', 'Annexe commune']),
+                    ...self::commonPageLast('Sacha MEUNIER', ['Debiteur', 'Autre annexe']),
                 ],
                 [$unnamed, $unnamed, $unnamed, $unnamed],
             ],
             'families sharing no more than « de »' => [
                 [
-                    ...self::threePages('Lou DE SMET'),
-                    ...self::threePages('Noa DE WOLF'),
-                    ...self::threePages('Sam DE BACKER'),
+                    ...self::commonPageLast('Lou DE SMET'),
+                    ...self::commonPageLast('Noa DE WOLF'),
+                    ...self::commonPageLast('Sam DE BACKER'),
                 ],
                 [$kept, $kept, $kept],
             ],
             'a page naming a member inside a sentence' => [
                 [
-                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'Que Zoé Herremans campe.']),
-                    ...self::threePages('Sacha MEUNIER', ['Annexe', 'Que Zoé Herremans campe.']),
-                    ...self::threePages('Timéo ROSKAM', ['Annexe', 'Que Zoé Herremans campe.']),
+                    ...self::commonPageLast('VANDENBRANDE Margaux', ['Annexe', 'Que Zoé Herremans campe.']),
+                    ...self::commonPageLast('Sacha MEUNIER', ['Annexe', 'Que Zoé Herremans campe.']),
+                    ...self::commonPageLast('Timéo ROSKAM', ['Annexe', 'Que Zoé Herremans campe.']),
                 ],
                 [$unnamed, $unnamed, $unnamed],
             ],
             'a page naming a member of seven words' => [
                 [
-                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', self::LONG_NAME_SENTENCE]),
-                    ...self::threePages('Sacha MEUNIER', ['Annexe', self::LONG_NAME_SENTENCE]),
-                    ...self::threePages('Timéo ROSKAM', ['Annexe', self::LONG_NAME_SENTENCE]),
+                    ...self::commonPageLast('VANDENBRANDE Margaux', ['Annexe', self::LONG_NAME_SENTENCE]),
+                    ...self::commonPageLast('Sacha MEUNIER', ['Annexe', self::LONG_NAME_SENTENCE]),
+                    ...self::commonPageLast('Timéo ROSKAM', ['Annexe', self::LONG_NAME_SENTENCE]),
                 ],
                 [$unnamed, $unnamed, $unnamed],
             ],
             'one member under two names' => [
                 [
-                    ...self::threePages('Alicia DUPONT'),
-                    ...self::threePages('Alicette DURANT'),
-                    ...self::threePages('Sacha MEUNIER'),
+                    ...self::commonPageLast('Alicia DUPONT'),
+                    ...self::commonPageLast('Alicette DURANT'),
+                    ...self::commonPageLast('Sacha MEUNIER'),
                 ],
                 [$unnamed, $unnamed, $unnamed],
             ],
@@ -775,58 +790,58 @@ class AttestationPdfReaderTest extends TestCase
             // three are strangers all the same.
             'three strangers behind a common name' => [
                 [
-                    ...self::threePages('Sacha PEETERS'),
-                    ...self::threePages('Sacha MEUNIER'),
-                    ...self::threePages('Alix PEETERS'),
-                    ...self::threePages('Timéo ROSKAM'),
+                    ...self::commonPageLast('Sacha PEETERS'),
+                    ...self::commonPageLast('Sacha MEUNIER'),
+                    ...self::commonPageLast('Alix PEETERS'),
+                    ...self::commonPageLast('Timéo ROSKAM'),
                 ],
                 [$kept, $kept, $kept, $kept],
             ],
             'a page carrying a national number' => [
                 [
-                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'N° 85.07.30-033.28']),
-                    ...self::threePages('Sacha MEUNIER', ['Annexe', 'N° 85.07.30-033.28']),
-                    ...self::threePages('Timéo ROSKAM', ['Annexe', 'N° 85.07.30-033.28']),
+                    ...self::commonPageLast('VANDENBRANDE Margaux', ['Annexe', 'N° 85.07.30-033.28']),
+                    ...self::commonPageLast('Sacha MEUNIER', ['Annexe', 'N° 85.07.30-033.28']),
+                    ...self::commonPageLast('Timéo ROSKAM', ['Annexe', 'N° 85.07.30-033.28']),
                 ],
                 [$unnamed, $unnamed, $unnamed],
             ],
             'a national number with spaces round its dash' => [
                 [
-                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'N° 85.07.30 - 033.28']),
-                    ...self::threePages('Sacha MEUNIER', ['Annexe', 'N° 85.07.30 - 033.28']),
-                    ...self::threePages('Timéo ROSKAM', ['Annexe', 'N° 85.07.30 - 033.28']),
+                    ...self::commonPageLast('VANDENBRANDE Margaux', ['Annexe', 'N° 85.07.30 - 033.28']),
+                    ...self::commonPageLast('Sacha MEUNIER', ['Annexe', 'N° 85.07.30 - 033.28']),
+                    ...self::commonPageLast('Timéo ROSKAM', ['Annexe', 'N° 85.07.30 - 033.28']),
                 ],
                 [$unnamed, $unnamed, $unnamed],
             ],
             'a national number with a long dash' => [
                 [
-                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'N° 85.07.30 – 033.28']),
-                    ...self::threePages('Sacha MEUNIER', ['Annexe', 'N° 85.07.30 – 033.28']),
-                    ...self::threePages('Timéo ROSKAM', ['Annexe', 'N° 85.07.30 – 033.28']),
+                    ...self::commonPageLast('VANDENBRANDE Margaux', ['Annexe', 'N° 85.07.30 – 033.28']),
+                    ...self::commonPageLast('Sacha MEUNIER', ['Annexe', 'N° 85.07.30 – 033.28']),
+                    ...self::commonPageLast('Timéo ROSKAM', ['Annexe', 'N° 85.07.30 – 033.28']),
                 ],
                 [$unnamed, $unnamed, $unnamed],
             ],
             'a national number after another number' => [
                 [
-                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'Page 12 85.07.30-033.28']),
-                    ...self::threePages('Sacha MEUNIER', ['Annexe', 'Page 12 85.07.30-033.28']),
-                    ...self::threePages('Timéo ROSKAM', ['Annexe', 'Page 12 85.07.30-033.28']),
+                    ...self::commonPageLast('VANDENBRANDE Margaux', ['Annexe', 'Page 12 85.07.30-033.28']),
+                    ...self::commonPageLast('Sacha MEUNIER', ['Annexe', 'Page 12 85.07.30-033.28']),
+                    ...self::commonPageLast('Timéo ROSKAM', ['Annexe', 'Page 12 85.07.30-033.28']),
                 ],
                 [$unnamed, $unnamed, $unnamed],
             ],
             'a page with more text than a page can hold' => [
                 [
-                    ...self::threePages('VANDENBRANDE Margaux', self::endlessText()),
-                    ...self::threePages('Sacha MEUNIER', self::endlessText()),
-                    ...self::threePages('Timéo ROSKAM', self::endlessText()),
+                    ...self::commonPageLast('VANDENBRANDE Margaux', self::endlessText()),
+                    ...self::commonPageLast('Sacha MEUNIER', self::endlessText()),
+                    ...self::commonPageLast('Timéo ROSKAM', self::endlessText()),
                 ],
                 [$unnamed, $unnamed, $unnamed],
             ],
             'a telephone number of as many digits' => [
                 [
-                    ...self::threePages('VANDENBRANDE Margaux', ['Annexe', 'GSM 32475123456']),
-                    ...self::threePages('Sacha MEUNIER', ['Annexe', 'GSM 32475123456']),
-                    ...self::threePages('Timéo ROSKAM', ['Annexe', 'GSM 32475123456']),
+                    ...self::commonPageLast('VANDENBRANDE Margaux', ['Annexe', 'GSM 32475123456']),
+                    ...self::commonPageLast('Sacha MEUNIER', ['Annexe', 'GSM 32475123456']),
+                    ...self::commonPageLast('Timéo ROSKAM', ['Annexe', 'GSM 32475123456']),
                 ],
                 [$kept, $kept, $kept],
             ],
@@ -840,22 +855,22 @@ class AttestationPdfReaderTest extends TestCase
             ],
             'another trouble after the common page' => [
                 [
-                    ...self::threePages('VANDENBRANDE Margaux'),
-                    ...self::threePages('Sacha MEUNIER'),
-                    ...self::threePages('Timéo ROSKAM'),
+                    ...self::commonPageLast('VANDENBRANDE Margaux'),
+                    ...self::commonPageLast('Sacha MEUNIER'),
+                    ...self::commonPageLast('Timéo ROSKAM'),
                     ['Attestation', 'MARTIN Alice'],
                 ],
                 [$kept, $kept, [LineCheck::UnnamedPage, 4]],
             ],
             'another trouble before the common page' => [
                 [
-                    ...self::threePages('VANDENBRANDE Margaux'),
-                    ...self::threePages('Sacha MEUNIER'),
+                    ...self::commonPageLast('VANDENBRANDE Margaux'),
+                    ...self::commonPageLast('Sacha MEUNIER'),
                     ['Chers parents,', 'Timéo ROSKAM'],
                     ['Attestation', 'MARTIN Alice'],
                     self::COMMON,
                 ],
-                [$kept, $kept, $unnamed],
+                [$kept, $kept, [LineCheck::UnnamedPage, 2]],
             ],
         ];
     }
@@ -946,6 +961,130 @@ class AttestationPdfReaderTest extends TestCase
         // every other, not a slow machine.
         $this->assertLessThan(30.0, microtime(true) - $start);
         $this->assertLessThan(96 * 1024 * 1024, memory_get_peak_usage() - $before);
+    }
+
+    // --- first and last pages naming the same member (issue #2157) --------
+
+    /**
+     * The certificate under test comes second, so that a page number counted
+     * from the start of the file would show.
+     *
+     * @return array<string, array{0: list<list<string>|null>, 1: LineCheck|null, 2: int|null}>
+     */
+    public static function certificatesNamedAtBothEnds(): array
+    {
+        $first = ['ATTESTATION', 'Sacha MEUNIER'];
+        $figures = ['Cadre II', 'Sacha MEUNIER', 'Montant : 41,00'];
+        $annex = ['Cadre I', 'Une annexe propre à ce membre 41'];
+
+        return [
+            'three pages, the middle one unlike any other' => [[$first, $annex, $figures], null, null],
+            'two pages' => [[$first, $figures], null, null],
+            'five pages' => [[$first, $annex, ['Suite 1'], ['Suite 2'], $figures], null, null],
+            'the other order, no capitals, no accents' => [[$first, $annex, ['Cadre II', 'meunier sacha']], null, null],
+            'a label before the name' => [[$first, $annex, ['Cadre II', 'Enfant : MEUNIER Sacha']], null, null],
+            'the name in two labelled fields' => [
+                [$first, $annex, ['Cadre II', 'Nom : MEUNIER', 'Prénom : Sacha']], null, null,
+            ],
+            'labels in fields of their own' => [
+                [$first, $annex, ['Cadre II', 'Nom', 'MEUNIER', 'Prénom', 'Sacha']], null, null,
+            ],
+            'longer labels' => [
+                [$first, $annex, ['Cadre II', 'Nom de l\'enfant :', 'MEUNIER', 'Prénom de l\'enfant :', 'Sacha']],
+                null, null,
+            ],
+            'both labels in one field' => [
+                [$first, $annex, ['Cadre II', 'Nom : MEUNIER Prénom : Sacha']], null, null,
+            ],
+            'the name in a sentence' => [
+                [$first, $annex, ['Cadre II', 'Montant payé pour Sacha Meunier en 2025.']], null, null,
+            ],
+            'the name far down the page' => [
+                [$first, $annex, [...array_map(static fn(int $n): string => 'Ligne ' . $n, range(1, 60)), 'Sacha MEUNIER']],
+                null, null,
+            ],
+            'nobody on the last page' => [[$first, $annex, ['Cadre II']], LineCheck::UnnamedPage, 2],
+            'half the name on the last page' => [
+                [$first, $annex, ['Cadre II', 'Nom : MEUNIER', 'Prénom : Zoé']], LineCheck::UnnamedPage, 2,
+            ],
+            'a page without text in the middle' => [[$first, null, $figures], LineCheck::UnreadablePage, 2],
+            'a page without text at the end' => [[$first, $figures, null], LineCheck::UnreadablePage, 3],
+            'an unknown person in the middle' => [
+                [$first, ['Attestation', 'MARTIN Alice'], $figures], LineCheck::UnnamedPage, 2,
+            ],
+            'another member in a sentence in the middle' => [
+                [$first, ['Nous certifions que Timéo Roskam campe.'], $figures], LineCheck::UnnamedPage, 2,
+            ],
+            'another member in a sentence on the last page' => [
+                [$first, $annex, ['Cadre II', 'Sacha MEUNIER', 'Avec Timéo Roskam.']], LineCheck::UnnamedPage, 2,
+            ],
+            'a second name on the last page' => [
+                [$first, $annex, [...$figures, 'MARTIN Alice']], LineCheck::SeveralNames, 3,
+            ],
+            'a second name beside a sentence' => [
+                [$first, ['Cadre II', 'Montant payé pour Sacha Meunier.', 'MARTIN Alice']], LineCheck::SeveralNames, 2,
+            ],
+            'more text than a page can hold' => [[$first, self::endlessText(), $figures], LineCheck::UnnamedPage, 2],
+        ];
+    }
+
+    /** @param list<list<string>|null> $pages */
+    #[DataProvider('certificatesNamedAtBothEnds')]
+    public function testPagesBetweenTheSameNameHoldNothingBack(array $pages, ?LineCheck $check, ?int $page): void
+    {
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            // The headings are the template's: on every certificate.
+            ['ATTESTATION', 'VANDENBRANDE Margaux'],
+            ['Cadre I', 'Une annexe propre à ce membre 39'],
+            ['Cadre II', 'VANDENBRANDE Margaux'],
+            ...$pages,
+            ['ATTESTATION', 'Timéo ROSKAM'],
+        ]);
+
+        try {
+            $read = $this->reader->analyze($path, $this->directory())->attestations[1];
+        } finally {
+            @unlink($path);
+        }
+
+        $this->assertSame([2], $read->memberIds);
+        $this->assertSame(count($pages), $read->pageCount());
+        $this->assertSame([$check, $page], [$read->check, $read->checkPage]);
+    }
+
+    /** Two members of one name at both ends: known to be one of them, not which. */
+    public function testANameTwoMembersShareAnswersForNoPage(): void
+    {
+        $this->assertSame(
+            [[LineCheck::UnnamedPage, 2], [null, null]],
+            $this->checksOf([
+                ['ATTESTATION', 'Zoé HERREMANS'],
+                ['Une annexe'],
+                ['Zoé HERREMANS'],
+                ['ATTESTATION', 'Sacha MEUNIER'],
+            ])
+        );
+    }
+
+    /** Two members named at the two ends stay a conflict, both kept. */
+    public function testTwoMembersAtTheTwoEndsStayAConflict(): void
+    {
+        $path = AttestationsTestHelper::writeTemporaryPdf([
+            ['ATTESTATION', 'Sacha MEUNIER'],
+            ['Une annexe'],
+            ['Timéo ROSKAM'],
+            ['ATTESTATION', 'VANDENBRANDE Margaux'],
+        ]);
+
+        try {
+            $read = $this->reader->analyze($path, $this->directory())->attestations[0];
+        } finally {
+            @unlink($path);
+        }
+
+        $this->assertTrue($read->mixedNames);
+        $this->assertSame([2, 3], $read->memberIds);
+        $this->assertSame([LineCheck::UnnamedPage, 2], [$read->check, $read->checkPage]);
     }
 
     // --- the section a certificate names (issue #2156) --------------------

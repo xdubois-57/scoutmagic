@@ -2525,13 +2525,15 @@ prises, et le lot partirait amputé.
 
 **La commande d'ensemble n'agit que sur les lignes affichées, et son libellé porte leur nombre** :
 « Désélectionner les 12 lignes affichées », jamais « tout désélectionner ». Agir en silence sur des
-lignes masquées amputerait le lot sans que personne ne le voie.
+lignes masquées amputerait le lot sans que personne ne le voie. Elle prend toutes les lignes affichées
+dont la case peut être cochée, « à vérifier » comprises (#2157) ; quand certaines lignes affichées ne
+peuvent pas l'être, le libellé donne les deux nombres.
 
 **Les lignes non appariées et ambiguës restent visibles quel que soit le filtre.** Elles n'ont pas de
 fonction ; les masquer au premier tri les ferait disparaître sans jamais être traitées.
 
 **Deux compteurs distincts** : « 12 affichées sur 55 » parle du filtre, « 43 à distribuer » parle du
-lot. C'est le second qui décide.
+lot. C'est le second qui décide, et le bouton « Publier 43 attestations » porte le même nombre.
 
 ### 41.4 Les doublons
 

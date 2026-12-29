@@ -59,6 +59,12 @@ use Smalot\PdfParser\Parser;
  * that it draws, not its text alone — is in the certificates of several
  * unrelated members of this file ({@see commonPages()}).
  *
+ * **A certificate its first and last pages both name is whole** (issue
+ * #2157). Pages are cut in a row, so what lies between two pages of the same
+ * member is theirs: a page there that names nobody holds nothing back. On
+ * those two pages the name is looked for wherever the template put it
+ * ({@see membersNamedOn()}), but only to confirm the member already matched.
+ *
  * **Matching runs over every text field of the certificate's pages**, not
  * just the first: the name sits wherever the template put it, and the only
  * thing this document carries is the name — no Desk identifier, no date of
@@ -107,6 +113,9 @@ class AttestationPdfReader
     /** The words of a surname two families share without being related. */
     private const NAME_PARTICLES = ['de', 'du', 'des', 'van', 'von', 'der', 'den', 'le', 'la', 'd'];
 
+    /** The word a form prints before each half of a name. */
+    private const NAME_LABEL = '/(?<!\p{L})(?:pr[ée])?noms?(?!\p{L})/iu';
+
     public function __construct(private ?Parser $parser = null)
     {
     }
@@ -145,6 +154,7 @@ class AttestationPdfReader
         foreach ($readings as $read) {
             [$first, $last] = [$read->firstPage, $read->lastPage];
             $read = $read->withSection(self::sectionOf($pages, $first, $last, $commonPages));
+            $cleared = $commonPages + self::pagesBetweenTheSameName($pages, $read, $directory, $boilerplate);
             [$check, $checkPage] = count($ranges) === 1 && $pageCount > 1
                 ? [LineCheck::SingleDocument, null]
                 : $this->pageToCheck(
@@ -154,7 +164,7 @@ class AttestationPdfReader
                     $directory,
                     $boilerplate,
                     $namesOnFirstPages,
-                    $commonPages
+                    $cleared
                 );
             $attestations[] = $check === null ? $read : $read->toCheck($check, $checkPage);
         }
@@ -261,7 +271,7 @@ class AttestationPdfReader
      *
      * @param list<list<string>>  $pages
      * @param array<string, true> $boilerplate fields printed on several certificates
-     * @param array<int, true>    $commonPages pages of the file that are nobody's
+     * @param array<int, true>    $cleared     pages of the file that need not name the member
      *
      * @return array{0: LineCheck|null, 1: int|null}
      */
@@ -272,12 +282,15 @@ class AttestationPdfReader
         MemberNameDirectory $directory,
         array $boilerplate,
         bool $namesOnFirstPages,
-        array $commonPages
+        array $cleared
     ): array {
         foreach (array_slice($pages, $firstPage - 1, $lastPage - $firstPage + 1) as $index => $fields) {
             $page = $index + 1;
             if ($fields === []) {
                 return [LineCheck::UnreadablePage, $page];
+            }
+            if (isset($cleared[$firstPage + $index])) {
+                continue;
             }
             if ($index === 0) {
                 // A one-page certificate that names nobody is unmatched
@@ -290,11 +303,13 @@ class AttestationPdfReader
                 }
                 continue;
             }
-            if (isset($commonPages[$firstPage + $index])) {
-                continue;
-            }
             if (!self::namesAMember($fields, $directory)) {
-                return [LineCheck::UnnamedPage, $page];
+                // A member named in a sentence beside somebody else's name:
+                // « ne nomme aucun membre » would be false.
+                $named = self::personNames($fields, $boilerplate) !== []
+                    && (self::membersNamedOn($fields, $directory) ?? []) !== [];
+
+                return [$named ? LineCheck::SeveralNames : LineCheck::UnnamedPage, $page];
             }
             if (count(self::personNames($fields, $boilerplate)) > 1) {
                 return [LineCheck::SeveralNames, $page];
@@ -302,6 +317,111 @@ class AttestationPdfReader
         }
 
         return [null, null];
+    }
+
+    /**
+     * The pages, 1-based in the file, that a certificate's own first and last
+     * pages answer for: both name its member and nobody else, no page of it
+     * names another member, and the page itself prints no other name.
+     *
+     * Every page is looked at. One that cannot be searched, or a name several
+     * members share, answers for nothing and the usual checks apply.
+     *
+     * @param list<list<string>>  $pages
+     * @param array<string, true> $boilerplate fields printed on several certificates
+     *
+     * @return array<int, true>
+     */
+    private static function pagesBetweenTheSameName(
+        array $pages,
+        ReadAttestation $read,
+        MemberNameDirectory $directory,
+        array $boilerplate
+    ): array {
+        $member = $read->matchedMemberId();
+        if ($member === null || $read->pageCount() === 1) {
+            return [];
+        }
+
+        $cleared = [];
+        for ($page = $read->firstPage; $page <= $read->lastPage; $page++) {
+            $fields = $pages[$page - 1];
+            $named = self::membersNamedOn($fields, $directory);
+            $isAnEnd = $page === $read->firstPage || $page === $read->lastPage;
+            if ($named === null
+                || array_filter($named, static fn(array $ids): bool => $ids !== [$member]) !== []
+                || ($isAnEnd && $named === [])
+            ) {
+                return [];
+            }
+            // A page with the name in a field of its own needs no clearing:
+            // it goes through the usual checks.
+            if (!self::namesAMember($fields, $directory)
+                && self::personNames(self::fieldsNotNaming($fields, $member, $directory), $boilerplate) === []
+            ) {
+                $cleared[$page] = true;
+            }
+        }
+
+        return $cleared;
+    }
+
+    /**
+     * The fields that are not, whole, the name of this member.
+     *
+     * @param list<string> $fields
+     *
+     * @return list<string>
+     */
+    private static function fieldsNotNaming(array $fields, int $member, MemberNameDirectory $directory): array
+    {
+        return array_values(array_filter($fields, static function (string $field) use ($member, $directory): bool {
+            foreach (self::candidates($field) as $candidate) {
+                if ($directory->lookup($candidate) === [$member]) {
+                    return false;
+                }
+            }
+
+            return true;
+        }));
+    }
+
+    /**
+     * Everybody a page names, wherever the template put the name: past the
+     * first fields, inside a sentence, or in two fields (« Nom : DUPONT »
+     * then « Prénom : Jean », the labels apart or not). Far wider than what
+     * makes a match, so it never makes one.
+     *
+     * @param list<string> $fields
+     *
+     * @return list<list<int>>|null one list of candidates per name; null when
+     *                              the page holds more text than is searched
+     */
+    private static function membersNamedOn(array $fields, MemberNameDirectory $directory): ?array
+    {
+        $text = implode(' ', $fields);
+        if (strlen($text) > self::MAX_PAGE_TEXT) {
+            return null;
+        }
+
+        $values = [];
+        foreach ($fields as $field) {
+            if (preg_match('/[:–—]$/u', $field) !== 1) {
+                $candidates = self::candidates($field);
+                $values[] = $candidates[count($candidates) - 1];
+            }
+        }
+
+        $named = [];
+        foreach ([
+            $text,
+            (string) preg_replace(self::NAME_LABEL, ' ', $text),
+            (string) preg_replace(self::NAME_LABEL, ' ', implode(' ', $values)),
+        ] as $reading) {
+            array_push($named, ...$directory->namedIn($reading));
+        }
+
+        return array_values(array_unique($named, SORT_REGULAR));
     }
 
     /**

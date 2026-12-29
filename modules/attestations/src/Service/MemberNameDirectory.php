@@ -84,16 +84,38 @@ final class MemberNameDirectory
      */
     public function appearsIn(string $text): bool
     {
+        return $this->namedIn($text) !== [];
+    }
+
+    /**
+     * Everybody this text names, inside a sentence included: one list of
+     * candidates per name found, homonyms kept together. A name printed
+     * inside a longer one (« Jean Dupont » in « Jean Dupont Martin ») is not
+     * a second person; two names sharing a word are two.
+     *
+     * @return list<list<int>>
+     */
+    public function namedIn(string $text): array
+    {
         $words = explode(' ', self::key($text));
-        foreach (array_keys($words) as $start) {
-            for ($length = 2; $length <= $this->longest; $length++) {
-                if (isset($this->byName[implode(' ', array_slice($words, $start, $length))])) {
-                    return true;
+        $count = count($words);
+        $found = [];
+        $covered = 0;
+        for ($start = 0; $start < $count; $start++) {
+            for ($length = min($this->longest, $count - $start); $length >= 2; $length--) {
+                $name = implode(' ', array_slice($words, $start, $length));
+                if (!isset($this->byName[$name])) {
+                    continue;
                 }
+                if ($start + $length > $covered) {
+                    $found[$name] = $this->lookup($name);
+                    $covered = $start + $length;
+                }
+                break;
             }
         }
 
-        return false;
+        return array_values($found);
     }
 
     /** True when nothing was ever added — a site with no roster at all. */
