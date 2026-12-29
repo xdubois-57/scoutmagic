@@ -395,9 +395,10 @@ class AttestationPdfReader
 
         $isOwn = static fn(?string $field): bool => $field !== null && !isset($boilerplate[mb_strtolower($field)]);
         foreach ($fields as $index => $field) {
-            if (($isOwn($field) && preg_match(self::NAME_IN_A_SENTENCE, $field) === 1)
-                || (preg_match(self::NAME_LABEL, $field) === 1 && ($isOwn($field) || $isOwn($fields[$index + 1] ?? null)))
-            ) {
+            $named = $isOwn($field) && preg_match(self::NAME_IN_A_SENTENCE, $field) === 1;
+            $labelled = preg_match(self::NAME_LABEL, $field) === 1
+                && ($isOwn($field) || $isOwn($fields[$index + 1] ?? null));
+            if ($named || $labelled) {
                 return true;
             }
         }
