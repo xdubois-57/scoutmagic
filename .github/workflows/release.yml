@@ -419,8 +419,8 @@ jobs:
           # a pack that proves less than the one before it.
           for expected in \
             evidence-test/phpunit-mysql8.xml \
-            evidence-test/phpstan.txt \
-            evidence-test/phpstan-files.txt \
+            evidence-php-static/phpstan.txt \
+            evidence-php-static/phpstan-files.txt \
             evidence-database-mariadb-ubuntu-24.04/phpunit-mariadb.xml \
             evidence-database-mariadb-ubuntu-26.04/phpunit-mariadb.xml \
             evidence-javascript-tests/vitest-junit.xml \

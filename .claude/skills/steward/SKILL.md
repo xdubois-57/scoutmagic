@@ -121,8 +121,11 @@ that `ci.yml` calls — which is why a pull request shows them as
 
 | CI job | Its distinguishing command |
 |---|---|
-| `Checks / test` | `vendor/bin/phpstan analyse --memory-limit=1G`, then `vendor/bin/phpunit --coverage-clover coverage.xml --log-junit phpunit-report.xml` |
-| `Checks / database-mariadb (ubuntu-24.04)`, `Checks / database-mariadb (ubuntu-26.04)` | `vendor/bin/phpunit --log-junit phpunit-mariadb.xml` against a MariaDB 10.11 reachable through `TEST_DB_*`, on the named runner image |
+| `Checks / PHP syntax and PHPStan` | `find core/ modules/ public/ -name '*.php' -print0 \| xargs -0 -n 64 php -l`, then `vendor/bin/phpstan analyse --memory-limit=1G` |
+| `Checks / test (1/4)`, and `2/4`, `3/4`, `4/4` | `php scripts/phpunit-parts.php split 1 4 part.files` (the part the job's name gives), then `vendor/bin/phpunit --test-files-file part.files`; or the red test file alone |
+| `Checks / test report` | `php scripts/phpunit-parts.php merge <directory of the parts> 4 phpunit-report.xml coverage.xml` — skipped whenever a part above is red: start from the part. Red on its own means the parts are not the suite (a file in no part, or in two) |
+| `Checks / database-mariadb (ubuntu-24.04, 1/4)` to `… 4/4`, and the same for `ubuntu-26.04` | the same part as `test`, `vendor/bin/phpunit --test-files-file part.files` against a MariaDB 10.11 reachable through `TEST_DB_*`, on the named runner image |
+| `Checks / database-mariadb report (ubuntu-24.04)`, `Checks / database-mariadb report (ubuntu-26.04)` | `php scripts/phpunit-parts.php merge <directory of the parts> 4 phpunit-mariadb.xml`, as `test report` |
 | `Checks / javascript-tests` | `npm run typecheck`, then `npm run test:coverage` |
 | `Checks / End-to-end (browser) (confidence 1/3)`, and `2/3`, `3/3` | `E2E_COVERAGE=1 npm run e2e -- --shard=1/3` (the part the job's name gives), or the red spec alone: `E2E_COVERAGE=1 npm run e2e -- <spec>.spec.js` |
 | `Checks / End-to-end report` | `./scripts/e2e-merge-parts.sh <directory of the parts>` — skipped whenever a part above is red: start from the part |
@@ -310,6 +313,13 @@ That is the mirror image of the danger `AGENTS.md` § Database describes for
 production, and it bites hardest exactly when you do not yet know what a
 red job means. So:
 
+- **A part red on a test the pull request never touched** may be a test
+  that only passed after another one ran in the same process: the split
+  moves files between parts when the balance moves (docs/quality-pipeline.md
+  § PHPUnit in parts). Run that part's list locally
+  (`php scripts/phpunit-parts.php split <part> 4 part.files` then
+  `vendor/bin/phpunit --test-files-file part.files`) and fix the hidden
+  dependency; never pin the file to a part.
 - **`test` red while `database-mariadb` is green** is an engine divergence
   until proven otherwise, and `npm run test:engines` — which runs the suite
   against both — is its reproducer, not plain `vendor/bin/phpunit`.

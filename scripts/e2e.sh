@@ -245,7 +245,7 @@ trap 'exit 143' TERM
 # ---------------------------------------------------------------
 # 1. Prerequisites. Fail closed with the exact command to run —
 # never install anything on the caller's behalf, same philosophy as
-# the `Checks / test` job.
+# the `Checks / test` jobs.
 # ---------------------------------------------------------------
 command -v php > /dev/null 2>&1 || { echo "ERROR: php is required to run the E2E tests." >&2; exit 1; }
 command -v npm > /dev/null 2>&1 || { echo "ERROR: npm is required to run the E2E tests (Node.js ^22.22.2, ^24.15.0 or >=26 — see docs/developpement.md § Prérequis)." >&2; exit 1; }

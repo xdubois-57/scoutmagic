@@ -113,15 +113,16 @@ final class ReleasePipelineIsWiredTest extends TestCase
     }
 
     /**
-     * The seven checks and SonarCloud, by job id. A job that moves back
+     * The gates and SonarCloud, by job id. A job that moves back
      * into ci.yml or release.yml is a gate one of the two pipelines no
      * longer runs.
      */
     public function testEveryGateIsInTheReusableWorkflow(): void
     {
         $expected = [
-            'test', 'database-mariadb', 'javascript-tests', 'e2e-tests', 'e2e-report',
-            'authorization-matrix', 'dast-passive', 'security', 'sonarqube',
+            'php-static', 'test', 'test-report', 'database-mariadb', 'database-mariadb-report',
+            'javascript-tests', 'e2e-tests', 'e2e-report', 'authorization-matrix', 'dast-passive',
+            'security', 'sonarqube',
         ];
 
         $this->assertSame($expected, self::jobIds(self::CHECKS));
@@ -984,7 +985,7 @@ final class ReleasePipelineIsWiredTest extends TestCase
     {
         foreach (['docs/quality-pipeline.md', '.claude/skills/steward/SKILL.md'] as $file) {
             $contents = self::read($file);
-            foreach (['Checks / test', 'Checks / database-mariadb (ubuntu-24.04)', 'Checks / database-mariadb (ubuntu-26.04)', 'Checks / End-to-end (browser) (confidence 1/3)', 'Checks / End-to-end report', 'Checks / Dynamic scan (passive)', 'All checks'] as $name) {
+            foreach (['Checks / PHP syntax and PHPStan', 'Checks / test (1/4)', 'Checks / test report', 'Checks / database-mariadb (ubuntu-24.04, 1/4)', 'Checks / database-mariadb report (ubuntu-24.04)', 'Checks / database-mariadb report (ubuntu-26.04)', 'Checks / End-to-end (browser) (confidence 1/3)', 'Checks / End-to-end report', 'Checks / Dynamic scan (passive)', 'All checks'] as $name) {
                 $this->assertStringContainsString('`' . $name . '`', $contents, $file . ' does not name the check ' . $name);
             }
             $this->assertStringNotContainsString('`Checks / database-mariadb`', $contents, $file . ' still names the old check without its runner image');
