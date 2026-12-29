@@ -39,13 +39,12 @@ final class ImposedCommunication
      */
     public function fingerprint(): string
     {
-        return hash('sha256', (string) json_encode([
-            $this->communication,
-            array_map(
-                static fn (CarryingMovement $m): array => [$m->transactionId, $m->state, $m->availableCents],
-                $this->movements
-            ),
-        ]));
+        $movements = array_map(
+            static fn (CarryingMovement $m): array => [$m->transactionId, $m->state, $m->availableCents],
+            $this->movements
+        );
+
+        return hash('sha256', (string) json_encode([$this->communication, $movements]));
     }
 
     public function isFree(): bool

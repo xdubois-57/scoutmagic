@@ -357,9 +357,11 @@ class UserAccountRepository
                 $found[] = $account;
             }
         }
-        usort($found, static fn (UserAccount $a, UserAccount $b): int => [
-            TextNormalizerService::fold($a->lastName . ' ' . $a->firstName), $a->email,
-        ] <=> [TextNormalizerService::fold($b->lastName . ' ' . $b->firstName), $b->email]);
+        $order = static fn (UserAccount $account): array => [
+            TextNormalizerService::fold($account->lastName . ' ' . $account->firstName),
+            $account->email,
+        ];
+        usort($found, static fn (UserAccount $a, UserAccount $b): int => $order($a) <=> $order($b));
 
         return array_slice($found, 0, $limit);
     }
