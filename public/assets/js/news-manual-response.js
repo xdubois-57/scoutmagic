@@ -208,8 +208,8 @@
             state.appendChild(paragraph(found.message, 'small mb-2 ' + (free ? 'text-success' : 'text-danger')));
             if (free && !found.history_complete) {
                 state.appendChild(paragraph(
-                    'La liste est peut-être incomplète : les anciens mouvements sont encore en cours de relecture. '
-                        + 'Réessayez dans quelques minutes.',
+                    'La liste est peut-être incomplète : certains anciens mouvements n\'ont pas encore pu être '
+                        + 'relus. S\'il manque un versement, vérifiez-le dans les mouvements du compte.',
                     'small mb-2 text-warning-emphasis'
                 ));
             }

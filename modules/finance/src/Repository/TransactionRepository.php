@@ -622,19 +622,17 @@ class TransactionRepository
             $movement->extraDetails
         );
         $this->indexCommunications($id, $found);
-        $this->markCommunicationsIndexed($id);
-    }
-
-    private function markCommunicationsIndexed(int $id): void
-    {
         $this->pdo->prepare('UPDATE finance_transactions SET communications_indexed = 1 WHERE id = ?')
             ->execute([$id]);
     }
 
-    /** Whether some movements were not read for the index yet — imported before it existed. */
+    /**
+     * Whether the index may lack what a movement carries: not read yet
+     * (imported before it existed), or read in vain (unreadable).
+     */
     public function hasUnindexedCommunications(): bool
     {
-        $stmt = $this->pdo->query('SELECT 1 FROM finance_transactions WHERE communications_indexed = 0 LIMIT 1');
+        $stmt = $this->pdo->query('SELECT 1 FROM finance_transactions WHERE communications_indexed IN (0, 2) LIMIT 1');
 
         return $stmt !== false && $stmt->fetchColumn() !== false;
     }
@@ -642,7 +640,8 @@ class TransactionRepository
     /**
      * Indexes the next movements not read yet, in ascending id order under
      * their locks. One that cannot be decrypted is counted and left without
-     * an entry: it can be shown to nobody either, and must not hold the rest.
+     * an entry, marked apart: it must not hold the rest nor be tried again,
+     * and {@see self::hasUnindexedCommunications()} still counts it.
      *
      * @return array{read: int, unreadable: int}
      */
@@ -662,7 +661,8 @@ class TransactionRepository
                 try {
                     $this->reindexCommunications($id);
                 } catch (DecryptionException) {
-                    $this->markCommunicationsIndexed($id);
+                    $this->pdo->prepare('UPDATE finance_transactions SET communications_indexed = 2 WHERE id = ?')
+                        ->execute([$id]);
                     $unreadable++;
                 }
             }
