@@ -85,6 +85,14 @@ final class MarkdownRenderer
     public const RELEASE_NOTES_OPTIONS = ['tables' => true];
 
     /**
+     * The most table cells one document may render. A short row is padded to
+     * the header's width, so a few kilobytes of a very wide header over many
+     * short rows would otherwise expand into megabytes of markup. A table that
+     * would pass the budget stays the text it was written as.
+     */
+    private const MAX_TABLE_CELLS = 5000;
+
+    /**
      * @param array{
      *     heading_base_level?: int,
      *     allow_asset_images?: bool,
@@ -166,6 +174,10 @@ final class MarkdownRenderer
 
         // Lines before this index were already rendered as part of a table.
         $resumeAt = 0;
+        // Table detection is off before this index: the lines of a refused
+        // table are not scanned again, each as the header of a smaller one.
+        $tablesFrom = 0;
+        $cellsLeft = self::MAX_TABLE_CELLS;
 
         foreach ($lines as $index => $line) {
             if ($index < $resumeAt) {
@@ -261,11 +273,16 @@ final class MarkdownRenderer
             $orderedOpen = $closeOrderedList($orderedOpen);
             $flushQuote();
 
-            $table = $renderTables ? self::tableAt($lines, $index, $allowAssetImages, $links) : null;
-            if ($table !== null) {
+            $table = $renderTables && $index >= $tablesFrom
+                ? self::tableAt($lines, $index, $cellsLeft, $allowAssetImages, $links)
+                : null;
+            if ($table !== null && $table['html'] === null) {
+                $tablesFrom = $table['next'];
+            } elseif ($table !== null) {
                 $flushParagraph();
                 $html .= $table['html'];
                 $resumeAt = $table['next'];
+                $cellsLeft -= $table['cells'];
                 continue;
             }
 
@@ -286,10 +303,15 @@ final class MarkdownRenderer
      * are not one.
      *
      * @param list<string> $lines
-     * @return array{html: string, next: int}|null
+     * @return array{html: ?string, next: int, cells: int}|null
      */
-    private static function tableAt(array $lines, int $start, bool $allowAssetImages, bool $links): ?array
-    {
+    private static function tableAt(
+        array $lines,
+        int $start,
+        int $cellsLeft,
+        bool $allowAssetImages,
+        bool $links
+    ): ?array {
         $header = trim($lines[$start]);
         $delimiter = trim($lines[$start + 1] ?? '');
         if (!str_contains($header, '|') || !str_contains($delimiter, '|')) {
@@ -324,11 +346,19 @@ final class MarkdownRenderer
             return '<tr>' . $html . '</tr>';
         };
 
-        $body = '';
         $next = $start + 2;
         while (isset($lines[$next]) && str_contains($lines[$next], '|')) {
-            $body .= $row(self::tableCells(trim($lines[$next])), 'td', 'td');
             $next++;
+        }
+        // One row per line, the delimiter's line excepted.
+        $cells = count($headings) * ($next - $start - 1);
+        if ($cells > $cellsLeft) {
+            return ['html' => null, 'next' => $next, 'cells' => 0];
+        }
+
+        $body = '';
+        for ($line = $start + 2; $line < $next; $line++) {
+            $body .= $row(self::tableCells(trim($lines[$line])), 'td', 'td');
         }
 
         return [
@@ -337,6 +367,7 @@ final class MarkdownRenderer
                 . ($body === '' ? '' : '<tbody>' . $body . '</tbody>')
                 . '</table></div>',
             'next' => $next,
+            'cells' => $cells,
         ];
     }
 

@@ -234,6 +234,27 @@ class MarkdownRendererOptionsTest extends TestCase
         );
     }
 
+    public function testAWideHeaderOverManyShortRowsIsLeftAsText(): void
+    {
+        $wide = str_repeat('|h', 800) . "|\n" . str_repeat('|-', 800) . "|\n" . str_repeat("|x|\n", 800);
+
+        $html = MarkdownRenderer::toHtml($wide, MarkdownRenderer::RELEASE_NOTES_OPTIONS);
+
+        self::assertStringNotContainsString('<table', $html);
+        self::assertStringStartsWith('<p>|h|h', $html);
+        self::assertLessThan(2 * strlen($wide), strlen($html));
+    }
+
+    public function testTheCellBudgetIsSharedByEveryTableOfTheDocument(): void
+    {
+        // 3 000 cells each: the first fits the budget, the second does not.
+        $table = "|a|b|c|\n|-|-|-|\n" . str_repeat("|x|\n", 999);
+
+        $html = MarkdownRenderer::toHtml($table . "\n" . $table, MarkdownRenderer::RELEASE_NOTES_OPTIONS);
+
+        self::assertSame(1, substr_count($html, '<table'));
+    }
+
     public function testAnEscapedPipeIsTextInsideItsCell(): void
     {
         $html = MarkdownRenderer::toHtml("| a |\n|---|\n| x \\| `y\\|z` <script> \\|", self::TABLES);
