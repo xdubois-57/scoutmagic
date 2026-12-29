@@ -116,10 +116,10 @@
 
     /** The movements ticked. @returns {Movement[]} */
     function ticked() {
-        var ids = Array.from(formEl.querySelectorAll('[data-manual-movement]:checked')).map(function (box) {
+        var ids = new Set(Array.from(formEl.querySelectorAll('[data-manual-movement]:checked')).map(function (box) {
             return Number(/** @type {HTMLInputElement} */ (box).value);
-        });
-        return (found?.movements || []).filter(function (/** @type {Movement} */ row) { return ids.includes(row.id); });
+        }));
+        return (found?.movements || []).filter(function (/** @type {Movement} */ row) { return ids.has(row.id); });
     }
 
     function refreshPayment() {
@@ -292,11 +292,14 @@
         /** @type {Record<string, any>} */
         var body = {};
         new FormData(formEl).forEach(function (value, name) {
+            if (typeof value !== 'string') {
+                return; // A file: the form has no field for one.
+            }
             if (name.endsWith('[]')) {
                 var key = name.slice(0, -2);
-                body[key] = (body[key] || []).concat(String(value));
+                body[key] = (body[key] || []).concat(value);
             } else {
-                body[name] = String(value);
+                body[name] = value;
             }
         });
         if (!wantsOwn()) {

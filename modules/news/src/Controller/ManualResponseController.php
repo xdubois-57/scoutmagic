@@ -92,6 +92,14 @@ class ManualResponseController extends AbstractController
             ? $this->responseService->resolveMemberOptions($account->email, $this->scoutYearId())
             : [];
         $fields = $this->formService->getFields($form->id);
+        $shownFields = array_map(
+            fn (FormField $field): array => [
+                'field' => $field,
+                'options' => $this->responseService->optionsFor($field, $memberOptions),
+                'remaining_capacity' => $this->responseService->remainingCapacity($field),
+            ],
+            $fields
+        );
 
         return $this->render('@news/partials/_manual_response.html.twig', [
             'article_id' => $article->id,
@@ -104,11 +112,7 @@ class ManualResponseController extends AbstractController
                 && $form->responseLimit === NewsForm::RESPONSE_LIMIT_ONE_PER_MEMBER,
             'member_options' => $memberOptions,
             'show_fields' => !$identified || $account !== null,
-            'fields' => array_map(fn (FormField $field): array => [
-                'field' => $field,
-                'options' => $this->responseService->optionsFor($field, $memberOptions),
-                'remaining_capacity' => $this->responseService->remainingCapacity($field),
-            ], $fields),
+            'fields' => $shownFields,
             'takes_payment' => $form->hasPaymentDestination() && $this->responseService->isPaymentAvailable()
                 && array_filter($fields, static fn (FormField $field): bool => $field->isPriced()) !== [],
             'can_impose' => $this->imposedCommunication !== null,
@@ -164,6 +168,18 @@ class ManualResponseController extends AbstractController
         }
 
         $found = $this->imposedCommunication->check(self::text($data, 'communication'), $form->financeAccountId);
+        $movements = array_map(
+            static fn (CarryingMovement $movement): array => [
+                'id' => $movement->transactionId,
+                'date' => DateFilterExtension::frenchDate($movement->date),
+                'amount' => self::euros($movement->amountCents),
+                'account' => $movement->accountName,
+                'state' => self::stateSentence($movement),
+                'attachable' => $movement->isAttachable(),
+                'available_cents' => $movement->availableCents,
+            ],
+            $found->movements
+        );
 
         return $this->json([
             'success' => true,
@@ -172,15 +188,7 @@ class ManualResponseController extends AbstractController
             'message' => self::statusSentence($found),
             'history_complete' => $found->historyComplete,
             'fingerprint' => $found->fingerprint(),
-            'movements' => array_map(static fn (CarryingMovement $movement): array => [
-                'id' => $movement->transactionId,
-                'date' => DateFilterExtension::frenchDate($movement->date),
-                'amount' => self::euros($movement->amountCents),
-                'account' => $movement->accountName,
-                'state' => self::stateSentence($movement),
-                'attachable' => $movement->isAttachable(),
-                'available_cents' => $movement->availableCents,
-            ], $found->movements),
+            'movements' => $movements,
         ]);
     }
 
