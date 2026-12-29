@@ -490,13 +490,57 @@ class MemberYearRepository
              WHERE my.scout_year_id = ? AND my.is_active = 1'
         );
         $stmt->execute([$scoutYearId]);
-        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
 
+        return $this->withMainFunctions($stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * Every annual record of these members, oldest year first, for a caller
+     * that must still name — and reach — somebody who has left the unit.
+     *
+     * `from_reference_year` marks the records of $referenceScoutYearId and of
+     * any later year: what tells a departure from an arrival.
+     *
+     * @param int[] $memberIds
+     * @return array<int, array<string, mixed>>
+     */
+    public function findRecordsForMembers(array $memberIds, int $referenceScoutYearId): array
+    {
+        $memberIds = array_values(array_unique(array_map('intval', $memberIds)));
+        if ($memberIds === []) {
+            return [];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($memberIds), '?'));
+        $stmt = $this->pdo->prepare(
+            "SELECT my.id, my.member_id, my.scout_year_id, my.is_active, my.first_name_encrypted,
+                    my.last_name_encrypted, my.totem_encrypted, my.email_encrypted,
+                    CASE WHEN sy.start_date >= reference.start_date THEN 1 ELSE 0 END AS from_reference_year
+             FROM member_years my
+             JOIN scout_years sy ON sy.id = my.scout_year_id
+             LEFT JOIN scout_years reference ON reference.id = ?
+             WHERE my.member_id IN ({$placeholders})
+             ORDER BY sy.start_date ASC, my.id ASC"
+        );
+        $stmt->execute([$referenceScoutYearId, ...$memberIds]);
+
+        return $stmt->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * Each of these rows with its main function's `section_name` and
+     * `function_label`, in one query for all of them.
+     *
+     * @param array<int, array<string, mixed>> $rows carrying a `member_years` id as `id`
+     * @return array<int, array<string, mixed>>
+     */
+    public function withMainFunctions(array $rows): array
+    {
         if ($rows === []) {
             return [];
         }
 
-        $memberYearIds = array_map(static fn(array $row) => (int) $row['id'], $rows);
+        $memberYearIds = array_values(array_map(static fn(array $row) => (int) $row['id'], $rows));
         $placeholders = implode(',', array_fill(0, count($memberYearIds), '?'));
 
         $stmt = $this->pdo->prepare(

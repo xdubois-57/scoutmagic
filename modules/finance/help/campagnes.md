@@ -56,19 +56,20 @@ celles d'un même foyer se suivent. Le filtre par défaut, « À traiter »,
 montre les impayées, les partielles, et les payées qui portent un
 trop-perçu non réglé — celles-là appellent encore un geste.
 
+Qui a **quitté l'unité** reste nommé, avec cette mention, et reste
+rappelé.
+
 **L'export reprend exactement les créances affichées**, et le bouton
 porte leur nombre : changez de filtre avant d'exporter si ce n'est pas
 ce que vous voulez.
 
-Rien ne se coche à la main : un statut vient des relevés bancaires
-importés. Abandonner une créance — une dispense, une erreur de facturation — la
-solde sans qu'aucun paiement n'entre en caisse.
+Un statut vient des relevés bancaires importés. Abandonner une créance
+(dispense, erreur) la solde sans paiement.
 
 ## Les étiquettes à découper
 
-Le bouton « Étiquettes » produit une feuille A4 de 27 étiquettes à
-découper, une par créance qui doit encore quelque chose — voir
-« Distribuer des étiquettes de paiement ».
+« Étiquettes » produit une feuille de 27 étiquettes, une par créance
+encore due — voir « Distribuer des étiquettes de paiement ».
 
 ## Note interne
 
@@ -83,6 +84,5 @@ plus de notification aux familles, plus d'étiquettes, et ses créances
 impayées disparaissent de la page d'accueil et de la page des membres,
 code QR compris.
 
-Elle reste consultable. Un paiement qui arrive encore est rattaché à sa
-créance, et la note comme l'abandon restent possibles. La rouvrir rétablit
-tout.
+Elle reste consultable : un paiement y est encore rattaché. La rouvrir
+rétablit tout.

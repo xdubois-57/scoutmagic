@@ -383,11 +383,12 @@ class ReconciliationController extends AbstractController
         $name = null;
         if ($receivable->memberId !== null) {
             $scoutYearId = $this->effectiveScoutYearId(Role::fromString(AuthSession::getRole()));
-            foreach ($this->members->findDirectoryForYear($scoutYearId) as $entry) {
-                if ($entry->memberId === $receivable->memberId) {
-                    $name = trim($entry->firstName . ' ' . $entry->lastName);
-                    break;
-                }
+            $entry = $this->members->findDirectoryEntriesForMembers(
+                [$receivable->memberId],
+                $scoutYearId
+            )[$receivable->memberId] ?? null;
+            if ($entry !== null) {
+                $name = trim($entry->firstName . ' ' . $entry->lastName);
             }
         }
 

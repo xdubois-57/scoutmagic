@@ -139,13 +139,13 @@ class CampaignOverviewService
         );
         $settlements = $this->allocations->refreshAndSettle(array_values($receivablesByRowId));
 
-        // One pass over the year's roster rather than a query per line:
-        // a campaign is a few hundred lines, and a lookup each would be
-        // a few hundred round trips for three strings apiece.
-        $identities = [];
-        foreach ($this->members->findDirectoryForYear($campaign->scoutYearId) as $entry) {
-            $identities[$entry->memberId] = $entry;
-        }
+        // One pass for every line rather than a query each: a campaign is a
+        // few hundred lines. A member who has left is named too — they may
+        // well be the one who still owes.
+        $identities = $this->members->findDirectoryEntriesForMembers(
+            array_values(array_filter(array_map(static fn($row): ?int => $row->memberId, $rows))),
+            $campaign->scoutYearId
+        );
 
         $authorNames = $this->userAccounts->findNamesByIds(array_values(array_filter(
             array_map(static fn($row): ?int => $row->noteAuthorId, $rows),
@@ -180,6 +180,7 @@ class CampaignOverviewService
                     ? trim($entry->lastName . ' ' . $entry->firstName)
                     : self::nameWithoutDirectoryEntry($row->memberId),
                 'section' => $entry?->sectionName,
+                'has_left' => $entry !== null && $entry->hasLeft,
                 'communication' => $receivable->communication,
                 'amount_due' => $settlement->amountDueCents,
                 'amount_received' => $settlement->amountAllocatedCents,
@@ -278,6 +279,7 @@ class CampaignOverviewService
                 ? trim($entry->lastName . ' ' . $entry->firstName)
                 : self::nameWithoutDirectoryEntry($row->memberId),
             'section' => $entry?->sectionName,
+            'has_left' => $entry !== null && $entry->hasLeft,
             'communication' => null,
             'amount_due' => $row->amountCents,
             'amount_received' => 0,
@@ -294,7 +296,7 @@ class CampaignOverviewService
     }
 
     /**
-     * What a line shows when the year's roster does not name its member: the
+     * What a line shows when no record names its member: the
      * id, or — once the person was erased under the RGPD — that nobody is
      * behind the amount any more.
      */

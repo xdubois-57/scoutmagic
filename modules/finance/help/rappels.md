@@ -36,8 +36,11 @@ par enfant plutôt qu'à un seul virement groupé — et un virement par
 créance, c'est un paiement qui se rattache tout seul à son arrivée.
 
 Chaque rappel est rattaché à l'enfant : il part aux adresses connues sur
-sa fiche et apparaît dans les communications de cette fiche. Un enfant
-sans adresse dans Desk n'est pas repris dans le brouillon.
+sa fiche et apparaît dans les communications de cette fiche.
+
+Un enfant qui a **quitté l'unité** est rappelé à sa dernière adresse
+connue. Sans adresse dans Desk, il n'est pas dans le brouillon : le site
+vous donne son nom.
 
 Le montant, l'IBAN et la communication sont répétés en toutes lettres
 sous le code : beaucoup de logiciels de messagerie bloquent les images
@@ -56,8 +59,7 @@ Quand le message est parti, revenez sur la campagne et cliquez sur
 « Notifier les familles ». Le site ne peut pas le deviner, puisque c'est
 vous qui envoyez le message depuis la page de publipostage.
 
-Le geste est séparé pour cette raison, et la date qu'il enregistre est ce
-qui vous dit, la fois suivante, si les familles ont déjà été relancées.
+La date enregistrée vous dit ensuite si elles l'ont déjà été.
 
 ## Conservation des variables
 

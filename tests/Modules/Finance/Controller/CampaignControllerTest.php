@@ -380,6 +380,30 @@ class CampaignControllerTest extends TestCase
         $this->assertStringNotContainsString('SV025B1', $body);
     }
 
+    /** Issue #2185: a child who has left keeps their name, and the line says so. */
+    public function testADepartedMemberKeepsTheirNameOnTheCampaignPage(): void
+    {
+        $campaignId = $this->createCampaign();
+        $lastYear = FinanceTestHelper::createScoutYear($this->pdo, '2024-2025', '2024-09-01', '2025-08-31', false);
+        $this->pdo->prepare(
+            'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, is_active)
+             VALUES (?, ?, ?, ?, 1)'
+        )->execute([
+            $this->memberIds['D-100'],
+            $lastYear,
+            $this->encryption->encrypt('Noa', 'member_years.first_name'),
+            $this->encryption->encrypt('Departi', 'member_years.last_name'),
+        ]);
+
+        $body = $this->controller->show(
+            new Request('GET', '/finance/campaigns/' . $campaignId, [], [], [], []),
+            ['id' => (string) $campaignId]
+        )->getBody();
+
+        $this->assertStringContainsString('<strong>Departi</strong> Noa', $body);
+        $this->assertStringContainsString("a quitté l'unité", $body);
+    }
+
     public function testAnUnknownCampaignIsANotFoundRatherThanAnError(): void
     {
         $response = $this->controller->show(new Request('GET', '/finance/campaigns/999', [], [], [], []), ['id' => '999']);
@@ -732,7 +756,9 @@ class CampaignControllerTest extends TestCase
         // called, only what the controller does with its answer.
         $reminders = $this->createStub(\Modules\Finance\Service\CampaignReminderService::class);
         $reminders->method('isAvailable')->willReturn(true);
-        $reminders->method('createDraft')->willReturn($composerUrl);
+        $reminders->method('createDraft')->willReturn(
+            new \Modules\Finance\Service\CampaignReminderDraft($composerUrl, [])
+        );
 
         return $this->controllerWithReminders($reminders);
     }

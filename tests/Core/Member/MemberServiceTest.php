@@ -481,6 +481,95 @@ class MemberServiceTest extends TestCase
         $stmt->execute([$memberYearId, $functionId, $sectionId]);
     }
 
+    // ── naming and reaching somebody who has left (issue #2185) ─────────
+
+    public function testADirectoryEntryNamesADepartedMemberAndSaysTheyLeft(): void
+    {
+        $lastYear = $this->insertYear('2024-2025', '2024-09-01', '2025-08-31');
+        $nextYear = $this->insertYear('2026-2027', '2026-09-01', '2027-08-31');
+
+        $stayed = $this->insertMember();
+        $this->insertMemberYear($stayed, $lastYear, 'Ancien', 'Nom', 'old@test.be');
+        $this->insertMemberYear($stayed, $this->scoutYearId, 'Sam', 'Reste', 'sam@test.be');
+        $gone = $this->insertMember();
+        $this->insertMemberYear($gone, $lastYear, 'Noa', 'Parti', 'noa@test.be');
+        $deactivated = $this->insertMember();
+        $this->insertMemberYear($deactivated, $this->scoutYearId, 'Lou', 'Sorti', 'lou@test.be', false);
+        $arrivedLater = $this->insertMember();
+        $this->insertMemberYear($arrivedLater, $nextYear, 'Kim', 'Arrive', 'kim@test.be');
+        $erased = $this->insertMember();
+
+        $entries = $this->service->findDirectoryEntriesForMembers(
+            [$stayed, $gone, $deactivated, $arrivedLater, $erased],
+            $this->scoutYearId
+        );
+
+        $this->assertSame('Reste', $entries[$stayed]->lastName, "the year's own record wins");
+        $this->assertFalse($entries[$stayed]->hasLeft);
+        $this->assertSame(['Noa', 'Parti'], [$entries[$gone]->firstName, $entries[$gone]->lastName]);
+        $this->assertTrue($entries[$gone]->hasLeft);
+        $this->assertTrue($entries[$deactivated]->hasLeft);
+        $this->assertFalse($entries[$arrivedLater]->hasLeft, 'somebody who came later has not left');
+        $this->assertArrayNotHasKey($erased, $entries);
+    }
+
+    public function testTheLatestEmailIsTheOneOfTheNewestRecord(): void
+    {
+        $lastYear = $this->insertYear('2024-2025', '2024-09-01', '2025-08-31');
+        $moved = $this->insertMember();
+        $this->insertMemberYear($moved, $this->scoutYearId, 'Sam', 'Reste', 'new@test.be');
+        $this->insertMemberYear($moved, $lastYear, 'Sam', 'Reste', 'old@test.be');
+        $gone = $this->insertMember();
+        $this->insertMemberYear($gone, $lastYear, 'Noa', 'Parti', 'noa@test.be');
+        $removed = $this->insertMember();
+        $this->insertMemberYear($removed, $lastYear, 'Lou', 'Sorti', 'lou@test.be');
+        $this->insertMemberYear($removed, $this->scoutYearId, 'Lou', 'Sorti', null);
+
+        $emails = $this->service->findLatestEmailsByMemberIds([$moved, $gone, $removed]);
+
+        $this->assertSame('new@test.be', $emails[$moved]);
+        $this->assertSame('noa@test.be', $emails[$gone]);
+        $this->assertArrayNotHasKey($removed, $emails, 'an address Desk removed is not brought back');
+    }
+
+    private function insertYear(string $label, string $start, string $end): int
+    {
+        $this->pdo->prepare('INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES (?, ?, ?, 0)')
+            ->execute([$label, $start, $end]);
+
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    private function insertMember(): int
+    {
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('LEFT_" . uniqid('', true) . "')");
+
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    private function insertMemberYear(
+        int $memberId,
+        int $yearId,
+        string $firstName,
+        string $lastName,
+        ?string $email,
+        bool $active = true
+    ): void {
+        $encryption = new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $this->pdo->prepare(
+            'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted,
+                                       email_encrypted, is_active)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        )->execute([
+            $memberId,
+            $yearId,
+            $encryption->encrypt($firstName, 'member_years.first_name'),
+            $encryption->encrypt($lastName, 'member_years.last_name'),
+            $email !== null ? $encryption->encrypt($email, 'member_years.email') : null,
+            $active ? 1 : 0,
+        ]);
+    }
+
     // ── findDirectoryForYear(): the batched roster a picker searches ─────
 
     /**

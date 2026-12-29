@@ -142,10 +142,14 @@ class ReconciliationService
             $byCommunication[self::digitsOnly($receivable->communication)] = $receivable;
         }
 
-        $identities = [];
-        foreach ($this->members->findDirectoryForYear($scoutYearId) as $entry) {
-            $identities[$entry->memberId] = $entry;
-        }
+        // Departed members included: a sum owed outlives a departure.
+        $identities = $this->members->findDirectoryEntriesForMembers(
+            array_values(array_filter(array_map(
+                static fn(ExpectedReceivable $receivable): ?int => $receivable->memberId,
+                $receivables
+            ))),
+            $scoutYearId
+        );
         $householdByMemberId = $this->householdIndex($scoutYearId);
 
         // Every receivable of every OTHER account, by communication: what

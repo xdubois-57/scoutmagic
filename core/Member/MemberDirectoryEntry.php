@@ -38,7 +38,9 @@ class MemberDirectoryEntry
         /** The member's main function's section, when they have one. */
         public readonly ?string $sectionName,
         /** The main function's own label ("Animateur Louveteaux", "Chef d'Unité"). */
-        public readonly ?string $functionLabel
+        public readonly ?string $functionLabel,
+        /** Gone from the unit: only ever true on MemberService::findDirectoryEntriesForMembers(). */
+        public readonly bool $hasLeft = false
     ) {
     }
 

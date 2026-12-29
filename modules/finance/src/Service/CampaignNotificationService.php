@@ -161,10 +161,10 @@ class CampaignNotificationService
         );
         $settlements = $this->allocations->refreshAndSettle(array_values($receivablesByRowId));
 
-        $directory = [];
-        foreach ($this->members->findDirectoryForYear($campaign->scoutYearId) as $entry) {
-            $directory[$entry->memberId] = $entry;
-        }
+        $directory = $this->members->findDirectoryEntriesForMembers(
+            array_map(static fn(CampaignRow $row): int => (int) $row->memberId, $rows),
+            $campaign->scoutYearId
+        );
 
         // The notification deep-links to the member's own page, which is
         // where the amount, the communication and the QR are — so it

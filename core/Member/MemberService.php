@@ -729,6 +729,79 @@ class MemberService
     }
 
     /**
+     * Who these members are, **whether or not they are still in the unit**:
+     * for a screen holding ids that outlive a departure, such as a sum
+     * somebody still owes. The pickers' findDirectoryForYear() offers active
+     * members only, and is not the place to name a departed one.
+     *
+     * Each entry comes from the member's record of $scoutYearId, or from
+     * their latest one when they have none that year. `hasLeft` is true when
+     * no record of that year or a later one is active.
+     *
+     * A member with no readable name is absent from the result.
+     *
+     * @param int[] $memberIds
+     * @return array<int, MemberDirectoryEntry> by members.id
+     */
+    public function findDirectoryEntriesForMembers(array $memberIds, int $scoutYearId): array
+    {
+        $chosen = [];
+        $stillThere = [];
+        foreach ($this->memberYearRepo->findRecordsForMembers($memberIds, $scoutYearId) as $row) {
+            $memberId = (int) $row['member_id'];
+            if ((int) $row['is_active'] === 1 && (int) $row['from_reference_year'] === 1) {
+                $stillThere[$memberId] = true;
+            }
+            // Oldest first: the latest wins, unless the wanted year's record is already held.
+            if (!isset($chosen[$memberId]) || (int) $chosen[$memberId]['scout_year_id'] !== $scoutYearId) {
+                $chosen[$memberId] = $row;
+            }
+        }
+
+        $entries = [];
+        $rows = $this->memberYearRepo->withMainFunctions(array_values($chosen));
+        foreach ($this->profiles->rosterEntriesFrom($rows) as $row) {
+            $totem = $row['totem'] !== '' ? $row['totem'] : null;
+            if ($row['first_name'] === '' && $row['last_name'] === '' && $totem === null) {
+                continue;
+            }
+
+            $entries[$row['member_id']] = new MemberDirectoryEntry(
+                memberId: $row['member_id'],
+                displayName: $totem ?? $row['first_name'],
+                firstName: $row['first_name'],
+                lastName: $row['last_name'],
+                totem: $totem,
+                sectionName: $row['section_name'],
+                functionLabel: $row['function_label'],
+                hasLeft: !isset($stillThere[$row['member_id']])
+            );
+        }
+
+        return $entries;
+    }
+
+    /**
+     * The last Desk address known for each of these members: the one on their
+     * LATEST record, departed or not, and none when that record carries none —
+     * the address a group mailing resolves for a member (mass_mail's
+     * MemberResolutionRepository::resolveMergeMembers()).
+     *
+     * @param int[] $memberIds
+     * @return array<int, string> members.id => email
+     */
+    public function findLatestEmailsByMemberIds(array $memberIds): array
+    {
+        $latest = [];
+        // No reference year: only the order of the records is read.
+        foreach ($this->memberYearRepo->findRecordsForMembers($memberIds, 0) as $row) {
+            $latest[(int) $row['member_id']] = $row;
+        }
+
+        return $this->profiles->emailsFrom(array_values($latest));
+    }
+
+    /**
      * Whether a birth date makes somebody at least $minimumAge years old
      * today — on the **real** date, never on the branch-derived effective
      * age of Core\Member\MemberYearService, whose scout-year offset is a
