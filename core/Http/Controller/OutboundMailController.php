@@ -21,6 +21,10 @@ use Core\Mail\DnsRecordsReading;
 use Core\Mail\Feedback\ReturnPathVerifier;
 use Core\Mail\Feedback\ReturnState;
 use Core\Mail\DnsVerifier;
+use Core\Mail\ReverseDnsReading;
+use Core\Mail\ReverseDnsRows;
+use Core\Net\BoundedReverseLookup;
+use Core\Net\ReverseLookup;
 use Core\Mail\MailIdentity;
 use Core\Mail\SenderNameCoherence;
 use Core\Mail\SectionSenderAlignment;
@@ -236,7 +240,13 @@ class OutboundMailController extends AbstractController
          * without a table behind it: the page then shows the three chains
          * and says the exceptions cannot be read, rather than erroring.
          */
-        private ?RoutingExceptions $routingExceptions = null
+        private ?RoutingExceptions $routingExceptions = null,
+        /**
+         * The resolver of the reverse DNS check (issue #2164). Given by the
+         * tests, which must never reach the network; bounded in time, since
+         * it answers inside a request.
+         */
+        private ReverseLookup $reverseLookup = new BoundedReverseLookup()
     ) {
     }
 
@@ -2421,7 +2431,9 @@ class OutboundMailController extends AbstractController
                 $selector,
                 $hasKey ? $this->dkim->getPublicKey() : null,
                 $this->sendingHosts() ?? []
-            )
+            ),
+            null,
+            $this->reverseReading()
         );
 
         // **The relays are resolved here and nowhere else** (roadmap
@@ -3173,6 +3185,7 @@ class OutboundMailController extends AbstractController
             'dkim_domain' => $memory->dkimDomain,
             'selector' => $memory->selector,
             'records' => $records,
+            'reverse' => ReverseDnsRows::from($memory->reverse),
         ];
     }
 
@@ -3232,6 +3245,28 @@ class OutboundMailController extends AbstractController
         }
 
         return DnsRecordsReading::sendingHosts($chains, $providers);
+    }
+
+    /**
+     * The reverse DNS of the local send, read now (issue #2164): only from
+     * the button, like every other lookup of this page.
+     *
+     * @return array<string, mixed>
+     */
+    private function reverseReading(): array
+    {
+        try {
+            $inUse = DnsRecordsReading::localSendInUse($this->chains->all());
+        } catch (\Throwable) {
+            $inUse = null;
+        }
+
+        return ReverseDnsReading::take(
+            $this->reverseLookup,
+            $inUse,
+            \Core\Mail\Feedback\Dmarc\ObservedSenders::remembered($this->settings)
+                ->latestPublicAddressFor(MailProvider::LOCAL_ID)
+        );
     }
 
     /**

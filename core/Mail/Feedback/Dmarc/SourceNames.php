@@ -298,7 +298,7 @@ final class SourceNames
     }
 
     /** A name fit to be shown: a full host name, nothing a reverse zone could smuggle in. */
-    private static function isHostName(string $name): bool
+    public static function isHostName(string $name): bool
     {
         $label = '[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?';
 

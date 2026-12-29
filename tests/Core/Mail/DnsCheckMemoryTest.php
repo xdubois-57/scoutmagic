@@ -96,6 +96,38 @@ class DnsCheckMemoryTest extends TestCase
         );
     }
 
+    /**
+     * Issue #2164: the daily pass takes no reverse DNS reading, and must not
+     * erase the one the button took.
+     */
+    public function testALaterReadingKeepsTheReverseDnsUntilTheDomainChanges(): void
+    {
+        $reverse = ['address' => '198.51.100.7', 'ptr' => ['state' => 'ok'], 'forward' => ['state' => 'ok']];
+        $pressed = new \DateTimeImmutable('2026-12-01 08:00:00');
+        DnsCheckMemory::remember($this->settings, 'unite.be', 'unite.be', 's2026', '', [], $pressed, $reverse);
+
+        $this->remember();
+
+        $kept = DnsCheckMemory::read($this->settings)?->reverse;
+        $this->assertSame($reverse + ['at' => '2026-12-01 08:00:00'], $kept, 'Kept, with its own date.');
+
+        DnsCheckMemory::remember($this->settings, 'autre.be', 'autre.be', 's2026', '', []);
+        $this->assertNull(DnsCheckMemory::read($this->settings)?->reverse, 'Another domain, another server.');
+    }
+
+    public function testTheReverseDnsKeptIsTheStoredOneNotThisRequestsCopy(): void
+    {
+        $this->remember();
+        $this->assertNull(DnsCheckMemory::read($this->settings)?->reverse);
+        // The button, pressed in another request while this one was busy.
+        $button = new SettingService(new SettingRepository($this->pdo));
+        DnsCheckMemory::remember($button, 'unite.be', 'unite.be', 's2026', '', [], null, ['address' => '198.51.100.7']);
+
+        $this->remember();
+
+        $this->assertSame('198.51.100.7', DnsCheckMemory::read($this->settings)?->reverse['address'] ?? null);
+    }
+
     private function remember(): void
     {
         DnsCheckMemory::remember(

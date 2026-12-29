@@ -63,15 +63,16 @@ final class ObservedSenders
     public const MAX_AGE_DAYS = 90;
 
     /**
-     * How many addresses are kept, the latest first. A large relay sends
-     * from dozens; at some hundred bytes each this stays far inside the
-     * setting's 65 535.
+     * How many sightings are kept, the latest first: one per address and
+     * relay. A large relay sends from dozens of addresses; at some hundred
+     * bytes each this stays far inside the setting's 65 535.
      */
     public const MAX_ADDRESSES = 200;
 
     /**
-     * @param array<string, array{relay: int, domain: string, at: \DateTimeImmutable}> $sightings
-     *        by packed address, prefixed so PHP never turns a key into an int
+     * @param array<string, array{address: string, relay: int, domain: string, at: \DateTimeImmutable}> $sightings
+     *        by packed address and relay: a relay sharing the local send's
+     *        address must not take the place of its sighting
      */
     private function __construct(private array $sightings)
     {
@@ -124,7 +125,8 @@ final class ObservedSenders
             $at = DateInput::fromStorage(is_string($row['at'] ?? null) ? $row['at'] : null);
             $key = self::key($row['a']);
             if ($at !== null && $key !== null && ($row['d'] ?? null) === $domain) {
-                $sightings[$key] = ['relay' => $row['r'], 'domain' => $domain, 'at' => $at];
+                $sightings[$key . '/' . $row['r']]
+                    = ['address' => $key, 'relay' => $row['r'], 'domain' => $domain, 'at' => $at];
             }
         }
 
@@ -197,7 +199,8 @@ final class ObservedSenders
             $now ??= new \DateTimeImmutable();
             self::declareSetting($settings);
             self::rewrite($settings, $now, static function (self $observed) use ($key, $relayId, $domain, $now): void {
-                $observed->sightings[$key] = ['relay' => $relayId, 'domain' => $domain, 'at' => $now];
+                $observed->sightings[$key . '/' . $relayId]
+                    = ['address' => $key, 'relay' => $relayId, 'domain' => $domain, 'at' => $now];
             });
         } catch (\Throwable) {
             // Not recorded: the source stays « non reconnue » until the next
@@ -205,27 +208,74 @@ final class ObservedSenders
         }
     }
 
-    /** The relay this address was seen sending for, or null when it never was, or too long ago. */
+    /**
+     * The relay this address was last seen sending for, or null when it never
+     * was, or too long ago.
+     */
     public function relayFor(string $sourceIp, ?\DateTimeImmutable $now = null): ?int
     {
-        $sighting = $this->sightings[self::key($sourceIp) ?? ''] ?? null;
-        if ($sighting === null || $sighting['at'] < self::cut($now ?? new \DateTimeImmutable())) {
-            return null;
+        $wanted = self::key($sourceIp);
+        $latest = null;
+
+        foreach ($this->current($now) as $sighting) {
+            if ($sighting['address'] === $wanted && ($latest === null || $sighting['at'] > $latest['at'])) {
+                $latest = $sighting;
+            }
         }
 
-        return $sighting['relay'];
+        return $latest['relay'] ?? null;
+    }
+
+    /**
+     * The public address this relay was LAST seen sending from, or null.
+     *
+     * The latest and no other: an older sighting still within its ninety
+     * days may be a server the site has since left. A private or reserved
+     * address has no public name to check and is never shown.
+     */
+    public function latestPublicAddressFor(int $relayId, ?\DateTimeImmutable $now = null): ?string
+    {
+        $latest = null;
+        $address = null;
+
+        foreach ($this->current($now) as $sighting) {
+            $public = filter_var(
+                self::address($sighting['address']),
+                FILTER_VALIDATE_IP,
+                FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
+            );
+            if ($sighting['relay'] === $relayId && $public !== false
+                && ($latest === null || $sighting['at'] > $latest)
+            ) {
+                $latest = $sighting['at'];
+                $address = $public;
+            }
+        }
+
+        return $address;
+    }
+
+    /**
+     * The sightings still within their ninety days.
+     *
+     * @return array<string, array{address: string, relay: int, domain: string, at: \DateTimeImmutable}>
+     */
+    private function current(?\DateTimeImmutable $now): array
+    {
+        $cut = self::cut($now ?? new \DateTimeImmutable());
+
+        return array_filter($this->sightings, static fn(array $sighting): bool => $sighting['at'] >= $cut);
     }
 
     private function encode(\DateTimeImmutable $now): string
     {
-        $cut = self::cut($now);
-        $kept = array_filter($this->sightings, static fn(array $sighting): bool => $sighting['at'] >= $cut);
+        $kept = $this->current($now);
         uasort($kept, static fn(array $a, array $b): int => $b['at'] <=> $a['at']);
 
         $rows = [];
-        foreach (array_slice($kept, 0, self::MAX_ADDRESSES, true) as $key => $sighting) {
+        foreach (array_slice($kept, 0, self::MAX_ADDRESSES, true) as $sighting) {
             $rows[] = [
-                'a' => (string) inet_ntop((string) hex2bin(substr($key, 1))),
+                'a' => self::address($sighting['address']),
                 'r' => $sighting['relay'],
                 'd' => $sighting['domain'],
                 'at' => $sighting['at']->format('Y-m-d H:i:s'),
@@ -238,6 +288,12 @@ final class ObservedSenders
     private static function cut(\DateTimeImmutable $now): \DateTimeImmutable
     {
         return $now->modify('-' . self::MAX_AGE_DAYS . ' days');
+    }
+
+    /** A key back in the one spelling the address is stored and shown in. */
+    private static function address(string $key): string
+    {
+        return (string) inet_ntop((string) hex2bin(substr($key, 1)));
     }
 
     /** The address as bytes, so every spelling of one IPv6 address is one key. */

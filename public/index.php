@@ -10195,7 +10195,9 @@ $frontController->registerController(
             $mailProviderDirectory,
             $journalService,
             $userAccountRepo
-        )
+        ),
+        // The reverse DNS check of « Vérifier les enregistrements » (#2164).
+        new \Core\Net\BoundedReverseLookup()
     )
 );
 
