@@ -184,6 +184,20 @@ final class PhpunitPartsTest extends TestCase
         );
     }
 
+    public function testAnInheritedTestCountsForTheClassThatRanIt(): void
+    {
+        $junit = <<<'XML'
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testsuites>
+              <testsuite name="Tests\Core\AOnMysqlTest" file="/ci/tests/Core/AOnMysqlTest.php" tests="1">
+                <testcase name="a" file="/ci/tests/Core/ATest.php" time="3"/>
+              </testsuite>
+            </testsuites>
+            XML;
+
+        $this->assertSame(['tests/Core/AOnMysqlTest.php' => 3.0], phpunitPartsTimingsFromJunit($junit, '/repo'));
+    }
+
     public function testTheMergedLogIsOneRunWithTheTotalsSummed(): void
     {
         $part = static fn (string $name, int $tests, int $assertions, int $failures): string => <<<XML
@@ -259,6 +273,46 @@ final class PhpunitPartsTest extends TestCase
             'a coverage report is asked for and the part left none'
         );
         $this->assertFileDoesNotExist($this->dir . '/merged.xml');
+    }
+
+    public function testTheMergeRefusesALogThatIsNotWhatItsPartRan(): void
+    {
+        $this->writePart(1, 'tests/ATest.php', 3);
+        $this->writePart(2, 'tests/BTest.php', 4);
+        copy($this->dir . '/1.xml', $this->dir . '/2.xml');
+        $suite = ['tests/ATest.php', 'tests/BTest.php'];
+        $root = dirname(__DIR__, 3);
+
+        $this->expectOutputString(
+            "ERROR: the logs are not the parts:\n"
+            . "  tests/BTest.php was given to part 2 and no test of it ran there\n"
+            . "  tests/ATest.php ran in part 2 but was not given to it\n"
+            . "ERROR: the logs are not the parts:\n"
+            . "  tests/BTest.php was given to part 2 and no test of it ran there\n"
+        );
+        $this->assertSame(1, phpunitPartsMerge($root, $this->dir, 2, $this->dir . '/merged.xml', '', $suite));
+        file_put_contents($this->dir . '/2.xml', '<?xml version="1.0"?><testsuites/>');
+        $this->assertSame(1, phpunitPartsMerge($root, $this->dir, 2, $this->dir . '/merged.xml', '', $suite));
+        $this->assertFileDoesNotExist($this->dir . '/merged.xml');
+    }
+
+    public function testAnOutputThatCannotBeWrittenIsAFailure(): void
+    {
+        $this->writePart(1, 'tests/ATest.php', 3);
+        $nowhere = $this->dir . '/no-such-directory/out';
+        $cwd = (string) getcwd();
+
+        $this->expectOutputString(
+            "ERROR: could not write {$nowhere}.xml.\nERROR: could not write {$nowhere}.files.\n"
+        );
+        $merge = phpunitPartsMerge(dirname(__DIR__, 3), $this->dir, 1, $nowhere . '.xml', '', ['tests/ATest.php']);
+        try {
+            $split = phpunitPartsMain(['phpunit-parts.php', 'split', '1', '1', $nowhere . '.files']);
+        } finally {
+            chdir($cwd);
+        }
+
+        $this->assertSame([1, 1], [$merge, $split]);
     }
 
     public function testTheMergeRefusesPartsThatRanNoTest(): void

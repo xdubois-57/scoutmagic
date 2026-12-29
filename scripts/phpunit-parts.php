@@ -65,7 +65,9 @@ function phpunitPartsMain(array $argv): int
             }
             $files = phpunitPartsSuiteFiles($root);
             $assigned = phpunitPartsSplit($files, phpunitPartsReadTimings($root), $parts)[$part - 1];
-            file_put_contents($out, implode("\n", $assigned) . "\n");
+            if (!phpunitPartsWrite($out, implode("\n", $assigned) . "\n")) {
+                return 1;
+            }
             printf(
                 "PHPUnit part %d/%d: %d of the suite's %d test files.\n",
                 $part,
@@ -98,10 +100,10 @@ function phpunitPartsMain(array $argv): int
                 return 1;
             }
             $timings = phpunitPartsTimingsFromJunit((string) file_get_contents($junit), $root);
-            file_put_contents(
-                $out,
-                json_encode($timings, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n"
-            );
+            $json = json_encode($timings, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            if (!phpunitPartsWrite($out, $json . "\n")) {
+                return 1;
+            }
             printf("%d test files timed into %s.\n", count($timings), $out);
 
             return 0;
@@ -125,6 +127,21 @@ function phpunitPartsError(string $message): void
         return;
     }
     fwrite(STDERR, $message);
+}
+
+/**
+ * Writes an output, or says it could not: a report the next step reads
+ * must never be announced when it was not written.
+ */
+function phpunitPartsWrite(string $path, string $content): bool
+{
+    if (@file_put_contents($path, $content) === false) {
+        phpunitPartsError("ERROR: could not write {$path}.\n");
+
+        return false;
+    }
+
+    return true;
 }
 
 /**
@@ -242,9 +259,16 @@ function phpunitPartsTimingsFromJunit(string $xml, string $root): array
     }
     $timings = [];
     foreach ($document->getElementsByTagName('testcase') as $case) {
+        // A test inherited from a parent class or a trait names the
+        // parent's file; the class's own suite names the file that ran.
+        $suite = $case->parentNode;
+        while ($suite instanceof DOMElement && !$suite->hasAttribute('file')) {
+            $suite = $suite->parentNode;
+        }
+        $path = $suite instanceof DOMElement ? $suite->getAttribute('file') : $case->getAttribute('file');
         // A CI log names the runner's checkout: what follows its tests/
         // is the same path here.
-        $file = phpunitPartsRelative($case->getAttribute('file'), $root);
+        $file = phpunitPartsRelative($path, $root);
         $at = strpos($file, '/tests/');
         if ($at !== false && !str_starts_with($file, 'tests/')) {
             $file = substr($file, $at + 1);
@@ -341,6 +365,33 @@ function phpunitPartsMergeJunit(array $logs): array
 }
 
 /**
+ * Each part's log must hold a test of every file the part was given and
+ * of no other: a list proves what was asked, only the log what ran. A log
+ * copied over another part's, or a part that ran nothing, fails here.
+ *
+ * @param array<int, list<string>> $lists
+ * @param list<string>             $logs  in the same order as $lists
+ *
+ * @return list<string>
+ */
+function phpunitPartsUnrun(array $lists, array $logs, string $root): array
+{
+    $problems = [];
+    foreach (array_values($lists) as $index => $assigned) {
+        $part = array_keys($lists)[$index];
+        $ran = array_keys(phpunitPartsTimingsFromJunit($logs[$index] ?? '', $root));
+        foreach (array_diff($assigned, $ran) as $file) {
+            $problems[] = "{$file} was given to part {$part} and no test of it ran there";
+        }
+        foreach (array_diff($ran, $assigned) as $file) {
+            $problems[] = "{$file} ran in part {$part} but was not given to it";
+        }
+    }
+
+    return $problems;
+}
+
+/**
  * @param list<string>|null $suite the suite's test files; PHPUnit's own
  *                                 list when null, as in CI
  */
@@ -385,8 +436,17 @@ function phpunitPartsMerge(
         return 1;
     }
 
+    $problems = phpunitPartsUnrun($lists, $logs, $root);
+    if ($problems !== []) {
+        phpunitPartsError("ERROR: the logs are not the parts:\n  " . implode("\n  ", $problems) . "\n");
+
+        return 1;
+    }
+
     $junit = phpunitPartsMergeJunit($logs);
-    file_put_contents($junitOut, $junit['xml']);
+    if (!phpunitPartsWrite($junitOut, $junit['xml'])) {
+        return 1;
+    }
     printf(
         "PHPUnit: %d parts, %d test files, %d tests and %d assertions in %s.\n",
         $parts,

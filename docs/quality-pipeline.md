@@ -113,8 +113,8 @@ The suite took 68 to 108 minutes in one job with coverage, twice per
 release, under a 180-minute cut (issue #2224). It now runs in four parts,
 for each engine, the way the browser suite already did:
 
-- `scripts/phpunit-parts.php split <part> 4` gives each part its share of
-  the test files **PHPUnit itself lists from `phpunit.xml`**
+- `scripts/phpunit-parts.php split <part> 4 <list-out>` writes each part
+  its share of the test files **PHPUnit itself lists from `phpunit.xml`**
   (`--list-test-files`), so a test suite added there is split with the
   others and there is no second list to forget. Shares are balanced by
   `tests/phpunit-timings.json`, seconds per file; a file it does not know
@@ -122,8 +122,10 @@ for each engine, the way the browser suite already did:
   with `php scripts/phpunit-parts.php timings phpunit-report.xml` when the
   parts drift apart — a stale file costs balance, never coverage.
 - `scripts/phpunit-parts.php merge` (`test report`, `database-mariadb
-  report`) **refuses** a missing part, a test file no part ran and a file
-  two parts ran, then writes the one JUnit log and, for MySQL, the one
+  report`) **refuses** a missing part, a test file no part was given or
+  two parts were, and a part's log that does not hold a test of exactly
+  the files that part was given (a test inherited from a parent class
+  counts for the class that ran it), then writes the one JUnit log and, for MySQL, the one
   Clover report, merged with php-code-coverage's own `Merger`, that
   SonarQube Cloud and the evidence pack read as before.
 - `tests/Architecture/PhpunitPartsAreCompleteTest.php` keeps the matrices,
@@ -429,7 +431,7 @@ cannot drift apart. Because they are called, a pull request shows them as
 | Job | What it runs | Engine |
 |---|---|---|
 | `Checks / PHP syntax and PHPStan` | `php -l` on every file in one parallel pass, then `phpstan analyse --memory-limit=1G` | — |
-| `Checks / test (1/4)`, `… 2/4`, `… 3/4`, `… 4/4` | `scripts/phpunit-parts.php split <part> 4`, then `phpunit --test-files-file` on that share of the suite, `--coverage-php --log-junit` | MySQL 8 |
+| `Checks / test (1/4)`, `… 2/4`, `… 3/4`, `… 4/4` | `scripts/phpunit-parts.php split <part> 4 <list-out>`, then `phpunit --test-files-file` on that share of the suite, `--coverage-php --log-junit` | MySQL 8 |
 | `Checks / test report` | `scripts/phpunit-parts.php merge`: one JUnit log and one Clover report from the parts above, refused unless they ran every test file once | — |
 | `Checks / database-mariadb (ubuntu-24.04, 1/4)` to `… 4/4`, and the same for `ubuntu-26.04` | the same four shares of the PHPUnit suite on the named runner image, `--log-junit` | MariaDB 10.11 |
 | `Checks / database-mariadb report (ubuntu-24.04)`, `Checks / database-mariadb report (ubuntu-26.04)` | `scripts/phpunit-parts.php merge`, one runner image's parts: one JUnit log, the same completeness check | — |
