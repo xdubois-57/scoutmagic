@@ -54,7 +54,7 @@ ce fichier.
 | `Séquence` | non | La référence de la ligne sur l'ancien site. `0` désigne un mouvement **non finalisé**, qui peut encore changer : la ligne est ignorée. |
 | `Contrepartie` | non | L'IBAN de l'autre partie : il départage deux mouvements du même jour et du même montant. |
 | `Communication` | non | La communication du virement, structurée (`+++100/0000/00101+++`) ou libre : elle départage ensuite. Une cellule numérique est lue comme ses chiffres, sans remettre le zéro initial qu'un nombre perd : le libellé bancaire qui contient ces chiffres départage. |
-| `Détails` | non | Le texte que la banque donne du mouvement, tel que le CSV de BNP Paribas Fortis l'écrit. La référence qu'il porte (`REFERENCE BANQUE : 2612050000001`) retrouve le mouvement à elle seule (§ 4). Écrit comme du texte, jamais comme un nombre. `Details` est aussi reconnu. |
+| `Détails` | non | Le texte que la banque donne du mouvement, tel que le CSV de BNP Paribas Fortis l'écrit. La référence qu'il porte (`REFERENCE BANQUE : 2612050000001`) retrouve le mouvement à elle seule (§ 4). Écrit comme du texte, jamais comme un nombre. `Details` est aussi reconnu. Elle exige la colonne `Communication` : c'est en les comparant que la référence de la banque se distingue de celle qu'un payeur aurait recopiée ; un fichier qui a l'une sans l'autre est refusé. |
 
 Une colonne obligatoire absente, ou une colonne nommée deux fois, fait
 **refuser le fichier entier**, avant toute écriture, avec le nom de la

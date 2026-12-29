@@ -692,7 +692,7 @@ final class FinanceMovementNotesImporterTest extends TestCase
         $this->finance->add(85, '2026-12-05', 8200, null, 'VIREMENT', bankReference: '2612050000001');
         $this->finance->add(86, '2026-12-06', 9900, null, 'VIREMENT');
         $items = $this->items([
-            ['Numéro de compte', 'Date', 'Montant', 'Détails', 'Commentaires'],
+            ['Numéro de compte', 'Date', 'Montant', 'Détails', 'Commentaires', 'Communication'],
             [self::ACCOUNT, '2026-12-05', 82, self::details('2612050000009'), 'Camp'],
             [self::ACCOUNT, '2026-12-06', 99, 'PAIEMENT CARTE', 'Sans référence'],
         ]);
@@ -746,7 +746,7 @@ final class FinanceMovementNotesImporterTest extends TestCase
         $this->finance->add(89, '2026-12-05', 8200, null, 'VIREMENT', bankReference: '2612050000001');
         $this->finance->add(90, '2025-01-05', 100, null, 'VIREMENT', accountId: 2, bankReference: '2612050000001');
         $item = $this->items([
-            ['Numéro de compte', 'Date', 'Montant', 'Détails', 'Commentaires'],
+            ['Numéro de compte', 'Date', 'Montant', 'Détails', 'Commentaires', 'Communication'],
             [self::ACCOUNT, '2026-12-05', 82, self::details('2612050000001'), 'Camp'],
         ])[0];
 
@@ -762,7 +762,7 @@ final class FinanceMovementNotesImporterTest extends TestCase
     public function testTwoLinesOfOneReferenceAreBothAmbiguous(): void
     {
         $this->finance->add(91, '2026-12-05', 8200, null, 'VIREMENT', bankReference: '2612050000001');
-        $rows = [['Numéro de compte', 'Date', 'Montant', 'Détails', 'Commentaires']];
+        $rows = [['Numéro de compte', 'Date', 'Montant', 'Détails', 'Commentaires', 'Communication']];
         $rows[] = [self::ACCOUNT, '2026-12-05', 82, self::details('2612050000001'), 'Lou'];
         for ($i = 0; $i < 30; $i++) {
             $rows[] = [self::ACCOUNT, '2026-01-01', 1 + $i, 'PAIEMENT CARTE', 'autre'];
@@ -786,7 +786,7 @@ final class FinanceMovementNotesImporterTest extends TestCase
     {
         $this->finance->add(92, '2026-12-04', 7200, null, 'VIREMENT', bankReference: '2612040000001');
         $rows = [
-            ['Numéro de compte', 'Date', 'Montant', 'Détails', 'Commentaires'],
+            ['Numéro de compte', 'Date', 'Montant', 'Détails', 'Commentaires', 'Communication'],
             [self::ACCOUNT, '2026-01-01', 1, self::details('2612040000001'), 'Par référence'],
             [self::ACCOUNT, '2026-12-06', 72, null, 'Par montant'],
         ];
@@ -814,7 +814,7 @@ final class FinanceMovementNotesImporterTest extends TestCase
         $this->finance->add(94, '2026-12-02', 100, null, '', self::CHOCOLATS, 'gardé', bankReference: '2');
         $this->finance->add(95, '2026-12-03', 100, null, '', self::CHOCOLATS, 'remplacé', bankReference: '3');
         $this->finance->add(96, '2026-12-04', 100, null, '', self::CHOCOLATS, 'inchangé', bankReference: '4');
-        $header = ['Numéro de compte', 'Date', 'Montant', 'Détails', 'Catégorie', 'Commentaires'];
+        $header = ['Numéro de compte', 'Date', 'Montant', 'Détails', 'Catégorie', 'Commentaires', 'Communication'];
         $items = $this->items([
             $header,
             [self::ACCOUNT, '2026-12-01', 1, self::details('1'), 'Cotisations', 'du fichier'],
@@ -857,7 +857,7 @@ final class FinanceMovementNotesImporterTest extends TestCase
      */
     public function testSeveralThousandLinesStayWithinTheSlices(): void
     {
-        $rows = [['Numéro de compte', 'Date', 'Montant', 'Détails', 'Catégorie', 'Commentaires']];
+        $rows = [['Numéro de compte', 'Date', 'Montant', 'Détails', 'Catégorie', 'Commentaires', 'Communication']];
         for ($i = 0; $i < 3000; $i++) {
             $date = sprintf('2026-%02d-%02d', 1 + $i % 12, 1 + intdiv($i, 12) % 28);
             $reference = $i % 2 === 0 ? (string) (2600000000000 + $i) : null;

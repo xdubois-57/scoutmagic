@@ -135,7 +135,7 @@ final class FinanceExportReaderTest extends TestCase
     {
         $details = 'VIREMENT COMMUNICATION : CAMP REFERENCE BANQUE : 0026120100000042 DATE VALEUR : 05/12/2026';
         $lines = $this->convert([
-            ['Numéro de compte', 'Date', 'Montant', 'DETAILS', 'Commentaires'],
+            ['Numéro de compte', 'Date', 'Montant', 'DETAILS', 'Commentaires', 'Communication'],
             ['BE10000000000101', '2026-12-05', 82, '  ' . $details . ' ', 'Camp'],
             ['BE10000000000101', '2026-12-06', 82, 123456789012, 'Camp'],
         ]);
@@ -160,6 +160,10 @@ final class FinanceExportReaderTest extends TestCase
         yield 'a column twice' => [
             [['Numéro de compte', 'Date', 'Montant', 'Commentaire', 'Commentaires'], ['BE1', '2026-11-30', 5, 'a', 'b']],
             'La colonne « Commentaires » apparaît deux fois',
+        ];
+        yield 'details without the payer\'s communication' => [
+            [['Numéro de compte', 'Date', 'Montant', 'Détails', 'Commentaires'], ['BE1', '2026-11-30', 5, 'REFERENCE BANQUE : 1', 'x']],
+            'une colonne « Détails » mais pas de colonne « Communication »',
         ];
         yield 'headers only' => [
             [['Numéro de compte', 'Date', 'Montant', 'Catégorie']],

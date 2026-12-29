@@ -310,6 +310,17 @@ final class FinanceExportReader
                 implode(', ', $missing)
             ));
         }
+        if (isset($columns[self::COLUMN_DETAILS]) && !isset($columns[self::COLUMN_COMMUNICATION])) {
+            // The bank's REFERENCE BANQUE is told from one the payer wrote
+            // only by comparing « Détails » with the payer's own
+            // « Communication » (issue #2073): without that column, a
+            // payer's copied reference would pass for the bank's and
+            // designate another movement (issue #2222).
+            throw new SourceRejectedException(
+                'Le fichier a une colonne « Détails » mais pas de colonne « Communication » : '
+                . 'déposez l\'export avec ses deux colonnes, ou sans la colonne « Détails ».'
+            );
+        }
         if (!isset($columns[self::COLUMN_CATEGORY]) && !isset($columns[self::COLUMN_COMMENT])) {
             throw new SourceRejectedException(
                 'Le fichier n\'a ni colonne « Catégorie » ni colonne « Commentaires » : '

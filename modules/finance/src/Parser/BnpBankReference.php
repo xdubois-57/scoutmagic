@@ -50,7 +50,8 @@ final class BnpBankReference
     /**
      * extract(), for a « Détails » that went through a spreadsheet — a
      * former site's export (issue #2222) — and that will be trusted alone
-     * to designate a movement: the LAST marker must be followed by digits
+     * to designate a movement, its marker read whatever its case and
+     * spacing: the LAST marker must be followed by digits
      * and nothing else up to a space or the end. A last marker followed by
      * a word, digits glued to letters (`0042ABC`) or the start of a number
      * a spreadsheet rounded (`2,61201E+12`) is null — never a part of it,
@@ -58,15 +59,19 @@ final class BnpBankReference
      */
     public static function extractWhole(string $details, string $communication): ?string
     {
-        $reference = self::extract($details, $communication);
-        if ($reference === null
-            || preg_match_all('/REFERENCE\s*BANQUE\s*:?\s*(\S*)/iu', $details, $tokens) < 1
-            || $tokens[1][array_key_last($tokens[1])] !== $reference
+        // The same test as extract() for who wrote the marker; the marker
+        // itself read whatever its case and spacing — the export is a
+        // spreadsheet's copy of the bank's text, not the bank's own CSV,
+        // whose reading BnpParser keeps exactly as it was.
+        $labels = '/REFERENCE\s*BANQUE/iu';
+        if (preg_match_all($labels, $details) <= preg_match_all($labels, $communication)
+            || preg_match_all('/REFERENCE\s*BANQUE(?:\s*:\s*(\S*))?/iu', $details, $tokens) < 1
         ) {
             return null;
         }
+        $last = $tokens[1][array_key_last($tokens[1])];
 
-        return $reference;
+        return preg_match('/^\d+$/', $last) === 1 ? $last : null;
     }
 
     /** Whether the text names a bank reference at all, readable or not. */

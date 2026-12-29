@@ -107,6 +107,10 @@ final class MovementNoteImportServiceTest extends TestCase
         $this->assertNull($this->service->bankReferenceIn('VIREMENT REFERENCE BANQUE : 2,61201E+12', ''));
         $this->assertNull($this->service->bankReferenceIn('VIREMENT REFERENCE BANQUE : CAMP', ''));
         $this->assertNull($this->service->bankReferenceIn('VIREMENT REFERENCE BANQUE : 0042ABC', ''), 'never a prefix');
+        $this->assertSame('2612050000001', $this->service->bankReferenceIn(
+            'Virement Reference  Banque : 2612050000001 Date valeur : 05/12/2026',
+            ''
+        ), 'a spreadsheet\'s copy may change its case and spacing');
         $this->assertNull($this->service->bankReferenceIn(
             'COMMUNICATION : REFERENCE BANQUE : 123 REFERENCE BANQUE : CAMP',
             'REFERENCE BANQUE : 123'
