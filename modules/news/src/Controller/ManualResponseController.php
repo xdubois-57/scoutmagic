@@ -13,7 +13,6 @@ use Core\Http\Controller\AbstractController;
 use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
-use Core\Journal\JournalService;
 use Core\Security\AuthSession;
 use Core\Security\Role;
 use Core\Security\UserAccount;
@@ -64,7 +63,6 @@ class ManualResponseController extends AbstractController
         private ResponseService $responseService,
         private ScoutYearService $scoutYearService,
         private UserAccountRepository $accounts,
-        private JournalService $journalService,
         // Finance, optional as everywhere in this module: without it no
         // form asks for a payment and the dialog has no payment block.
         private ?ImposedCommunicationInterface $imposedCommunication = null,
@@ -211,7 +209,6 @@ class ManualResponseController extends AbstractController
 
         $fields = $this->formService->getFields($form->id);
         $account = $this->respondent($form, $data['account_id'] ?? null);
-        $actor = (int) AuthSession::getUserAccountId();
         $contact = $account !== null ? $account->email : self::text($data, 'contact_email');
         $ids = $data['attach'] ?? [];
         try {
@@ -227,7 +224,7 @@ class ManualResponseController extends AbstractController
                 IntegerInput::id($data['member_year_id'] ?? null),
                 new ManualResponse(
                     token: self::text($data, 'token'),
-                    actorUserAccountId: $actor,
+                    actorUserAccountId: (int) AuthSession::getUserAccountId(),
                     sendConfirmation: self::text($data, 'send_confirmation') === '1',
                     communication: self::text($data, 'communication_mode') === 'own'
                         ? self::text($data, 'communication')
@@ -246,17 +243,6 @@ class ManualResponseController extends AbstractController
                 'field_id' => $e instanceof FieldAnswerException ? $e->fieldId : null,
                 'recheck' => $e instanceof CommunicationRefusedException,
             ], 422);
-        }
-
-        if ($result->created) {
-            $this->journalService->log(
-                'news',
-                'form_response_added_manually',
-                'info',
-                "Réponse ajoutée à la main pour l'article « {$article->title} »",
-                ['article_id' => $article->id, 'form_id' => $form->id, 'response_id' => $result->response->id],
-                $actor
-            );
         }
 
         // Shown by the page the dialog reloads.

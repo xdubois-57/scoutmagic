@@ -100,9 +100,14 @@ final class ImposedCommunicationService implements ImposedCommunicationInterface
         );
 
         $due = $wanted->amountCents;
+        $left = count(array_intersect($offered, $wanted->attach));
         foreach ($attachable as $movement) {
             $ticked = in_array($movement->transactionId, $wanted->attach, true);
-            $cents = $ticked ? min($due, $movement->availableCents) : 0;
+            $left -= $ticked ? 1 : 0;
+            // One cent is kept for each ticked movement still to come: too
+            // old to name the receivable by itself (issue #2019), a second
+            // payment with no share at all would be in nobody's trop-perçu.
+            $cents = $ticked ? min(max($due - $left, 0), $movement->availableCents) : 0;
             if ($ticked && $cents === 0) {
                 // Nothing left to pay: a 0 would say that it pays nothing here.
                 continue;

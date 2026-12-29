@@ -128,6 +128,39 @@ describe('opening', () => {
         expect(save().disabled).toBe(true);
     });
 
+    it('keeps one token for each account until it is opened again', async () => {
+        let number = 0;
+        answers.fields = () => FIELDS.replace('a'.repeat(32), `token-${++number}`);
+        await open();
+        const pick = async (id) => {
+            $('#manual-response-form').dispatchEvent(
+                new CustomEvent('search-picker:change', { detail: { selected: [{ id, label: 'x' }] } })
+            );
+            await settle();
+            return $('[name="token"]').value;
+        };
+        const first = await pick(12);
+        expect(await pick(13)).not.toBe(first);
+        expect(await pick(12)).toBe(first);
+        $('#manual-response').dispatchEvent(new Event('show.bs.modal'));
+        await settle();
+        expect(await pick(12)).not.toBe(first);
+    });
+
+    it('drops the fields still on their way when the account is un-chosen', async () => {
+        let answer;
+        answers.fields = () => new Promise((resolve) => { answer = resolve; });
+        const picked = (selected) => $('#manual-response-form').dispatchEvent(
+            new CustomEvent('search-picker:change', { detail: { selected } })
+        );
+        picked([{ id: 12, label: 'Camille' }]);
+        await settle();
+        picked([]);
+        answer(FIELDS);
+        await settle();
+        expect($('[name="field_7"]')).toBeNull();
+    });
+
     it('says when it could not be prepared', async () => {
         answers.fields = null;
         await open();

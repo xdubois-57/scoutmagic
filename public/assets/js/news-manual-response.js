@@ -44,6 +44,12 @@
     var checking = 0;
     var loading = 0;
     var saving = false;
+    // The token of each account chosen since the dialog opened, '' for none.
+    // Kept, so that choosing the same one again after a lost answer is still
+    // a retry; one each, so that another family's response is not taken for
+    // the first one's.
+    /** @type {Map<string, string>} */
+    var tokens = new Map();
 
     /** @param {string} selector */
     function el(selector) {
@@ -283,6 +289,11 @@
         showError('');
         // Rendered by Twig, every value escaped: see the header.
         formEl.innerHTML = text;
+        var token = input('[name="token"]');
+        if (token) {
+            token.value = tokens.get(accountId) || token.value;
+            tokens.set(accountId, token.value);
+        }
         window.ScoutMagicSearchPicker?.wireAll(formEl);
         refreshPayment();
     }
@@ -343,6 +354,7 @@
         // Emptied first: yesterday's answers must not be sent under a
         // token of today while the new content is on its way.
         formEl.replaceChildren();
+        tokens.clear();
         showError('');
         refreshSave();
         void load('');
@@ -352,7 +364,8 @@
         if (picked) {
             void load(String(picked.id));
         } else {
-            // The account's own fields go with it.
+            // The account's own fields go with it, those on their way too.
+            loading++;
             el('[data-manual-ready]')?.remove();
             refreshPayment();
         }

@@ -775,6 +775,13 @@ class ResponseService
         if (preg_match('/^[0-9a-f]{32}$/D', $manual->token) !== 1) {
             throw new NewsException('Cette fenêtre n\'est plus valable : rechargez la page.');
         }
+        // Before the answers are judged: the form may have changed since the
+        // response whose acknowledgement was lost. record() looks again,
+        // under the lock, for two requests at once.
+        $recorded = $this->responseRepository->findByManualToken($form->id, $manual->token);
+        if ($recorded !== null) {
+            return new ManualResponseResult($recorded, false);
+        }
         if ($form->access === NewsForm::ACCESS_IDENTIFIED && $userAccountId === null) {
             throw new NewsException('Choisissez le compte du répondant.');
         }
@@ -973,6 +980,19 @@ class ResponseService
                 $this->fieldRepository?->addUsedCapacity(
                     $field->id,
                     self::numericAnswer($field, $normalizedAnswers[$field->id] ?? null)
+                );
+            }
+
+            // With the response or not at all: a retry finds the response
+            // and would never write the line that says who added it.
+            if ($manual !== null) {
+                $this->journalService?->log(
+                    'news',
+                    'form_response_added_manually',
+                    'info',
+                    "Réponse ajoutée à la main pour l'article « {$article->title} »",
+                    ['article_id' => $article->id, 'form_id' => $form->id, 'response_id' => $responseId],
+                    $manual->actorUserAccountId
                 );
             }
 

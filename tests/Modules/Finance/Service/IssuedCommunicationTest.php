@@ -373,6 +373,23 @@ final class IssuedCommunicationTest extends TestCase
         $this->assertSame(2500, $settlement->amountOverpaidCents);
     }
 
+    /** Paid twice on the old site: the second transfer is not lost from sight. */
+    public function testAnOldTransferTickedWithNothingLeftToPayIsStillATropPercu(): void
+    {
+        $first = $this->movement($this->accountId, 25.0, 'x', null, null, self::COMMUNICATION, '2024-03-01');
+        $second = $this->movement($this->accountId, 40.0, 'x', null, null, self::COMMUNICATION, '2024-04-01');
+
+        [, $id] = $this->choose([$first, $second]);
+
+        $this->assertSame([[$first, 2499, 'manual'], [$second, 1, 'manual']], $this->allocationsOf($id));
+        $receivable = $this->receivables->findById($id);
+        $this->assertNotNull($receivable);
+        $settlement = FinanceTestHelper::allocationService($this->pdo, $this->encryption, $this->receivables)
+            ->settlementsFor([$receivable])[$id];
+        $this->assertSame(2500, $settlement->amountAllocatedCents);
+        $this->assertSame(4000, $settlement->amountOverpaidCents);
+    }
+
     public function testAPartialPaymentLeavesTheRestDue(): void
     {
         $paid = $this->movement($this->accountId, 10.0, 'x', null, null, self::COMMUNICATION, '2024-03-01');

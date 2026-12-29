@@ -340,11 +340,14 @@ class UserAccountRepository
      */
     public function searchActive(string $query, int $limit): array
     {
-        $needle = TextNormalizerService::fold(trim($query));
-        $stmt = $this->pdo->query('SELECT * FROM user_accounts WHERE is_active = 1');
-        if ($needle === '' || $stmt === false) {
+        // placeKey(), not fold(): fold() keeps a-z only, and a name written
+        // in another alphabet would never be found.
+        $needle = TextNormalizerService::placeKey($query);
+        if ($needle === '') {
             return [];
         }
+        $stmt = $this->pdo->prepare('SELECT * FROM user_accounts WHERE is_active = 1');
+        $stmt->execute();
 
         $found = [];
         while (($row = $stmt->fetch(\PDO::FETCH_ASSOC)) !== false) {
@@ -353,12 +356,12 @@ class UserAccountRepository
                 $this->encryption->decrypt($row['email_encrypted'], 'user_accounts.email')
             );
             $name = $account->firstName . ' ' . $account->lastName . ' ' . $account->firstName;
-            if (str_contains(TextNormalizerService::fold($name . ' ' . $account->email), $needle)) {
+            if (str_contains(TextNormalizerService::placeKey($name . ' ' . $account->email), $needle)) {
                 $found[] = $account;
             }
         }
         $order = static fn (UserAccount $account): array => [
-            TextNormalizerService::fold($account->lastName . ' ' . $account->firstName),
+            TextNormalizerService::placeKey($account->lastName . ' ' . $account->firstName),
             $account->email,
         ];
         usort($found, static fn (UserAccount $a, UserAccount $b): int => $order($a) <=> $order($b));

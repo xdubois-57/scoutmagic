@@ -247,6 +247,17 @@ describe('search-picker', () => {
         });
     });
 
+    it('stops listening to the page once it has been taken out of it', () => {
+        const removed = vi.spyOn(document, 'removeEventListener');
+        document.querySelectorAll('[data-search-picker]').forEach((picker) => picker.remove());
+        document.body.click();
+        const calls = removed.mock.calls.filter(([type]) => type === 'click').length;
+        expect(calls).toBeGreaterThan(0);
+        document.body.click();
+        expect(removed.mock.calls.filter(([type]) => type === 'click')).toHaveLength(calls);
+        removed.mockRestore();
+    });
+
     describe('single choice', () => {
         beforeEach(async () => {
             buildPicker();
