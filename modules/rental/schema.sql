@@ -887,10 +887,16 @@ CREATE TABLE IF NOT EXISTS rental_booking_sent_emails (
     -- Comma-separated ids of rental_documents, empty when none.
     document_ids VARCHAR(255) NOT NULL DEFAULT '',
     message_id VARCHAR(255) NOT NULL,
-    -- 'sent', 'failed', or 'sending' while one « Renvoyer » retries it.
+    -- 'sent', 'failed', 'sending' while it is being sent (or one « Renvoyer »
+    -- retries it), or 'pending' while the site's outgoing queue holds it
+    -- (issue #2188): it then becomes 'sent' or 'failed' on its own.
     status VARCHAR(10) NOT NULL,
-    -- The last attempt: « Renvoyer » writes it again.
+    -- The last attempt: « Renvoyer » writes it again, and so does the
+    -- queue with the date a pending e-mail really left.
     sent_at DATETIME NOT NULL,
+    -- Why the outgoing queue gave up on it (a DeferredMailAbandonment
+    -- value: 'expired', 'suppressed'…), NULL otherwise (issue #2188).
+    undelivered_reason VARCHAR(16) NULL,
     -- When the e-mail entered this log, never written again: what the hourly
     -- ceiling of « Régénérer le lien de suivi » counts (#2037). NULL for a row
     -- older than the column.

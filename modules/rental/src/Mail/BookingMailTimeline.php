@@ -204,7 +204,7 @@ final class BookingMailTimeline
             [
                 'automatic' => true,
                 'subject' => self::subjectOf($email->subject),
-                'undelivered' => $email->failed() || $email->beingResent(),
+                'undelivered' => $email->failed() || $email->beingResent() || $email->isPending(),
                 'withheld' => $withheld,
             ]
         );
@@ -293,7 +293,7 @@ final class BookingMailTimeline
      */
     private static function sentVisibleByRule(SentEmail $email): bool
     {
-        return $email->isWritten() || (!$email->failed() && !$email->beingResent());
+        return $email->isWritten() || (!$email->failed() && !$email->beingResent() && !$email->isPending());
     }
 
     private static function receivedVisible(InboundMessage $message, ThreadSources $sources): bool

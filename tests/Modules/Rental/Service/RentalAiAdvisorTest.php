@@ -152,11 +152,15 @@ class RentalAiAdvisorTest extends TestCase
             $this->entry('received', 'Écrit sur la page de suivi', fromRenter: true, channel: 'page'),
             $this->entry('sent', 'Merci'),
             $this->entry('sent', 'Jamais parti', sent: $this->sentEmail(SentEmail::STATUS_FAILED)),
+            $this->entry('sent', 'Pas encore parti', sent: $this->sentEmail(SentEmail::STATUS_PENDING)),
+            $this->entry('sent', 'En route', sent: $this->sentEmail(SentEmail::STATUS_SENDING)),
         ]);
 
         $this->assertSame('Résumé.', $advisor->threadSummary($booking));
         $this->assertStringContainsString('Écrit sur la page de suivi', $this->requests[0]->prompt);
         $this->assertStringNotContainsString('Jamais parti', $this->requests[0]->prompt);
+        $this->assertStringNotContainsString('Pas encore parti', $this->requests[0]->prompt, 'still in the queue (#2188)');
+        $this->assertStringNotContainsString('En route', $this->requests[0]->prompt, 'still on its way');
     }
 
     public function testThreeMessagesThatLeftAreNotWorthASummary(): void

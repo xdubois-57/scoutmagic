@@ -253,6 +253,14 @@ function scoutmagicBootstrapScheduler(
         'mass_mail',
         static fn (): object => new \Modules\MassMail\Task\DeferredDeliveryListener()
     );
+    // The renter's e-mails of a booking (issue #2188): each is sent under
+    // its row of the booking's mail log, and hears here what the queue did
+    // with it — sent, or abandoned and its managers told.
+    $capabilities->registerPerModule(
+        \Core\Module\DeferredMailOutcomeListener::class,
+        'rental',
+        static fn (): object => new \Modules\Rental\Mail\DeferredSentEmailListener()
+    );
 
     // The inbound-mail capability (InboundMailInterface) is registered
     // further down, after its consumer graph: it carries that graph, and

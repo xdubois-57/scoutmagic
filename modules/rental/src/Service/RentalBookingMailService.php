@@ -11,6 +11,7 @@ namespace Modules\Rental\Service;
 use Core\Config\SettingService;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
+use Core\Mail\SendTracking;
 use Core\Mail\Template\EmailTemplateRenderer;
 use Core\Mail\Template\RenderedEmail;
 use Core\Service\DateInput;
@@ -19,6 +20,7 @@ use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Booking\RenterDecision;
 use Modules\Rental\Booking\RenterNextStep;
 use Modules\Rental\Booking\TrackingPage;
+use Modules\Rental\Mail\DeferredSentEmailListener;
 use Modules\Rental\Mail\ReplyCall;
 use Modules\Rental\Mail\ResendRelevance;
 use Modules\Rental\Mail\SentEmail;
@@ -90,9 +92,18 @@ class RentalBookingMailService
     }
 
     /**
-     * The one write point of every e-mail to the renter (#720): send it,
-     * then record it in the booking's log — sent, or failed and re-thrown
-     * so each caller keeps the answer it always gave.
+     * The one write point of every e-mail to the renter (#720): record it in
+     * the booking's log, send it, then say how it ended — sent, kept by the
+     * outgoing queue, or failed and re-thrown so each caller keeps the
+     * answer it always gave.
+     *
+     * **The row comes first** (issue #2188): the e-mail is sent under its
+     * row's origin (`DeferredSentEmailListener::originFor()`), so an e-mail
+     * no provider took reads « En attente » and the queue's outcome lands on
+     * that same row later — `sent` with the real date, or `failed`. A row
+     * that cannot be written does not hold the e-mail back: it goes without
+     * an origin, as it did before, and an abandonment of it then reaches the
+     * superadmin's « E-mails jamais partis » alert instead.
      *
      * **The tracking link is masked before it is stored**: it is a
      * credential to the renter's page, and a copy of it sitting in the log
@@ -115,6 +126,10 @@ class RentalBookingMailService
         ?int $retrying = null,
         ?WrittenBy $writtenBy = null
     ): void {
+        $row = $retrying
+            ?? $this->reserve($booking, $kind, $email, $attachments, $messageId, $trackingToken, $writtenBy);
+        $tracking = $row === null ? null : new SendTracking(DeferredSentEmailListener::originFor($row, $messageId));
+
         try {
             $this->mailService->send(
                 $booking->renterEmail,
@@ -125,7 +140,8 @@ class RentalBookingMailService
                 array_map(static fn(array $a): array => ['path' => $a['path'], 'name' => $a['name']], $attachments),
                 null,
                 null,
-                ['Message-ID' => $messageId]
+                ['Message-ID' => $messageId],
+                tracking: $tracking
             );
         } catch (\Throwable $e) {
             $this->record(
@@ -136,7 +152,7 @@ class RentalBookingMailService
                 $messageId,
                 $trackingToken,
                 SentEmail::STATUS_FAILED,
-                $retrying,
+                $row,
                 $writtenBy
             );
 
@@ -150,10 +166,61 @@ class RentalBookingMailService
             $attachments,
             $messageId,
             $trackingToken,
-            SentEmail::STATUS_SENT,
-            $retrying,
+            $tracking?->wasDeferred() === true ? SentEmail::STATUS_PENDING : SentEmail::STATUS_SENT,
+            $row,
             $writtenBy
         );
+    }
+
+    /**
+     * The log row of an e-mail about to be sent (issue #2188), as being
+     * sent — or null when there is no log or it cannot be written, which
+     * is journaled and never stops the e-mail.
+     *
+     * @param list<array{path: string, name: string, document_id?: int|null}> $attachments
+     */
+    private function reserve(
+        RentalBooking $booking,
+        string $kind,
+        RenderedEmail $email,
+        array $attachments,
+        string $messageId,
+        ?string $trackingToken,
+        ?WrittenBy $writtenBy
+    ): ?int {
+        if ($this->sentEmails === null) {
+            return null;
+        }
+
+        try {
+            return $this->sentEmails->record(
+                $booking->id,
+                $kind,
+                $booking->renterEmail,
+                $email->subject,
+                $this->masked($booking, $email->bodyText, $trackingToken, false),
+                $this->masked($booking, $email->bodyHtml, $trackingToken, true),
+                self::documentIdsOf($attachments),
+                $messageId,
+                SentEmail::STATUS_SENDING,
+                new \DateTimeImmutable(),
+                $writtenBy
+            );
+        } catch (\Throwable) {
+            try {
+                $this->journal->log(
+                    'rental',
+                    'rental_sent_email_not_recorded',
+                    'warning',
+                    "Un e-mail envoyé pour " . $booking->reference . " n'a pas pu être inscrit dans son courrier.",
+                    ['booking_id' => $booking->id, 'kind' => $kind]
+                );
+            } catch (\Throwable) {
+                // The e-mail goes all the same.
+            }
+
+            return null;
+        }
     }
 
     /**
@@ -355,6 +422,10 @@ class RentalBookingMailService
             throw new RentalException("Cet e-mail n'appartient pas à cette réservation.");
         }
 
+        // Still in the outgoing queue (#2188): a second copy would follow it.
+        if ($sent->isPending()) {
+            throw new RentalException(SentEmail::PENDING_RESEND_REFUSAL);
+        }
         // Only what did not go out: an e-mail the renter already received
         // is not sent twice by a crafted request, whatever the page offers.
         if (!$sent->failed()) {
@@ -409,7 +480,12 @@ class RentalBookingMailService
         // Claimed before it goes, by a conditional write: of two clicks —
         // a double click, two managers at once — one sends and the other
         // is told, rather than the renter receiving the e-mail twice.
-        if ($this->sentEmails !== null && !$this->sentEmails->claimForRetry($sent->id, new \DateTimeImmutable())) {
+        // The claim also gives the row this attempt's Message-ID (#2188).
+        $messageId = $this->messageIdFor($booking);
+        if (
+            $this->sentEmails !== null
+            && !$this->sentEmails->claimForRetry($sent->id, new \DateTimeImmutable(), $messageId)
+        ) {
             throw new RentalException("Cet e-mail est déjà en train d'être renvoyé.");
         }
 
@@ -418,7 +494,7 @@ class RentalBookingMailService
             $sent->kind,
             $email,
             $attachments,
-            $this->messageIdFor($booking),
+            $messageId,
             $trackingToken,
             $sent->id
         );
