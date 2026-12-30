@@ -18,7 +18,8 @@
   value is 'normal' and nothing is coloured at all.
 
   A list of people to contact is only useful if it can be acted on: every
-  name links to that person's fiche, every address is a `mailto:`, every
+  name links to that person's administration page (never the family page,
+  closed to whoever is not linked to them — issue #2207), every address is a `mailto:`, every
   number opens a call, a text or a message (phone()), and one button turns the list into a mail-merge draft
   (#727) — a draft, never a sending: the visitor lands on the composer.
   The draft is built server-side from the list's id, so what it holds is
@@ -61,7 +62,7 @@
                            Value\PersonLine::$totem for why it is not the
                            site's usual `totem ?? first_name`. #}
                         <div class="fw-semibold">
-                            <a href="/members/{{ line.memberYearId }}">{{ line.fullName }}</a>
+                            <a href="/admin/members/{{ line.memberYearId }}">{{ line.fullName }}</a>
                         </div>
                         {% if line.totem %}
                             <div class="small text-body-secondary">{{ line.totem }}</div>

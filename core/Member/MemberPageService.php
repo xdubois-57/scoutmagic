@@ -83,24 +83,17 @@ class MemberPageService
         MemberProfile $profile,
         int $scoutYearId,
         bool $isSelf,
-        bool $isChiefOrAbove,
         Role $viewerRole,
         bool $isOwnAddress = true
     ): array
     {
-        // §3-§8 personal-data blocks: visible to the member themselves or
-        // to a chief/admin (same rule the page already applies to
-        // contact/address info) — except member_documents (§5), which is
-        // deliberately self-only, no staff bypass (see
-        // Core\File\FileAccessGuard's own no-bypass rule for owner-scoped
-        // files, which is what actually enforces the download boundary;
-        // this flag only controls whether the list itself is shown).
-        $showPersonal = $isSelf || $isChiefOrAbove;
+        // Every personal block below follows $isSelf alone: this page is the
+        // family's, no role has a view of it (issue #2207), and the staff
+        // have their own (AdminMemberPageService).
 
         $section = $this->resolveOwnSection($profile);
 
-        // "Adresses email" — self-service only (no chief/admin UI in this
-        // iteration), same self-only rule as member_documents.
+        // "Adresses email" — self-service only, no chief/admin UI.
         // $resendCooldownMinutes is a display-only aid (keyed by
         // MemberEmail::$id) — the template disables "Renvoyer" and shows
         // the wait time for a still-cooling-down pending row; the real
@@ -116,7 +109,7 @@ class MemberPageService
         // current address is managed instead ($formerDeskAddress). The
         // matching actions (id 0) are refused by Core\Http\Controller\
         // MemberEmailAddressController::deskEmailFor().
-        $formerDeskAddress = $isSelf ? $this->formerDeskAddress($profile) : null;
+        $formerDeskAddress = $isSelf ? $this->formerDeskAddress($profile, $isOwnAddress) : null;
         $memberEmails = $isSelf
             ? $this->memberEmailService->listForMember(
                 $profile->memberId,
@@ -152,7 +145,7 @@ class MemberPageService
         return [
             'branch_card' => $section !== null ? $this->buildBranchCard($section) : null,
             'section_info' => $section !== null ? $this->buildSectionInfo($profile, $section, $scoutYearId) : null,
-            'recent_mass_mail_emails' => $showPersonal ? $this->getRecentMassMailEmails($profile) : [],
+            'recent_mass_mail_emails' => $isSelf ? $this->getRecentMassMailEmails($profile) : [],
             'member_documents' => $isSelf
                 ? $this->memberDocumentService->listForMemberPage(
                     $profile->memberId,
@@ -161,10 +154,8 @@ class MemberPageService
                 : [],
             // §7bis — "Documents de section": every past/present section the
             // member was active in that has staff-uploaded documents, most
-            // recent year first. Not self-only, unlike member_documents
-            // above — these are staff-shared content, not private uploads,
-            // so a chief/admin viewing the page sees the same thing.
-            'member_section_documents' => $showPersonal
+            // recent year first.
+            'member_section_documents' => $isSelf
                 ? $this->sectionDocumentService->listForMemberPage($profile->memberId)
                 : [],
             'member_emails' => $memberEmails,
@@ -173,8 +164,7 @@ class MemberPageService
             'member_email_group_mail_unsubscribed' => $groupMailUnsubscribed,
             'member_email_former_desk' => $formerDeskAddress,
             'gallery_albums' => $this->getGalleryAlbums($profile, $viewerRole),
-            // Self only — never $showPersonal, which admits a chief. §44.1
-            // of the functional specification makes that an interdiction
+            // Self only: §44.1 of the functional specification makes that an interdiction
             // rather than a preference.
             'official_documents' => $isSelf
                 // $isOwnAddress is false for a temporary member, who is
@@ -193,18 +183,13 @@ class MemberPageService
             'gallery_enabled' => $this->galleryAlbumProvider !== null,
             // §6bis — the member's own training path (leadership module).
             // Resolved only for the member themselves, here and not merely
-            // in the template: $showPersonal would have handed a chief the
-            // data and left the hiding to a Twig condition, and a block
+            // in the template: a block
             // that is never built cannot leak through a later template
             // edit. Same posture as member_documents above.
             // What this member still owes — the amount, the
-            // communication and the QR to pay it with. Under
-            // $showPersonal rather than $isSelf: a treasurer looking at
-            // the page is exactly who gets asked "où en est-elle ?" at
-            // the section's door, and the same block answers it. Who may
-            // be on this page at all was decided by
-            // Core\Http\Controller\MemberController::show().
-            'open_payments' => $showPersonal
+            // communication and the QR to pay it with. The staff read the
+            // same state on the administration page and in Finance.
+            'open_payments' => $isSelf
                 ? ($this->hooks?->getOptional(MemberPaymentProvider::class)?->getOpenPayments($profile->memberId) ?? [])
                 : [],
             'formation_path' => $isSelf
@@ -221,11 +206,13 @@ class MemberPageService
      * the record is the latest, or the address never changed — and the
      * card is then exactly what it always was. Otherwise the address this
      * record printed (null when it printed none) and the record that holds
-     * the current one, for the card's « fiche actuelle » link.
+     * the current one, for the card's « fiche actuelle » link — without that
+     * record for a temporary member, whose access stops at the one record
+     * they were added on: the link would only answer a refusal.
      *
      * @return array{email: ?string, current_member_year_id: ?int}|null
      */
-    private function formerDeskAddress(MemberProfile $profile): ?array
+    private function formerDeskAddress(MemberProfile $profile, bool $isOwnAddress): ?array
     {
         if (MemberService::isSameDeskAddress(
             $profile->email,
@@ -234,7 +221,9 @@ class MemberPageService
             return null;
         }
 
-        $currentMemberYearId = $this->memberService->currentMemberYearIdOf($profile->memberId);
+        $currentMemberYearId = $isOwnAddress
+            ? $this->memberService->currentMemberYearIdOf($profile->memberId)
+            : null;
 
         return [
             'email' => $profile->email !== null && trim($profile->email) !== '' ? $profile->email : null,

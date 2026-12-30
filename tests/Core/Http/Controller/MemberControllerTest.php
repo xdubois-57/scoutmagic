@@ -124,7 +124,6 @@ class MemberControllerTest extends TestCase
         $profile = $this->makeProfile(['totem' => 'Baloo']);
 
         $memberService = $this->createStub(MemberService::class);
-        $memberService->method('canAccess')->willReturn(true);
         $memberService->method('canOpenFamilyPage')->willReturn(true);
         $memberService->method('getMemberProfile')->willReturn($profile);
 
@@ -132,26 +131,6 @@ class MemberControllerTest extends TestCase
 
         $request = new Request('GET', '/members/1', [], [], [], []);
         $response = $controller->show($request, ['id' => '1']);
-
-        $this->assertSame(200, $response->getStatusCode());
-    }
-
-    public function testShowPageRendersForChiefViewingAnyMember(): void
-    {
-        // Set up as chief
-        \Core\Security\AuthSession::login(1, 'chief@example.com', 'chief');
-
-        $profile = $this->makeProfile(['totem' => 'Mowgli']);
-
-        $memberService = $this->createStub(MemberService::class);
-        $memberService->method('canAccess')->willReturn(true);
-        $memberService->method('canOpenFamilyPage')->willReturn(true);
-        $memberService->method('getMemberProfile')->willReturn($profile);
-
-        $controller = $this->newController($this->createStub(Environment::class), $memberService);
-
-        $request = new Request('GET', '/members/2', [], [], [], []);
-        $response = $controller->show($request, ['id' => '2']);
 
         $this->assertSame(200, $response->getStatusCode());
     }
@@ -166,7 +145,6 @@ class MemberControllerTest extends TestCase
     {
         // Mock member service to deny access
         $memberService = $this->createStub(MemberService::class);
-        $memberService->method('canAccess')->willReturn(false);
         $memberService->method('canOpenFamilyPage')->willReturn(false);
 
         $twig = $this->createMock(Environment::class);
@@ -191,27 +169,31 @@ class MemberControllerTest extends TestCase
     }
 
     /**
-     * Issue #1266: a chief who is not of the family is refused like a parent
-     * looking at another family's child — the guard is the family-page rule,
-     * not canAccess(), which still opens every page to a chief for the other
-     * surfaces. Same 403, so nothing says whether the member exists.
+     * Issue #2207: no role opens another family's page, an admin's or a
+     * superadmin's included. Nothing of the member is read, and the page
+     * refuses in the same words whether the member exists or not.
      */
-    public function testShowPageReturns403ForAChiefOutsideTheFamily(): void
+    #[\PHPUnit\Framework\Attributes\DataProvider('staffRoles')]
+    public function testShowPageReturns403ForAnyRoleOutsideTheFamily(string $role): void
     {
-        \Core\Security\AuthSession::login(1, 'chief@example.com', 'chief');
+        AuthSession::login(1, 'staff@example.com', $role);
 
         $memberService = $this->createMock(MemberService::class);
         $memberService->method('canAccess')->willReturn(true);
         $memberService->expects($this->once())
             ->method('canOpenFamilyPage')
-            ->with('chief@example.com', 2, 'chief')
+            ->with('staff@example.com', 2)
             ->willReturn(false);
         $memberService->expects($this->never())->method('getMemberProfile');
 
         $twig = $this->createMock(Environment::class);
         $twig->expects($this->once())
             ->method('render')
-            ->with('errors/403.html.twig', $this->anything())
+            ->with(
+                'errors/403.html.twig',
+                $this->callback(static fn (array $context): bool => $context['message']
+                    === "Cette fiche n'est consultable que par la famille de la personne concernée.")
+            )
             ->willReturn('<h1>Accès refusé</h1>');
 
         $controller = $this->newController($twig, $memberService);
@@ -220,27 +202,20 @@ class MemberControllerTest extends TestCase
         $this->assertSame(403, $response->getStatusCode());
     }
 
-    public function testShowPageAsksTheFamilyPageRuleWithTheRealRole(): void
+    /** @return array<string, array{string}> */
+    public static function staffRoles(): array
     {
-        \Core\Security\AuthSession::login(1, 'admin@example.com', 'admin');
-
-        $memberService = $this->createMock(MemberService::class);
-        $memberService->expects($this->once())
-            ->method('canOpenFamilyPage')
-            ->with('admin@example.com', 2, 'admin')
-            ->willReturn(true);
-        $memberService->method('getMemberProfile')->willReturn($this->makeProfile());
-
-        $controller = $this->newController($this->createStub(Environment::class), $memberService);
-        $response = $controller->show(new Request('GET', '/members/2', [], [], [], []), ['id' => '2']);
-
-        $this->assertSame(200, $response->getStatusCode());
+        return [
+            'intendant' => ['intendant'],
+            'chief' => ['chief'],
+            'admin' => ['admin'],
+            'superadmin' => ['superadmin'],
+        ];
     }
 
     public function testShowPageReturns404ForNonExistentMemberYear(): void
     {
         $memberService = $this->createStub(MemberService::class);
-        $memberService->method('canAccess')->willReturn(true);
         $memberService->method('canOpenFamilyPage')->willReturn(true);
         $memberService->method('getMemberProfile')
             ->willThrowException(new MemberNotFoundException());
@@ -254,98 +229,11 @@ class MemberControllerTest extends TestCase
         $this->assertSame('Member not found', $response->getBody());
     }
 
-    public function testContactInfoIsVisibleToSelf(): void
-    {
-        $profile = $this->makeProfile(['totem' => 'Baloo']);
-
-        $memberService = $this->createStub(MemberService::class);
-        $memberService->method('canAccess')->willReturn(true);
-        $memberService->method('canOpenFamilyPage')->willReturn(true);
-        $memberService->method('getMemberProfile')->willReturn($profile);
-
-        $twig = $this->createMock(Environment::class);
-        $twig->expects($this->once())
-            ->method('render')
-            ->with(
-                'members/show.html.twig',
-                $this->callback(function (array $context) {
-                    return $context['show_contact'] === true;
-                })
-            )
-            ->willReturn('<html></html>');
-
-        $controller = $this->newController($twig, $memberService);
-
-        $request = new Request('GET', '/members/1', [], [], [], []);
-        $response = $controller->show($request, ['id' => '1']);
-
-        $this->assertSame(200, $response->getStatusCode());
-    }
-
-    public function testContactInfoIsVisibleToChief(): void
-    {
-        // Set up as chief
-        \Core\Security\AuthSession::login(1, 'chief@example.com', 'chief');
-
-        $profile = $this->makeProfile(['totem' => 'Mowgli']);
-
-        $memberService = $this->createStub(MemberService::class);
-        $memberService->method('canAccess')->willReturn(true);
-        $memberService->method('canOpenFamilyPage')->willReturn(true);
-        $memberService->method('getMemberProfile')->willReturn($profile);
-
-        $twig = $this->createMock(Environment::class);
-        $twig->expects($this->once())
-            ->method('render')
-            ->with(
-                'members/show.html.twig',
-                $this->callback(function (array $context) {
-                    return $context['show_contact'] === true;
-                })
-            )
-            ->willReturn('<html></html>');
-
-        $controller = $this->newController($twig, $memberService);
-
-        $request = new Request('GET', '/members/2', [], [], [], []);
-        $response = $controller->show($request, ['id' => '2']);
-
-        $this->assertSame(200, $response->getStatusCode());
-    }
-
-    public function testAddressesAreHiddenFromIdentifiedUsersViewingViaAnotherRoute(): void
-    {
-        // Mock canAccess to return true for the email match but not for chief role
-        $memberService = $this->createStub(MemberService::class);
-        $memberService->method('canAccess')->willReturn(true);
-        $memberService->method('canOpenFamilyPage')->willReturn(true);
-        $memberService->method('getMemberProfile')->willReturn($this->makeProfile());
-
-        $twig = $this->createMock(Environment::class);
-        $twig->expects($this->once())
-            ->method('render')
-            ->with(
-                'members/show.html.twig',
-                $this->callback(function (array $context) {
-                    return $context['show_addresses'] === true; // Self access allows addresses
-                })
-            )
-            ->willReturn('<html></html>');
-
-        $controller = $this->newController($twig, $memberService);
-
-        $request = new Request('GET', '/members/1', [], [], [], []);
-        $response = $controller->show($request, ['id' => '1']);
-
-        $this->assertSame(200, $response->getStatusCode());
-    }
-
     public function testBreadcrumbCurrentIsMemberDisplayNameWithTotem(): void
     {
         $profile = $this->makeProfile(['totem' => 'Baloo']);
 
         $memberService = $this->createStub(MemberService::class);
-        $memberService->method('canAccess')->willReturn(true);
         $memberService->method('canOpenFamilyPage')->willReturn(true);
         $memberService->method('getMemberProfile')->willReturn($profile);
 
@@ -373,7 +261,6 @@ class MemberControllerTest extends TestCase
         $profile = $this->makeProfile(['firstName' => 'Jean', 'totem' => null]);
 
         $memberService = $this->createStub(MemberService::class);
-        $memberService->method('canAccess')->willReturn(true);
         $memberService->method('canOpenFamilyPage')->willReturn(true);
         $memberService->method('getMemberProfile')->willReturn($profile);
 
@@ -401,7 +288,6 @@ class MemberControllerTest extends TestCase
         $profile = $this->makeProfile(['firstName' => 'John']);
 
         $memberService = $this->createStub(MemberService::class);
-        $memberService->method('canAccess')->willReturn(true);
         $memberService->method('canOpenFamilyPage')->willReturn(true);
         $memberService->method('getMemberProfile')->willReturn($profile);
 

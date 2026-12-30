@@ -267,6 +267,66 @@ class AudienceImportServiceTest extends TestCase
         );
     }
 
+    /**
+     * Issue #2189: an unformatted number arrives as French Excel shows it,
+     * a formatted one and a text exactly as before.
+     */
+    public function testNumbersArriveAsExcelShowsThem(): void
+    {
+        $this->createMember('456789');
+        $header = [
+            'Tiers', 'A', 'B', 'C', 'D', 'Formule', 'Prix', 'Part', 'Jour', 'Texte', 'Zero', 'Grand', 'Petit', 'Long',
+        ];
+        // Excel stores all seventeen digits of a float (« 80.099999999999994 »);
+        // PHP writes the short form unless told otherwise, which would hide the defect.
+        $precision = ini_set('serialize_precision', '17');
+        $written = ini_set('precision', '17');
+        $path = $this->writeXlsx([$header], 'Feuille1', static function (Spreadsheet $spreadsheet): void {
+            $sheet = $spreadsheet->getActiveSheet();
+            foreach ([456789, 80.1, 145.55, 1250.6, 1234567.891] as $index => $number) {
+                $sheet->setCellValueExplicit([$index + 1, 2], $number, DataType::TYPE_NUMERIC);
+            }
+            $sheet->setCellValue('F2', '=B2+C2');
+            $sheet->setCellValueExplicit('G2', 19.99, DataType::TYPE_NUMERIC);
+            $sheet->getStyle('G2')->getNumberFormat()->setFormatCode('#,##0.00 €');
+            $sheet->setCellValueExplicit('H2', 0.21, DataType::TYPE_NUMERIC);
+            $sheet->getStyle('H2')->getNumberFormat()->setFormatCode('0%');
+            $sheet->setCellValueExplicit('I2', 46023, DataType::TYPE_NUMERIC);
+            $sheet->getStyle('I2')->getNumberFormat()->setFormatCode('dd/mm/yyyy');
+            $sheet->setCellValueExplicit('J2', '80.10', DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit('K2', 0, DataType::TYPE_NUMERIC);
+            $sheet->setCellValueExplicit('L2', 1.0E+20, DataType::TYPE_NUMERIC);
+            $sheet->setCellValueExplicit('M2', -0.0000005, DataType::TYPE_NUMERIC);
+            // Not a power of ten: its float has a binary tail past fifteen digits.
+            $sheet->setCellValueExplicit('N2', 1.23456789012345E+20, DataType::TYPE_NUMERIC);
+        });
+        ini_set('serialize_precision', (string) $precision);
+        ini_set('precision', (string) $written);
+
+        $result = $this->service->import($path, 'f.xlsx', null, null);
+
+        $data = $this->audienceRepository->findRowsByAudience($result->audience->id)[0]->data;
+        $this->assertSame(
+            [
+                'Tiers' => '456789',
+                'A' => '80,1',
+                'B' => '145,55',
+                'C' => '1250,6',
+                'D' => '1234567,891',
+                'Formule' => '225,65',
+                'Prix' => '19.99 €',
+                'Part' => '21%',
+                'Jour' => '01/01/2026',
+                'Texte' => '80.10',
+                'Zero' => '0',
+                'Grand' => '100000000000000000000',
+                'Petit' => '-0,0000005',
+                'Long' => '123456789012345000000',
+            ],
+            $data
+        );
+    }
+
     public function testRowDataIsStoredEncrypted(): void
     {
         $this->createMember('456789');

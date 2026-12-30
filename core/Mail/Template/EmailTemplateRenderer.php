@@ -402,16 +402,23 @@ class EmailTemplateRenderer
      * `<a href="…">Libellé</a>` as « Libellé : … », so the address
      * survives `strip_tags()`. A link whose label already IS the address
      * is left as the address alone rather than written twice.
+     *
+     * What is returned stays entity-encoded: {@see toPlainText()} decodes
+     * the whole text once, after the tags are gone. Decoding here too
+     * rewrote an address — « &amp;copy; » ended up as « © ». Only the
+     * comparison reads the two decoded.
      */
     private static function linksAsText(string $html): string
     {
         return preg_replace_callback(
             '#<a\b[^>]*\shref=(["\'])(.*?)\1[^>]*>(.*?)</a>#is',
             static function (array $match): string {
-                $url = trim(html_entity_decode($match[2], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+                $url = trim($match[2]);
                 $label = trim(strip_tags($match[3]));
+                $decode = static fn (string $text): string
+                    => html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
-                if ($url === '' || $label === '' || $label === $url) {
+                if ($url === '' || $label === '' || $decode($label) === $decode($url)) {
                     return $url !== '' ? $url : $label;
                 }
 
