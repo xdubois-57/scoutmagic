@@ -48,7 +48,9 @@ class RentalMilestoneMarkService
 
     /**
      * Ticks or unticks one step, and says so in the history. Returns
-     * whether anything changed: pressing twice is not a second fact.
+     * whether anything changed: pressing twice is not a second fact. A
+     * payment step's tick keeps the money it stands for, and unticking it
+     * takes that money away again (issue #2216).
      *
      * @throws RentalException for a step that is never ticked by hand
      */
@@ -58,7 +60,8 @@ class RentalMilestoneMarkService
         string $label,
         bool $done,
         ?int $actorMemberId,
-        \DateTimeImmutable $at
+        \DateTimeImmutable $at,
+        ?int $amountCents = null
     ): bool {
         // Which step may be ticked is the journey's call, made by the
         // caller on the booking as its page shows it (#708, IT-14); what
@@ -76,7 +79,7 @@ class RentalMilestoneMarkService
         }
 
         $changed = $done
-            ? $this->repository->mark($booking->id, $milestoneKey, $actorMemberId, $at)
+            ? $this->repository->mark($booking->id, $milestoneKey, $actorMemberId, $at, $amountCents)
             : $this->repository->unmark($booking->id, $milestoneKey);
 
         if (!$done) {

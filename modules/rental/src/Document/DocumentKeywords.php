@@ -110,7 +110,9 @@ final class DocumentKeywords
         'duree_conservation' => 'Combien de temps les données de la location sont conservées',
         // Issue #2140 — the invoice; « — » anywhere else.
         'detail_facture' => 'Facture : le détail des lignes facturées, celles du décompte final une fois validé',
-        'montant_recu' => 'Facture : « Déjà reçu : 150,00 €. » ; rien quand les paiements ne sont pas suivis',
+        'montant_recu' => 'Facture : « Déjà reçu : 150,00 €. », suivi de '
+            . '« Reçu hors virement : 250,00 €. » pour ce qui a été coché à la main ; '
+            . "seul quand les paiements ne sont pas suivis ; rien quand rien n'est reçu",
         'conclusion_facture' => 'Facture : le reste à payer avec le compte, la communication et l\'échéance, '
             . '« rien à payer » ou le montant à vous rembourser',
         // Issue #980 — the supplementary invoice; « — » anywhere else.

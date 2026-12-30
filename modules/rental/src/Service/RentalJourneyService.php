@@ -39,6 +39,13 @@ use Modules\Rental\Repository\RentalModificationRepository;
  */
 class RentalJourneyService
 {
+    /** The payment step each stage of paymentInstructions() asks money for. */
+    private const STAGE_STEPS = [
+        'deposit' => BookingMilestones::DEPOSIT_RECEIVED,
+        'balance' => BookingMilestones::BALANCE_RECEIVED,
+        'security_deposit' => BookingMilestones::SECURITY_DEPOSIT_RECEIVED,
+    ];
+
     public function __construct(
         private RentalBookingRepository $bookings,
         private ?RentalStayService $stay = null,
@@ -181,39 +188,59 @@ class RentalJourneyService
         $booking = $this->bookings->findById($booking->id) ?? $booking;
         $payment = $this->payment($booking, $asset);
 
-        $step = RenterNextStep::of(
-            $booking,
-            BookingJourney::of(
-                $this->milestones($booking, $asset, $now, null, $payment),
-                $booking->status,
-                $this->modificationProgress($booking)
-            ),
-            $now,
-            $payment
+        $journey = BookingJourney::of(
+            $this->milestones($booking, $asset, $now, null, $payment),
+            $booking->status,
+            $this->modificationProgress($booking)
         );
+        $step = RenterNextStep::of($booking, $journey, $now, $payment);
         if (!$step->isPayment) {
             return $step;
         }
         // Never ask for money the invoice says is not owed (issue #2140).
-        $balance = $this->invoiceBalance($booking, $asset, $payment);
+        $instructions = $this->payments?->paymentInstructions(
+            $booking,
+            $this->payments->settingsFor($asset->id),
+            $payment
+        );
+        $balance = $this->invoiceBalance($booking, $asset, $payment, $instructions);
+        if ($balance->hasNothingToPay()) {
+            return RenterNextStep::nothingToPay($balance);
+        }
 
-        return $balance->hasNothingToPay() ? RenterNextStep::nothingToPay($balance) : $step;
+        // The sentence names the step the amount is for (#2216): a deposit
+        // ticked by hand before the price rose has its step done, and the
+        // difference is still asked for as the deposit's.
+        $next = $journey->next()?->key;
+        $stageStep = self::STAGE_STEPS[$instructions['stage'] ?? ''] ?? null;
+        if ($stageStep !== null && $stageStep !== $next && in_array($next, self::STAGE_STEPS, true)) {
+            return RenterNextStep::forStep($stageStep, $booking, $now, $payment);
+        }
+
+        return $step;
     }
+
 
     /**
      * What the booking's invoice concludes on, read now.
      *
      * @param array<string, mixed>|null $payment payment()'s answer, when the caller has it
+     * @param array<string, mixed>|null $instructions paymentInstructions()'s, when the caller has it
      */
-    public function invoiceBalance(RentalBooking $booking, RentalAsset $asset, ?array $payment = null): InvoiceBalance
-    {
+    public function invoiceBalance(
+        RentalBooking $booking,
+        RentalAsset $asset,
+        ?array $payment = null,
+        ?array $instructions = null
+    ): InvoiceBalance {
         $payment ??= $this->payment($booking, $asset);
 
         return InvoiceBalance::of(
             $payment,
             $this->stay?->latestValidatedSettlement($booking->id),
             // The same vetted refund figure as the invoice's (#2018).
-            $this->payments?->paymentInstructions($booking, $this->payments->settingsFor($asset->id), $payment)
+            $instructions
+                ?? $this->payments?->paymentInstructions($booking, $this->payments->settingsFor($asset->id), $payment)
         );
     }
 }

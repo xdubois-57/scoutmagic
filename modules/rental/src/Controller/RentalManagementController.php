@@ -56,6 +56,7 @@ use Modules\Rental\Document\DocumentType;
 use Modules\Rental\Document\StandardTemplates;
 use Modules\Rental\Document\TemplateDiff;
 use Modules\Rental\Payment\DepositMode;
+use Modules\Rental\Payment\HandTickedPayments;
 use Modules\Rental\Payment\PaymentSettings;
 use Modules\Rental\Reminder\ReminderKind;
 use Modules\Rental\Reminder\ReminderSchedule;
@@ -1307,14 +1308,14 @@ class RentalManagementController extends AbstractController
             $key = (string) $request->getBody('milestone_key', '');
             $done = (string) $request->getBody('done', '') === '1';
             $now = new \DateTimeImmutable();
+            $payment = $this->paymentStatus($booking, $asset);
             $milestones = $this->milestonesOf(
                 $booking,
                 $asset,
                 $this->documentService?->forBooking($booking->id),
-                $this->paymentStatus($booking, $asset),
+                $payment,
                 $now
             );
-
             foreach (BookingJourney::of($milestones, $booking->status)->phases() as $phase) {
                 foreach ($phase->milestones as $milestone) {
                     if ($milestone->key !== $key) {
@@ -1331,7 +1332,22 @@ class RentalManagementController extends AbstractController
                     $this->operationsService->atomicallyOnAsset(
                         $asset->id,
                         function () use ($marks, $booking, $asset, $key, $milestone, $done, $now): void {
-                            $marks->set($booking, $key, $milestone->label, $done, $this->actorMemberId(), $now);
+                            // What a payment step still lacked, kept with
+                            // its tick (#2216) — read under the lock, so two
+                            // ticks at once never both count the same money.
+                            $current = $this->bookingRepository->findById($booking->id) ?? $booking;
+                            $amountCents = $done
+                                ? HandTickedPayments::amountWhenTicked($key, $this->paymentStatus($current, $asset))
+                                : null;
+                            $marks->set(
+                                $booking,
+                                $key,
+                                $milestone->label,
+                                $done,
+                                $this->actorMemberId(),
+                                $now,
+                                $amountCents
+                            );
 
                             if ($key !== BookingMilestones::CONTRACT_SENT) {
                                 return;

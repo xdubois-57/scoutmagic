@@ -11,6 +11,7 @@ namespace Modules\Rental\Repository;
 use Core\Database\AdvisoryLock;
 use Core\Security\EncryptionService;
 use Modules\Rental\Payment\DepositMode;
+use Modules\Rental\Payment\HandTickedPayments;
 use Modules\Rental\Payment\PaymentSettings;
 use Modules\Rental\Payment\SecurityDepositStatus;
 
@@ -351,6 +352,32 @@ class RentalPaymentRepository
             (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
             $bookingId,
         ]);
+    }
+
+    /**
+     * The payment steps ticked by hand on a booking, with the amount stored
+     * with each tick — null for a tick from before issue #2216, which then
+     * counts the step's amount as it reads today
+     * (HandTickedPayments::counted()). Read here, beside the booking's
+     * payment columns, so that every reader of statusFor() counts them.
+     *
+     * @return array<string, ?int> milestone key => amount stored
+     */
+    public function handTickedPayments(int $bookingId): array
+    {
+        $keys = HandTickedPayments::KEYS;
+        $stmt = $this->pdo->prepare(
+            'SELECT milestone_key, amount_cents FROM rental_booking_milestone_marks
+             WHERE booking_id = ? AND milestone_key IN (' . implode(', ', array_fill(0, count($keys), '?')) . ')'
+        );
+        $stmt->execute([$bookingId, ...$keys]);
+
+        $ticks = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $ticks[(string) $row['milestone_key']] = $row['amount_cents'] !== null ? (int) $row['amount_cents'] : null;
+        }
+
+        return $ticks;
     }
 
     /**

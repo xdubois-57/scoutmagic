@@ -13,6 +13,7 @@ use Core\Member\MemberAccountResolver;
 use Core\Config\SettingService;
 use Core\Notification\NotificationService;
 use Modules\Rental\Booking\BookingMilestones;
+use Modules\Rental\Payment\HandTickedPayments;
 use Modules\Rental\Reminder\DueReminder;
 use Modules\Rental\Reminder\ReminderKind;
 use Modules\Rental\Reminder\ReminderPlanner;
@@ -484,8 +485,10 @@ class RentalReminderService
     }
 
     /**
-     * The payment status as the reminders read it, with the money steps a
-     * manager ticked by hand counted as settled (#708, IT-14).
+     * The payment status as the reminders read it, with the money a
+     * manager ticked by hand counted as received (#708, IT-14; #2216): the
+     * amount stored with each tick, the same count the renter's page makes.
+     * A step ticked before a price rise is chased again for the difference.
      *
      * @param array<string, mixed> $payment
      * @param array<string, array{marked_at: \DateTimeImmutable, marked_by_member_id: ?int}> $marks
@@ -493,26 +496,16 @@ class RentalReminderService
      */
     private static function withHandTicks(array $payment, array $marks): array
     {
-        $ticked = array_keys($marks);
-        if (in_array(BookingMilestones::DEPOSIT_RECEIVED, $ticked, true)) {
-            $payment['deposit_received'] = true;
-        }
-        if (in_array(BookingMilestones::BALANCE_RECEIVED, $ticked, true)) {
-            $payment['fully_paid'] = true;
-        }
+        // The money ticked by hand counts as the renter's page counts it
+        // (#2216): one rule, HandTickedPayments, for what is still due.
+        $payment = HandTickedPayments::forRenter($payment);
 
-        $security = is_array($payment['security_deposit'] ?? null) ? $payment['security_deposit'] : [];
-        if (in_array(BookingMilestones::SECURITY_DEPOSIT_RECEIVED, $ticked, true)) {
-            $security['received_cents'] = max(
-                (int) ($security['received_cents'] ?? 0),
-                (int) ($security['amount_cents'] ?? 0)
-            );
-        }
         $returned = $marks[BookingMilestones::SECURITY_DEPOSIT_RETURNED] ?? null;
         if ($returned !== null) {
+            $security = is_array($payment['security_deposit'] ?? null) ? $payment['security_deposit'] : [];
             $security['returned_at'] ??= $returned['marked_at']->format('Y-m-d');
+            $payment['security_deposit'] = $security;
         }
-        $payment['security_deposit'] = $security;
 
         return $payment;
     }

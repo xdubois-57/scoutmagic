@@ -981,9 +981,7 @@ class RentalDocumentService
         );
         $values = [
             'detail_facture' => $billed === [] ? null : implode(' ; ', $billed) . '.',
-            'montant_recu' => $balance->receivedCents !== null
-                ? 'Déjà reçu : ' . Support::euros($balance->receivedCents) . '.'
-                : null,
+            'montant_recu' => $balance->receivedSentence(),
             'conclusion_facture' => $this->invoiceConclusion(
                 $booking,
                 $paymentSettings,

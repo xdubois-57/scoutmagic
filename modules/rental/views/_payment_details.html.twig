@@ -38,7 +38,8 @@
             {% if instructions.due_date %}avant le {{ instructions.due_date|date_fr }}{% endif %}
             <span class="small text-body-secondary d-block">
                 {{- instructions.stage == 'deposit' ? 'acompte'
-                    : 'solde' ~ (instructions.includes_security_deposit|default(false) ? ', caution comprise' : '') -}}
+                    : (instructions.stage == 'security_deposit' ? 'caution'
+                    : 'solde' ~ (instructions.includes_security_deposit|default(false) ? ', caution comprise' : '')) -}}
             </span>
         </dd>
     </dl>

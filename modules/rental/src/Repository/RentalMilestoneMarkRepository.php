@@ -68,16 +68,24 @@ class RentalMilestoneMarkRepository
 
     /**
      * Ticks a step. False when it already was: the first tick is the one
-     * that counts, and a second press is not a new fact.
+     * that counts, and a second press is not a new fact. A payment step
+     * carries the money it stands for (issue #2216,
+     * HandTickedPayments::amountWhenTicked()).
      */
-    public function mark(int $bookingId, string $milestoneKey, ?int $memberId, \DateTimeImmutable $at): bool
-    {
+    public function mark(
+        int $bookingId,
+        string $milestoneKey,
+        ?int $memberId,
+        \DateTimeImmutable $at,
+        ?int $amountCents = null
+    ): bool {
         return $this->markAs(
             $bookingId,
             $milestoneKey,
             $memberId,
             $this->actingAccount->besideMember($memberId),
-            $at
+            $at,
+            $amountCents
         );
     }
 
@@ -91,7 +99,8 @@ class RentalMilestoneMarkRepository
         string $milestoneKey,
         ?int $memberId,
         ?int $accountId,
-        \DateTimeImmutable $at
+        \DateTimeImmutable $at,
+        ?int $amountCents = null
     ): bool {
         // Read, then write — `INSERT IGNORE` is not portable to the SQLite
         // test database (the precedent TransactionRepository::insertOrSkip()
@@ -108,14 +117,15 @@ class RentalMilestoneMarkRepository
         try {
             $this->pdo->prepare(
                 'INSERT INTO rental_booking_milestone_marks
-                    (booking_id, milestone_key, marked_by_member_id, marked_by_account_id, marked_at)
-                 VALUES (?, ?, ?, ?, ?)'
+                    (booking_id, milestone_key, marked_by_member_id, marked_by_account_id, marked_at, amount_cents)
+                 VALUES (?, ?, ?, ?, ?, ?)'
             )->execute([
                 $bookingId,
                 $milestoneKey,
                 $memberId,
                 $memberId === null ? $accountId : null,
                 $at->format('Y-m-d H:i:s'),
+                $amountCents,
             ]);
         } catch (\PDOException $e) {
             // Only the unique index losing a race means « already ticked »;
