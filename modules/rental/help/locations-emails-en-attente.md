@@ -28,9 +28,11 @@ Le site détient encore le message : un second envoi en ferait un doublon.
 - **Il part** : il devient un e-mail envoyé, daté du moment où il est
   vraiment parti.
 - **Le site y renonce** : il passe en « Échec d'envoi », avec la raison —
-  une adresse suspendue après des refus répétés, par exemple — et
-  « Renvoyer » devient possible. Les gestionnaires du bien reçoivent une
-  notification « E-mail au locataire non parti », une seule fois par
-  e-mail, qui mène aux messages de la réservation. Elle ne cite ni
+  une adresse suspendue après des refus répétés, par exemple — et on peut
+  le renvoyer, s'il a encore lieu d'être : une demande déjà satisfaite ou
+  une réservation terminée affiche la raison à la place du bouton. Les
+  gestionnaires du bien — à défaut, le Staff d'U — reçoivent une
+  notification « E-mail au locataire non parti », une fois par envoi
+  abandonné, qui mène aux messages de la réservation. Elle ne cite ni
   l'adresse du locataire ni le contenu de l'e-mail.
 - **La réservation a été supprimée entre temps** : l'e-mail ne part pas.

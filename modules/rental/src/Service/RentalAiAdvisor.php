@@ -141,9 +141,13 @@ final class RentalAiAdvisor
                 }
             } else {
                 $sent = $entry['sent'] ?? null;
-                // Not delivered: failed, or still waiting in the outgoing
-                // queue (#2188) — the renter has not read either.
-                if ($sent instanceof SentEmail && ($sent->failed() || $sent->isPending())) {
+                // Not delivered: failed, still waiting in the outgoing
+                // queue, or still on its way (#2188) — the renter has read
+                // none of them.
+                if (
+                    $sent instanceof SentEmail
+                    && ($sent->failed() || $sent->isPending() || $sent->beingResent())
+                ) {
                     continue;
                 }
             }

@@ -208,17 +208,21 @@ class RentalSentEmailRepository
      * request that died between claiming and recording — may be taken
      * again, so an e-mail is never stuck out of reach of « Renvoyer ».
      */
-    public function claimForRetry(int $id, \DateTimeImmutable $now): bool
+    public function claimForRetry(int $id, \DateTimeImmutable $now, ?string $messageId = null): bool
     {
         $stale = $now->modify('-' . SentEmail::STALE_CLAIM_MINUTES . ' minutes');
+        // The new attempt's Message-ID is the row's from the claim on
+        // (#2188): an older copy still in the outgoing queue no longer
+        // names it, and cannot settle or double this one.
         $stmt = $this->pdo->prepare(
             'UPDATE rental_booking_sent_emails
-                SET status = ?, sent_at = ?
+                SET status = ?, sent_at = ?, message_id = COALESCE(?, message_id)
               WHERE id = ? AND (status = ? OR (status = ? AND sent_at < ?))'
         );
         $stmt->execute([
             SentEmail::STATUS_SENDING,
             $now->format('Y-m-d H:i:s'),
+            $messageId,
             $id,
             SentEmail::STATUS_FAILED,
             SentEmail::STATUS_SENDING,
@@ -257,41 +261,47 @@ class RentalSentEmailRepository
     }
 
     /**
-     * Where a pending e-mail stands (issue #2188): its status, or null when
-     * it — or the booking it belongs to — no longer exists. Read before the
-     * outgoing queue replays it, so a booking deleted meanwhile sends
-     * nothing. Joined rather than trusting the cascade alone.
+     * Where an e-mail stands for the outgoing queue (issue #2188): its
+     * status and its current attempt's Message-ID, or null when it — or
+     * the booking it belongs to — no longer exists. Read before the queue
+     * replays it, so a booking deleted meanwhile sends nothing. Joined
+     * rather than trusting the cascade alone.
+     *
+     * @return array{status: string, message_id: string}|null
      */
-    public function statusIfBookingExists(int $id): ?string
+    public function attemptIfBookingExists(int $id): ?array
     {
         $stmt = $this->pdo->prepare(
-            'SELECT e.status FROM rental_booking_sent_emails e
+            'SELECT e.status, e.message_id FROM rental_booking_sent_emails e
                JOIN rental_bookings b ON b.id = e.booking_id
               WHERE e.id = ?'
         );
         $stmt->execute([$id]);
-        $status = $stmt->fetchColumn();
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
 
-        return $status === false ? null : (string) $status;
+        return $row === false
+            ? null
+            : ['status' => (string) $row['status'], 'message_id' => (string) $row['message_id']];
     }
 
     /**
-     * A pending e-mail has left (issue #2188): `sent`, dated when it really
-     * did. True for the one call that settled it.
+     * The queue is about to send this attempt again (issue #2188): a row
+     * still `sending` — its outcome could not be written — or `failed` —
+     * the superadmin relaunched it — becomes `pending`, which « Renvoyer »
+     * refuses. True for the one call that claimed it; false when a resend
+     * took the row first, or a newer attempt owns it.
      */
-    public function settlePendingAsSent(int $id, \DateTimeImmutable $sentAt): bool
+    public function claimForQueue(int $id, string $messageId): bool
     {
         $stmt = $this->pdo->prepare(
-            'UPDATE rental_booking_sent_emails SET status = ?, sent_at = ?, undelivered_reason = NULL'
-            . ' WHERE id = ? AND status IN (?, ?)'
+            'UPDATE rental_booking_sent_emails SET status = ?
+              WHERE id = ? AND message_id = ? AND status IN (?, ?)'
         );
-        // `failed` too: a message the superadmin relaunched after it was
-        // abandoned leaves from a row that already reads « Échec d'envoi ».
         $stmt->execute([
-            SentEmail::STATUS_SENT,
-            $sentAt->format('Y-m-d H:i:s'),
-            $id,
             SentEmail::STATUS_PENDING,
+            $id,
+            $messageId,
+            SentEmail::STATUS_SENDING,
             SentEmail::STATUS_FAILED,
         ]);
 
@@ -299,17 +309,48 @@ class RentalSentEmailRepository
     }
 
     /**
-     * The outgoing queue gave up on a pending e-mail (issue #2188):
-     * `failed`, with why. True for the one call that settled it — which is
-     * what lets the managers be told once per e-mail, however many times
-     * the queue reports it.
+     * This attempt has left (issue #2188): `sent`, dated when it really
+     * did, reason cleared. True for the one call that settled it. `sending`
+     * too, for an attempt whose « En attente » could not be written.
      */
-    public function settlePendingAsFailed(int $id, string $reason): bool
+    public function settlePendingAsSent(int $id, string $messageId, \DateTimeImmutable $sentAt): bool
     {
         $stmt = $this->pdo->prepare(
-            'UPDATE rental_booking_sent_emails SET status = ?, undelivered_reason = ? WHERE id = ? AND status = ?'
+            'UPDATE rental_booking_sent_emails SET status = ?, sent_at = ?, undelivered_reason = NULL
+              WHERE id = ? AND message_id = ? AND status IN (?, ?)'
         );
-        $stmt->execute([SentEmail::STATUS_FAILED, $reason, $id, SentEmail::STATUS_PENDING]);
+        $stmt->execute([
+            SentEmail::STATUS_SENT,
+            $sentAt->format('Y-m-d H:i:s'),
+            $id,
+            $messageId,
+            SentEmail::STATUS_PENDING,
+            SentEmail::STATUS_SENDING,
+        ]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    /**
+     * The outgoing queue gave up on this attempt (issue #2188): `failed`,
+     * with why. True for the one call that settled it — which is what lets
+     * the managers be told once per abandoned attempt, however many times
+     * the queue reports it.
+     */
+    public function settlePendingAsFailed(int $id, string $messageId, string $reason): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE rental_booking_sent_emails SET status = ?, undelivered_reason = ?
+              WHERE id = ? AND message_id = ? AND status IN (?, ?)'
+        );
+        $stmt->execute([
+            SentEmail::STATUS_FAILED,
+            $reason,
+            $id,
+            $messageId,
+            SentEmail::STATUS_PENDING,
+            SentEmail::STATUS_SENDING,
+        ]);
 
         return $stmt->rowCount() === 1;
     }

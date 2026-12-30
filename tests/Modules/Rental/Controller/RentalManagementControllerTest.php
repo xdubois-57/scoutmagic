@@ -2637,7 +2637,7 @@ class RentalManagementControllerTest extends TestCase
             \Modules\Rental\Mail\SentEmail::STATUS_PENDING,
             '[LOC-A2B3C4] Votre contrat'
         );
-        $log->settlePendingAsFailed($abandoned, 'suppressed');
+        $log->settlePendingAsFailed($abandoned, (string) $log->findById($abandoned)?->messageId, 'suppressed');
 
         $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
 

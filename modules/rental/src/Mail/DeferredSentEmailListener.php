@@ -20,20 +20,26 @@ use Modules\Rental\Service\ManagerRecipientResolver;
  * What became of an e-mail to a renter that the site's outgoing queue kept
  * (issue #2188), told back to its row of the booking's mail log.
  *
- * Every e-mail to a renter is sent with the origin `rental.sent_email:<id>`,
- * its row in `rental_booking_sent_emails` (`RentalBookingMailService::
- * deliver()`, which writes the row first for that reason). When no provider
+ * Every e-mail to a renter is sent with the origin
+ * `rental.sent_email:<id>:<attempt>` — its row in `rental_booking_sent_emails`
+ * (`RentalBookingMailService::deliver()`, which writes the row first for
+ * that reason) and which attempt at it: a digest of that attempt's
+ * Message-ID. « Renvoyer » reuses the row, so the attempt is what keeps an
+ * older copy still in the queue from settling, or doubling, a newer one. When no provider
  * takes it, the row reads « En attente » rather than « Envoyé »; the drain
  * then hands the outcome back here, and only here
  * (`Core\Scheduler\TaskCapabilities::registerPerModule()`):
  *
  * - **before the replay**, a row that no longer exists — its booking was
- *   deleted meanwhile, which takes the log with it — or that is no longer
- *   waiting is withdrawn: nothing is sent;
+ *   deleted meanwhile, which takes the log with it — that went out, or
+ *   whose current attempt is another is withdrawn: nothing is sent. A row
+ *   still `sending` (its outcome could not be written) or `failed` (the
+ *   superadmin's « Relancer ») is first claimed back to `pending` by a
+ *   conditional write, which « Renvoyer » then refuses;
  * - **sent**, the row becomes `sent`, dated when it really left;
  * - **abandoned**, the row becomes `failed` with why — « Renvoyer » is
  *   offered from then on, and a suspended address says so — and the
- *   managers of the asset are told, once per e-mail.
+ *   managers of the asset are told, once per abandoned attempt.
  *
  * **The notification names the booking, never the renter's address or the
  * e-mail's content** (a push reaches a lock screen); the page it links to
@@ -55,47 +61,86 @@ final class DeferredSentEmailListener implements DeferredMailOutcomeListener
     {
     }
 
-    /** What an e-mail to a renter is called in the core's queue — its row, never its address. */
-    public static function originFor(int $sentEmailId): string
+    /**
+     * What an attempt at an e-mail to a renter is called in the core's
+     * queue — its row and a digest of its Message-ID, never its address.
+     */
+    public static function originFor(int $sentEmailId, string $messageId): string
     {
-        return self::ORIGIN_PREFIX . $sentEmailId;
+        return self::ORIGIN_PREFIX . $sentEmailId . ':' . self::attemptKey($messageId);
     }
 
-    /** The row an origin names, or null for an origin this module did not write. */
-    public static function sentEmailIdOf(string $origin): ?int
+    /**
+     * The row and the attempt an origin names, or null for an origin this
+     * module did not write.
+     *
+     * @return array{0: int, 1: string}|null
+     */
+    public static function attemptOf(string $origin): ?array
     {
-        if (preg_match('/^' . preg_quote(self::ORIGIN_PREFIX, '/') . '([1-9]\d{0,9})\z/', $origin, $match) !== 1) {
+        $pattern = '/^' . preg_quote(self::ORIGIN_PREFIX, '/') . '([1-9]\d{0,9}):([0-9a-f]{16})\z/';
+        if (preg_match($pattern, $origin, $match) !== 1) {
             return null;
         }
 
-        return (int) $match[1];
+        return [(int) $match[1], $match[2]];
+    }
+
+    private static function attemptKey(string $messageId): string
+    {
+        return substr(hash('sha256', $messageId), 0, 16);
+    }
+
+    /**
+     * The row's current Message-ID when the origin names its current
+     * attempt, null otherwise — the row or its booking is gone, or a newer
+     * attempt owns it.
+     *
+     * @return array{0: int, 1: string, 2: string}|null id, status, Message-ID
+     */
+    private function currentAttempt(string $origin, TaskContext $context): ?array
+    {
+        $attempt = self::attemptOf($origin);
+        if ($attempt === null) {
+            return null;
+        }
+
+        $row = $this->log($context)->attemptIfBookingExists($attempt[0]);
+        if ($row === null || !hash_equals(self::attemptKey($row['message_id']), $attempt[1])) {
+            return null;
+        }
+
+        return [$attempt[0], $row['status'], $row['message_id']];
     }
 
     public function deferredMailWithdrawn(string $origin, TaskContext $context): ?DeferredMailAbandonment
     {
-        $id = self::sentEmailIdOf($origin);
-        // An origin under this module's name that names no row of ours is
-        // not sent blind.
-        if ($id === null) {
+        // An origin that names no row of ours, a row that is gone, or an
+        // older attempt than the row's: never sent blind, never a double.
+        $current = $this->currentAttempt($origin, $context);
+        if ($current === null) {
             return DeferredMailAbandonment::Withdrawn;
         }
 
-        $status = $this->log($context)->statusIfBookingExists($id);
+        [$id, $status, $messageId] = $current;
+        if ($status === SentEmail::STATUS_PENDING) {
+            return null;
+        }
 
-        // `failed` is still ours to send: the superadmin's « Relancer » on
-        // the outgoing mail revives an abandoned message, and the row it
-        // abandoned reads `failed`. Sent, or resent from the booking since
-        // (`sending`), it goes no further: a second copy would be a double.
-        return in_array($status, [SentEmail::STATUS_PENDING, SentEmail::STATUS_FAILED], true)
+        // `sending` — this attempt's outcome could not be written — and
+        // `failed` — the superadmin relaunched it — are still this
+        // attempt's to send, once claimed back: « Renvoyer » refuses a
+        // pending row, so a click in between cannot send a second copy.
+        return $this->log($context)->claimForQueue($id, $messageId)
             ? null
             : DeferredMailAbandonment::Withdrawn;
     }
 
     public function deferredMailSent(string $origin, TaskContext $context): void
     {
-        $id = self::sentEmailIdOf($origin);
-        if ($id !== null) {
-            $this->log($context)->settlePendingAsSent($id, new \DateTimeImmutable());
+        $current = $this->currentAttempt($origin, $context);
+        if ($current !== null) {
+            $this->log($context)->settlePendingAsSent($current[0], $current[2], new \DateTimeImmutable());
         }
     }
 
@@ -104,15 +149,16 @@ final class DeferredSentEmailListener implements DeferredMailOutcomeListener
         DeferredMailAbandonment $reason,
         TaskContext $context
     ): void {
-        $id = self::sentEmailIdOf($origin);
-        if ($id === null) {
+        $current = $this->currentAttempt($origin, $context);
+        if ($current === null) {
             return;
         }
 
+        [$id, , $messageId] = $current;
         $log = $this->log($context);
         // The conditional write is the « once »: a second report of the
         // same abandonment settles nothing and tells nobody.
-        if (!$log->settlePendingAsFailed($id, $reason->value)) {
+        if (!$log->settlePendingAsFailed($id, $messageId, $reason->value)) {
             return;
         }
 

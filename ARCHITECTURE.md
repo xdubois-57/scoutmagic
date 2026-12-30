@@ -3260,14 +3260,23 @@ before the replay, it withdraws an e-mail whose row is gone — its booking
 was deleted meanwhile, the log cascading with it — or sent or resent since
 (`statusIfBookingExists()`, a join rather than trust in the cascade). A
 `failed` row still lets its message go: that is the superadmin's
-« Relancer » on an abandoned one, as `mass_mail` lets its `error` go; sent,
+« Relancer » on an abandoned one, as `mass_mail` lets its `error` go. **The
+origin names the attempt as well as the row** (`rental.sent_email:<id>:<key>`,
+the key a digest of that attempt's Message-ID, which `claimForRetry()`
+gives the row): « Renvoyer » reuses the row, and an older copy still in the
+queue then names no attempt of it — withdrawn, and it settles nothing. A
+`sending` (its « En attente » could not be written) or `failed` row is
+claimed back to `pending` before the replay (`claimForQueue()`, a
+conditional write), which « Renvoyer » refuses, so a click in between
+cannot double it; sent,
 the row becomes `sent` dated when it really left (`settlePendingAsSent()`);
 abandoned, it becomes `failed` with the abandonment's value in
 `undelivered_reason`, shown beside « Échec d'envoi » (a suspended address
 says so), and « Renvoyer » is offered — a resend clears the reason. The
 conditional write (`settlePendingAsFailed()`, pending → failed) is what
 makes the managers' notification `rental.email_not_sent` (in-app and push,
-e-mail off: it is about mail not leaving) go once per e-mail, to the
+e-mail off: it is about mail not leaving) go once per abandoned attempt — a
+resend that is abandoned in its turn tells them again — to the
 asset's reachable managers or the Staff d'U (`ManagerRecipientResolver`),
 naming the asset and the reference and linking to the booking's
 « Messages » — never the renter's address nor the e-mail's text. A

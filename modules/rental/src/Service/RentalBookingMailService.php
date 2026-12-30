@@ -128,7 +128,7 @@ class RentalBookingMailService
     ): void {
         $row = $retrying
             ?? $this->reserve($booking, $kind, $email, $attachments, $messageId, $trackingToken, $writtenBy);
-        $tracking = $row === null ? null : new SendTracking(DeferredSentEmailListener::originFor($row));
+        $tracking = $row === null ? null : new SendTracking(DeferredSentEmailListener::originFor($row, $messageId));
 
         try {
             $this->mailService->send(
@@ -480,7 +480,12 @@ class RentalBookingMailService
         // Claimed before it goes, by a conditional write: of two clicks —
         // a double click, two managers at once — one sends and the other
         // is told, rather than the renter receiving the e-mail twice.
-        if ($this->sentEmails !== null && !$this->sentEmails->claimForRetry($sent->id, new \DateTimeImmutable())) {
+        // The claim also gives the row this attempt's Message-ID (#2188).
+        $messageId = $this->messageIdFor($booking);
+        if (
+            $this->sentEmails !== null
+            && !$this->sentEmails->claimForRetry($sent->id, new \DateTimeImmutable(), $messageId)
+        ) {
             throw new RentalException("Cet e-mail est déjà en train d'être renvoyé.");
         }
 
@@ -489,7 +494,7 @@ class RentalBookingMailService
             $sent->kind,
             $email,
             $attachments,
-            $this->messageIdFor($booking),
+            $messageId,
             $trackingToken,
             $sent->id
         );

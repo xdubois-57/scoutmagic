@@ -97,7 +97,7 @@ final class DeferredSentEmailListenerTest extends TestCase
         $this->assertSame(SentEmail::STATUS_PENDING, $sent?->status);
         $this->assertTrue($sent->isPending());
         $this->assertFalse($sent->failed(), 'not a failure: no « Renvoyer » while it waits');
-        $this->assertSame(DeferredSentEmailListener::originFor($id), $this->trackings[0]?->origin);
+        $this->assertSame($this->originOf($id), $this->trackings[0]?->origin);
     }
 
     public function testAnEmailThatLeftAtOnceIsSentAsBefore(): void
@@ -127,7 +127,7 @@ final class DeferredSentEmailListenerTest extends TestCase
     {
         $id = $this->sendAcknowledgement();
 
-        $this->assertNull($this->listener()->deferredMailWithdrawn(DeferredSentEmailListener::originFor($id), $this->context()));
+        $this->assertNull($this->listener()->deferredMailWithdrawn($this->originOf($id), $this->context()));
     }
 
     /** A booking deleted meanwhile takes its log with it: nothing is sent. */
@@ -138,7 +138,7 @@ final class DeferredSentEmailListenerTest extends TestCase
 
         $this->assertSame(
             DeferredMailAbandonment::Withdrawn,
-            $this->listener()->deferredMailWithdrawn(DeferredSentEmailListener::originFor($id), $this->context())
+            $this->listener()->deferredMailWithdrawn($this->originOf($id), $this->context())
         );
     }
 
@@ -152,7 +152,7 @@ final class DeferredSentEmailListenerTest extends TestCase
 
         $this->assertSame(
             DeferredMailAbandonment::Withdrawn,
-            $this->listener()->deferredMailWithdrawn(DeferredSentEmailListener::originFor($id), $this->context())
+            $this->listener()->deferredMailWithdrawn($this->originOf($id), $this->context())
         );
     }
 
@@ -163,7 +163,7 @@ final class DeferredSentEmailListenerTest extends TestCase
 
         $this->assertSame(
             DeferredMailAbandonment::Withdrawn,
-            $this->listener()->deferredMailWithdrawn(DeferredSentEmailListener::originFor($id), $this->context())
+            $this->listener()->deferredMailWithdrawn($this->originOf($id), $this->context())
         );
     }
 
@@ -187,7 +187,7 @@ final class DeferredSentEmailListenerTest extends TestCase
     public function testARelaunchedEmailIsSentAndSettlesTheFailedRow(): void
     {
         $id = $this->sendAcknowledgement();
-        $origin = DeferredSentEmailListener::originFor($id);
+        $origin = $this->originOf($id);
         $this->listener()->deferredMailAbandoned($origin, DeferredMailAbandonment::Expired, $this->context());
 
         $this->assertNull($this->listener()->deferredMailWithdrawn($origin, $this->context()));
@@ -195,23 +195,68 @@ final class DeferredSentEmailListenerTest extends TestCase
 
         $sent = $this->log->findById($id);
         $this->assertSame(SentEmail::STATUS_SENT, $sent?->status);
-        $this->assertNull($sent->undeliveredReasonLabel());
+        $this->assertNull($sent->undeliveredReason);
         $this->assertCount(1, $this->notified);
     }
 
-    /** Resent from the booking since it failed: the relaunched copy would be a double. */
-    public function testARelaunchAfterRenvoyerIsWithdrawn(): void
+    /**
+     * The relaunched copy claims its row back before it goes: « Renvoyer »
+     * clicked in between is refused rather than sending a second copy.
+     */
+    public function testARelaunchedEmailIsClaimedSoRenvoyerCannotDoubleIt(): void
     {
         $id = $this->sendAcknowledgement();
-        $origin = DeferredSentEmailListener::originFor($id);
+        $origin = $this->originOf($id);
         $this->listener()->deferredMailAbandoned($origin, DeferredMailAbandonment::Expired, $this->context());
-        $this->pdo->prepare('UPDATE rental_booking_sent_emails SET status = ? WHERE id = ?')
-            ->execute([SentEmail::STATUS_SENT, $id]);
+
+        $this->assertNull($this->listener()->deferredMailWithdrawn($origin, $this->context()));
+
+        $this->assertSame(SentEmail::STATUS_PENDING, $this->log->findById($id)?->status);
+        $this->assertFalse($this->log->claimForRetry($id, new \DateTimeImmutable()), 'Renvoyer cannot take it');
+    }
+
+    /**
+     * Resent from the booking since: the older copy still in the queue no
+     * longer names the row's attempt — withdrawn, and it settles nothing,
+     * even while the newer attempt waits in its turn.
+     */
+    public function testAnOlderAttemptNeitherSendsNorSettlesTheNewerOne(): void
+    {
+        $id = $this->sendAcknowledgement();
+        $older = $this->originOf($id);
+        $this->listener()->deferredMailAbandoned($older, DeferredMailAbandonment::Expired, $this->context());
+        $sent = $this->log->findById($id);
+        $this->assertNotNull($sent);
+        $this->mailService()->resend($sent, $this->booking(), self::TOKEN, static fn(int $id): ?array => null);
+        $this->assertSame(SentEmail::STATUS_PENDING, $this->log->findById($id)?->status);
+        $this->assertNotSame($older, $this->originOf($id));
 
         $this->assertSame(
             DeferredMailAbandonment::Withdrawn,
-            $this->listener()->deferredMailWithdrawn($origin, $this->context())
+            $this->listener()->deferredMailWithdrawn($older, $this->context())
         );
+        $this->listener()->deferredMailAbandoned($older, DeferredMailAbandonment::Expired, $this->context());
+        $this->listener()->deferredMailSent($older, $this->context());
+
+        $this->assertSame(SentEmail::STATUS_PENDING, $this->log->findById($id)?->status, 'the newer attempt waits');
+        $this->assertCount(1, $this->notified, 'nobody told about the newer one');
+    }
+
+    /**
+     * Queued, but its « En attente » could not be written: the row still
+     * reads `sending`, and the queue still sends it and settles it.
+     */
+    public function testAQueuedEmailWhoseOutcomeWasNotWrittenStillGoes(): void
+    {
+        $id = $this->sendAcknowledgement();
+        $this->pdo->prepare('UPDATE rental_booking_sent_emails SET status = ? WHERE id = ?')
+            ->execute([SentEmail::STATUS_SENDING, $id]);
+        $origin = $this->originOf($id);
+
+        $this->assertNull($this->listener()->deferredMailWithdrawn($origin, $this->context()));
+        $this->listener()->deferredMailSent($origin, $this->context());
+
+        $this->assertSame(SentEmail::STATUS_SENT, $this->log->findById($id)?->status);
     }
 
     // ── after ─────────────────────────────────────────────────────────
@@ -223,7 +268,7 @@ final class DeferredSentEmailListenerTest extends TestCase
         $this->pdo->prepare('UPDATE rental_booking_sent_emails SET sent_at = ? WHERE id = ?')
             ->execute(['2026-01-01 08:00:00', $id]);
 
-        $this->listener()->deferredMailSent(DeferredSentEmailListener::originFor($id), $this->context());
+        $this->listener()->deferredMailSent($this->originOf($id), $this->context());
 
         $sent = $this->log->findById($id);
         $this->assertSame(SentEmail::STATUS_SENT, $sent?->status);
@@ -238,7 +283,7 @@ final class DeferredSentEmailListenerTest extends TestCase
     public function testAnAbandonedEmailFailsAndItsManagersAreToldOnce(): void
     {
         $id = $this->sendAcknowledgement();
-        $origin = DeferredSentEmailListener::originFor($id);
+        $origin = $this->originOf($id);
 
         $this->listener()->deferredMailAbandoned($origin, DeferredMailAbandonment::Expired, $this->context());
         $this->listener()->deferredMailAbandoned($origin, DeferredMailAbandonment::Expired, $this->context());
@@ -246,7 +291,7 @@ final class DeferredSentEmailListenerTest extends TestCase
         $sent = $this->log->findById($id);
         $this->assertSame(SentEmail::STATUS_FAILED, $sent?->status);
         $this->assertTrue($sent->failed(), '« Renvoyer » is offered from now on');
-        $this->assertCount(1, $this->notified, 'once per e-mail');
+        $this->assertCount(1, $this->notified, 'once per abandoned attempt');
         $this->assertSame(DeferredSentEmailListener::TYPE, $this->notified[0]['type']);
         $this->assertSame([['userAccountId' => 5, 'memberId' => null]], $this->notified[0]['recipients']);
         $payload = $this->notified[0]['payload'];
@@ -264,7 +309,7 @@ final class DeferredSentEmailListenerTest extends TestCase
         $id = $this->sendAcknowledgement();
 
         $this->listener()->deferredMailAbandoned(
-            DeferredSentEmailListener::originFor($id),
+            $this->originOf($id),
             DeferredMailAbandonment::Suppressed,
             $this->context()
         );
@@ -277,7 +322,7 @@ final class DeferredSentEmailListenerTest extends TestCase
     {
         $id = $this->sendAcknowledgement();
         $this->listener()->deferredMailAbandoned(
-            DeferredSentEmailListener::originFor($id),
+            $this->originOf($id),
             DeferredMailAbandonment::Expired,
             $this->context()
         );
@@ -290,7 +335,7 @@ final class DeferredSentEmailListenerTest extends TestCase
         $again = $this->log->findById($id);
         $this->assertSame(SentEmail::STATUS_SENT, $again?->status);
         $this->assertNull($again->undeliveredReason);
-        $this->assertSame(DeferredSentEmailListener::originFor($id), $this->trackings[1]?->origin);
+        $this->assertSame($this->originOf($id), $this->trackings[1]?->origin);
         $this->assertCount(1, $this->log->findForBooking($this->bookingId), 'one e-mail, not two');
     }
 
@@ -303,7 +348,7 @@ final class DeferredSentEmailListenerTest extends TestCase
         });
 
         $listener->deferredMailAbandoned(
-            DeferredSentEmailListener::originFor($id),
+            $this->originOf($id),
             DeferredMailAbandonment::Expired,
             $this->context()
         );
@@ -314,15 +359,30 @@ final class DeferredSentEmailListenerTest extends TestCase
         $this->assertSame(1, (int) $statement->fetchColumn());
     }
 
-    public function testTheOriginIsTheRowAndNothingElse(): void
+    /** The row and a digest of the attempt's Message-ID, nothing else — no address. */
+    public function testTheOriginIsTheRowAndTheAttemptAndNothingElse(): void
     {
-        $this->assertSame('rental.sent_email:42', DeferredSentEmailListener::originFor(42));
-        $this->assertSame(42, DeferredSentEmailListener::sentEmailIdOf('rental.sent_email:42'));
-        $this->assertNull(DeferredSentEmailListener::sentEmailIdOf('mass_mail.delivery:42'));
-        $this->assertNull(DeferredSentEmailListener::sentEmailIdOf('rental.sent_email:42x'));
+        $origin = DeferredSentEmailListener::originFor(42, '<abc@example.test>');
+
+        $this->assertMatchesRegularExpression('/^rental\.sent_email:42:[0-9a-f]{16}\z/', $origin);
+        $this->assertStringNotContainsString('example', $origin);
+        $this->assertNotSame($origin, DeferredSentEmailListener::originFor(42, '<def@example.test>'));
+        $this->assertSame(42, DeferredSentEmailListener::attemptOf($origin)[0] ?? null);
+        $this->assertNull(DeferredSentEmailListener::attemptOf('mass_mail.delivery:42'));
+        $this->assertNull(DeferredSentEmailListener::attemptOf('rental.sent_email:42'));
+        $this->assertNull(DeferredSentEmailListener::attemptOf($origin . 'x'));
     }
 
     // ── helpers ───────────────────────────────────────────────────────
+
+    /** The origin of the row's current attempt, as the mail service gave it. */
+    private function originOf(int $id): string
+    {
+        $statement = $this->pdo->prepare('SELECT message_id FROM rental_booking_sent_emails WHERE id = ?');
+        $statement->execute([$id]);
+
+        return DeferredSentEmailListener::originFor($id, (string) $statement->fetchColumn());
+    }
 
     private function sendAcknowledgement(): int
     {
