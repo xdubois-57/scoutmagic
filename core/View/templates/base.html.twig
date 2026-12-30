@@ -38,6 +38,14 @@
     {% if robots_noindex|default(false) %}
     <meta name="robots" content="noindex">
     {% endif %}
+    {# The canonical address and the description of a page the site offers to
+       search engines (Core\Seo\SeoMeta, #2191 lot C) — the same addresses
+       as /sitemap.xml, and nothing at all for any other page. #}
+    {% set seo = seo_meta is defined ? seo_meta.current() : null %}
+    {% if seo %}
+    <link rel="canonical" href="{{ seo.canonical }}">
+    {% if seo.description %}<meta name="description" content="{{ seo.description }}">{% endif %}
+    {% endif %}
     {% block head_meta %}{% endblock %}
     {# Color scheme (design.md §7.8) — deliberately inline AND before the
        stylesheets: Bootstrap 5.3 themes entirely off `data-bs-theme` on

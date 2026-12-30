@@ -7,21 +7,6 @@
         title: email.subject,
         subtitle: (email.not_sent or email.failed|default(false) ? 'Non envoyée · ' ~ email.sent_at|french_date : 'Envoyé le ' ~ email.sent_at|french_date) ~ ' · ' ~ email.section_name,
     } only %}
-    {# « Concerne aussi » (issue #999): the other members this same
-       communication was meant for, named only when the reader may already
-       open their page — the controller asked canAccess() for each. A member
-       with no page for that year is named without a link. #}
-    {% if also_concerns|default([]) is not empty %}
-        <p>
-            Cette communication concerne aussi
-            {% for other in also_concerns -%}
-                {%- if not loop.first %}{{ loop.last and also_concerns_more == 0 ? ' et ' : ', ' }}{% endif -%}
-                {%- if other.url %}<a href="{{ other.url }}">{{ other.name }}</a>{% else %}{{ other.name }}{% endif -%}
-            {%- endfor -%}
-            {%- if also_concerns_more > 0 %} et {{ also_concerns_more }} autre{{ also_concerns_more > 1 ? 's' : '' }} animé{{ also_concerns_more > 1 ? 's' : '' }}{% endif -%}
-            .
-        </p>
-    {% endif %}
     {# An email imported from a former site (data_migration, D11): a
        record of the past, which nothing on this site can change or send
        again. #}

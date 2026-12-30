@@ -98,14 +98,6 @@ class MassMailQueryService implements MassMailQueryInterface
             ? $this->audienceRepository->findRowsByIds([$entry['audience_row_id']])[$entry['audience_row_id']] ?? null
             : null;
 
-        // « Concerne aussi » is a classic list's: a publipostage line has
-        // one target, and two lines naming two children are two
-        // communications, not one concerning both.
-        $others = [];
-        if (!$isMerge) {
-            $others = $this->targetRepository->findOtherEntriesOfEmail($entry['email_id'], $targetId);
-        }
-
         if (!$isMerge || $row === null) {
             return [
                 'subject' => $entry['subject'],
@@ -119,7 +111,6 @@ class MassMailQueryService implements MassMailQueryInterface
                 'not_sent' => $entry['not_sent'],
                 'imported' => $entry['imported'],
                 'failed' => $entry['failed'],
-                'other_targets' => $others,
             ];
         }
 
@@ -132,7 +123,6 @@ class MassMailQueryService implements MassMailQueryInterface
             'not_sent' => $entry['not_sent'],
             'imported' => $entry['imported'],
             'failed' => $entry['failed'],
-            'other_targets' => [],
         ];
     }
 

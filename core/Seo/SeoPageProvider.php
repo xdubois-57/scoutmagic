@@ -39,4 +39,13 @@ interface SeoPageProvider
      * @return list<SeoPage>
      */
     public function seoPages(): array;
+
+    /**
+     * The one page at this path, exactly as seoPages() would list it, or
+     * null when seoPages() would not — the question a page asks about
+     * itself when it is shown (its canonical address, its description),
+     * without building the whole list. Same rule, never a second one:
+     * tests hold the two answers to each other.
+     */
+    public function seoPage(string $path): ?SeoPage;
 }

@@ -13,6 +13,7 @@ use Core\Seo\SeoPageProvider;
 use Core\Service\DateInput;
 use Modules\News\Repository\Article;
 use Modules\News\Repository\ArticleRepository;
+use Modules\News\Service\ArticleService;
 
 /**
  * The news offered to search engines (#2191, decision D1): the list, and
@@ -35,11 +36,39 @@ final class NewsSeoPages implements SeoPageProvider
     {
         $pages = [new SeoPage('/news')];
         foreach ($this->articles->findByVisibilities([Article::VISIBILITY_PUBLIC], $now) as $article) {
-            if ($article->isEffectivelyIndexed($now)) {
-                $pages[] = new SeoPage('/news/' . $article->id, DateInput::fromStorage($article->updatedAt));
+            $page = $this->pageOf($article, $now);
+            if ($page !== null) {
+                $pages[] = $page;
             }
         }
 
         return $pages;
+    }
+
+    public function seoPage(string $path, ?\DateTimeImmutable $now = null): ?SeoPage
+    {
+        if ($path === '/news') {
+            return new SeoPage('/news');
+        }
+        if (preg_match('~^/news/([1-9][0-9]{0,9})$~', $path, $m) !== 1) {
+            return null;
+        }
+        $article = $this->articles->findById((int) $m[1]);
+
+        return $article !== null && ArticleService::isOnline($article, $now) ? $this->pageOf($article, $now) : null;
+    }
+
+    /**
+     * The one rule, for the list and for the page alike. No description:
+     * the article's page already renders its summary as one
+     * (views/detail.html.twig), and a second tag would say it twice.
+     */
+    private function pageOf(Article $article, ?\DateTimeImmutable $now): ?SeoPage
+    {
+        if ($article->visibility !== Article::VISIBILITY_PUBLIC || !$article->isEffectivelyIndexed($now)) {
+            return null;
+        }
+
+        return new SeoPage('/news/' . $article->id, DateInput::fromStorage($article->updatedAt));
     }
 }

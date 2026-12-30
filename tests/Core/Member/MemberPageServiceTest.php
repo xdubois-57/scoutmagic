@@ -252,10 +252,10 @@ class MemberPageServiceTest extends TestCase
         $this->memberEmailService = $this->createMock(MemberEmailService::class);
         $this->memberEmailService->method('listForMember')->willReturn([$row]);
         $this->memberEmailService->expects($this->once())->method('isUnsubscribedFromGroupMail')->with($row)->willReturn(true);
-        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
         $this->assertSame([7 => true], $data['member_email_group_mail_unsubscribed']);
         $this->assertTrue($data['member_emails'][0]->isValid());
-        $other = $this->buildService()->buildPageData($profile, $this->scoutYearId, false, true, Role::CHIEF);
+        $other = $this->buildService()->buildPageData($profile, $this->scoutYearId, false, Role::CHIEF);
         $this->assertSame([], $other['member_email_group_mail_unsubscribed']);
     }
 
@@ -268,7 +268,7 @@ class MemberPageServiceTest extends TestCase
         $memberYearId = (int) $this->pdo->lastInsertId();
         $profile = $this->memberService->getMemberProfile($memberYearId);
 
-        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertNull($data['branch_card']);
         $this->assertNull($data['section_info']);
@@ -278,7 +278,7 @@ class MemberPageServiceTest extends TestCase
     {
         $profile = $this->createMemberInSection();
 
-        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertNotNull($data['branch_card']);
         $this->assertSame('Louveteaux', $data['branch_card']['label']);
@@ -298,7 +298,7 @@ class MemberPageServiceTest extends TestCase
         $profile = $this->createMemberInSection();
         $this->ageBranchRepository->setExplanationUrl($this->branchId, 'https://example.test/louveteaux');
 
-        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertNotNull($data['branch_card']);
         $this->assertSame(
@@ -315,7 +315,7 @@ class MemberPageServiceTest extends TestCase
         $this->ageBranchRepository->setLogo($this->branchId, $fileId);
         $this->ageBranchRepository->setExplanationUrl($this->branchId, 'https://example.test/louveteaux');
 
-        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertSame($fileId, $data['branch_card']['logo_file_id']);
         $this->assertSame('https://example.test/louveteaux', $data['branch_card']['explanation_url']);
@@ -339,7 +339,7 @@ class MemberPageServiceTest extends TestCase
         $stmt->execute([$memberYearId, $functionId, $staffSectionId]);
         $profile = $this->memberService->getMemberProfile($memberYearId);
 
-        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::ADMIN);
+        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::ADMIN);
 
         $this->assertNotNull($data['branch_card']);
         $this->assertNull($data['branch_card']['logo_file_id']);
@@ -350,7 +350,7 @@ class MemberPageServiceTest extends TestCase
     {
         $profile = $this->createMemberInSection();
 
-        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertSame('Meute A', $data['section_info']['section']['name']);
         $this->assertSame('meutea@example.com', $data['section_info']['section']['email']);
@@ -360,7 +360,7 @@ class MemberPageServiceTest extends TestCase
     {
         $profile = $this->createMemberInSection();
 
-        $data = $this->buildService(null)->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService(null)->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertNull($data['section_info']['responsable']);
         $this->assertFalse($data['trombinoscope_enabled']);
@@ -390,7 +390,7 @@ class MemberPageServiceTest extends TestCase
         $provider->method('getResponsable')->willReturn($lead);
 
         $profile = $this->createMemberInSection('MEMBER2');
-        $data = $this->buildService($provider)->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService($provider)->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertNotNull($data['section_info']['responsable']);
         $this->assertCount(1, $data['section_info']['responsable']->addresses);
@@ -413,7 +413,7 @@ class MemberPageServiceTest extends TestCase
         $this->memberBadgeRepository->assign($chiefMemberYearId, $badgeId, null);
 
         $profile = $this->createMemberInSection();
-        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertArrayHasKey('Trésorier', $data['section_info']['badge_assignments']);
         $holders = $data['section_info']['badge_assignments']['Trésorier'];
@@ -437,7 +437,7 @@ class MemberPageServiceTest extends TestCase
         $this->memberBadgeRepository->assign($referentMemberYearId, $referentBadgeId, null);
 
         $profile = $this->createMemberInSection();
-        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $referentHolders = $data['section_info']['referent_holders'];
         $this->assertCount(1, $referentHolders);
@@ -451,7 +451,7 @@ class MemberPageServiceTest extends TestCase
         $lookup->method('findEventsInWindow')->willReturn([$event]);
 
         $profile = $this->createMemberInSection();
-        $data = $this->buildService(null, null, null, $lookup)->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService(null, null, null, $lookup)->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertNotNull($data['section_info']['next_event']);
         $this->assertSame('Grand jeu', $data['section_info']['next_event']->title);
@@ -461,7 +461,7 @@ class MemberPageServiceTest extends TestCase
     public function testSectionInfoNextEventIsNullWhenCalendarDisabled(): void
     {
         $profile = $this->createMemberInSection();
-        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertNull($data['section_info']['next_event']);
         $this->assertFalse($data['calendar_enabled']);
@@ -473,7 +473,7 @@ class MemberPageServiceTest extends TestCase
         $massMailQuery->expects($this->never())->method('getRecentEmailsForMember');
 
         $profile = $this->createMemberInSection();
-        $data = $this->buildService(null, $massMailQuery)->buildPageData($profile, $this->scoutYearId, false, false, Role::IDENTIFIED);
+        $data = $this->buildService(null, $massMailQuery)->buildPageData($profile, $this->scoutYearId, false, Role::IDENTIFIED);
 
         $this->assertSame([], $data['recent_mass_mail_emails']);
     }
@@ -484,20 +484,21 @@ class MemberPageServiceTest extends TestCase
         $massMailQuery->method('getRecentEmailsForMember')->willReturn([['id' => 1, 'subject' => 'Sujet', 'sent_at' => '2026-01-01', 'section_name' => 'Meute A']]);
 
         $profile = $this->createMemberInSection();
-        $data = $this->buildService(null, $massMailQuery)->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService(null, $massMailQuery)->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertCount(1, $data['recent_mass_mail_emails']);
     }
 
-    public function testMassMailIsPopulatedForChiefEvenWhenNotSelf(): void
+    /** Issue #2207: no role reads the e-mails a family received from here. */
+    public function testMassMailIsNeverReadForAnAdminWhoIsNotTheFamily(): void
     {
-        $massMailQuery = $this->createStub(MassMailQueryInterface::class);
-        $massMailQuery->method('getRecentEmailsForMember')->willReturn([['id' => 1, 'subject' => 'Sujet', 'sent_at' => '2026-01-01', 'section_name' => 'Meute A']]);
+        $massMailQuery = $this->createMock(MassMailQueryInterface::class);
+        $massMailQuery->expects($this->never())->method('getRecentEmailsForMember');
 
         $profile = $this->createMemberInSection();
-        $data = $this->buildService(null, $massMailQuery)->buildPageData($profile, $this->scoutYearId, false, true, Role::CHIEF);
+        $data = $this->buildService(null, $massMailQuery)->buildPageData($profile, $this->scoutYearId, false, Role::SUPERADMIN);
 
-        $this->assertCount(1, $data['recent_mass_mail_emails']);
+        $this->assertSame([], $data['recent_mass_mail_emails']);
     }
 
     public function testMemberDocumentsOnlyShownToSelfNeverToChief(): void
@@ -507,10 +508,10 @@ class MemberPageServiceTest extends TestCase
         $fileId = (int) $this->pdo->lastInsertId();
         (new MemberDocumentRepository($this->pdo))->create($profile->memberId, $this->scoutYearId, 'Attestation', $fileId, null);
 
-        $dataAsSelf = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $dataAsSelf = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
         $this->assertCount(1, $dataAsSelf['member_documents']);
 
-        $dataAsChief = $this->buildService()->buildPageData($profile, $this->scoutYearId, false, true, Role::CHIEF);
+        $dataAsChief = $this->buildService()->buildPageData($profile, $this->scoutYearId, false, Role::CHIEF);
         $this->assertSame([], $dataAsChief['member_documents']);
     }
 
@@ -582,7 +583,7 @@ class MemberPageServiceTest extends TestCase
         // The sheet of an older year shows the same list as the current one.
         foreach ([$this->scoutYearId, $year['2022-2023']] as $viewedYear) {
             $rows = $this->buildService()
-                ->buildPageData($profile, $viewedYear, true, false, Role::IDENTIFIED)['member_documents'];
+                ->buildPageData($profile, $viewedYear, true, Role::IDENTIFIED)['member_documents'];
             $this->assertSame(
                 $expected,
                 array_map(static fn(array $row): array => [$row['document']->title, $row['year_label']], $rows)
@@ -599,7 +600,7 @@ class MemberPageServiceTest extends TestCase
             (string) $year['2024-2025']
         );
         $rows = $this->buildService()
-            ->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED)['member_documents'];
+            ->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED)['member_documents'];
         $this->assertSame(
             ['2024-2025', '2023-2024'],
             array_values(array_unique(array_column($rows, 'year_label')))
@@ -607,9 +608,8 @@ class MemberPageServiceTest extends TestCase
     }
 
     /**
-     * Unlike member_documents (self-only, no staff bypass), section
-     * documents are staff-shared content — visible to both self and a
-     * viewing chief/admin (module addendum).
+     * Section documents are the family's here like everything personal on
+     * this page (issue #2207): the staff read them on the Staffs page.
      */
     public function testSectionDocumentsShownToBothSelfAndChiefButNotToAnUnrelatedIntendant(): void
     {
@@ -623,21 +623,21 @@ class MemberPageServiceTest extends TestCase
             $this->sectionId, $this->scoutYearId, 'content', 'text/plain', 'a.txt', 'Carnet de camp', null, null
         );
 
-        $dataAsSelf = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $dataAsSelf = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
         $this->assertCount(1, $dataAsSelf['member_section_documents']);
         $this->assertSame('Carnet de camp', $dataAsSelf['member_section_documents'][0]['documents'][0]->title);
 
-        $dataAsChief = $this->buildService()->buildPageData($profile, $this->scoutYearId, false, true, Role::CHIEF);
-        $this->assertCount(1, $dataAsChief['member_section_documents']);
+        $dataAsChief = $this->buildService()->buildPageData($profile, $this->scoutYearId, false, Role::CHIEF);
+        $this->assertSame([], $dataAsChief['member_section_documents']);
 
-        $dataAsUnrelated = $this->buildService()->buildPageData($profile, $this->scoutYearId, false, false, Role::IDENTIFIED);
+        $dataAsUnrelated = $this->buildService()->buildPageData($profile, $this->scoutYearId, false, Role::IDENTIFIED);
         $this->assertSame([], $dataAsUnrelated['member_section_documents']);
     }
 
     public function testGalleryAlbumsDegradesToEmptyWhenProviderIsNull(): void
     {
         $profile = $this->createMemberInSection();
-        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertSame([], $data['gallery_albums']);
     }
@@ -651,7 +651,7 @@ class MemberPageServiceTest extends TestCase
             ->willReturn([['id' => 1, 'title' => 'Camp', 'album_date' => '2026-01-01', 'cover_url' => null, 'url' => '/gallery/1']]);
 
         $profile = $this->createMemberInSection();
-        $data = $this->buildService(null, null, $provider)->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService(null, null, $provider)->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertCount(1, $data['gallery_albums']);
     }
@@ -680,10 +680,10 @@ class MemberPageServiceTest extends TestCase
                 $label === '2022-2023' && $viewer->hasAccess(Role::CHIEF) ? [$album] : []
         );
 
-        $parent = $this->buildService(null, null, $provider)->buildPageData($profile, $oldYearId, true, false, Role::IDENTIFIED);
+        $parent = $this->buildService(null, null, $provider)->buildPageData($profile, $oldYearId, true, Role::IDENTIFIED);
         $this->assertSame([], $parent['gallery_albums']);
 
-        $animateur = $this->buildService(null, null, $provider)->buildPageData($profile, $oldYearId, true, true, Role::CHIEF);
+        $animateur = $this->buildService(null, null, $provider)->buildPageData($profile, $oldYearId, true, Role::CHIEF);
         $this->assertSame([$album], $animateur['gallery_albums']);
     }
 
@@ -697,7 +697,7 @@ class MemberPageServiceTest extends TestCase
     {
         $profile = $this->createMemberInSection();
 
-        $dataDisabled = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $dataDisabled = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
         $this->assertFalse($dataDisabled['mass_mail_enabled']);
         $this->assertFalse($dataDisabled['gallery_enabled']);
 
@@ -706,7 +706,7 @@ class MemberPageServiceTest extends TestCase
         $galleryProvider = $this->createStub(GalleryAlbumProvider::class);
         $galleryProvider->method('getAlbumsForMember')->willReturn([]);
 
-        $dataEnabled = $this->buildService(null, $massMailQuery, $galleryProvider)->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $dataEnabled = $this->buildService(null, $massMailQuery, $galleryProvider)->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
         $this->assertTrue($dataEnabled['mass_mail_enabled']);
         $this->assertTrue($dataEnabled['gallery_enabled']);
         $this->assertSame([], $dataEnabled['recent_mass_mail_emails']);
@@ -719,10 +719,8 @@ class MemberPageServiceTest extends TestCase
      * never have the data in the first place, so a later template edit
      * cannot leak it. Same posture as member_documents.
      *
-     * This is the sharpest rule of the leadership module's member-page
-     * block — MemberController::show() admits a chief onto this page, so
-     * "the route authorized it" is not the same question as "this is their
-     * own file".
+     * MemberController::show() closes the page to every role outside the
+     * family (issue #2207); this holds even if a caller forgot to.
      */
     public function testTheFormationPathIsResolvedOnlyForTheMemberThemselves(): void
     {
@@ -734,12 +732,10 @@ class MemberPageServiceTest extends TestCase
 
         $service = $this->buildService(null, null, null, null, $provider);
 
-        $ownPage = $service->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $ownPage = $service->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
         $this->assertSame($view, $ownPage['formation_path']);
 
-        // A chief d'unité looking at this member's page: authorized on the
-        // route, and still not shown this.
-        $staffView = $service->buildPageData($profile, $this->scoutYearId, false, true, Role::ADMIN);
+        $staffView = $service->buildPageData($profile, $this->scoutYearId, false, Role::ADMIN);
         $this->assertNull($staffView['formation_path']);
     }
 
@@ -747,17 +743,16 @@ class MemberPageServiceTest extends TestCase
     {
         $profile = $this->createMemberInSection();
 
-        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertNull($data['formation_path']);
     }
 
     /**
-     * Unlike the training path, the payment block is NOT self-only: a
-     * treasurer looking at this page is exactly who gets asked "où en
-     * est-elle ?" at the section's door, and the same block answers it.
+     * What is owed is the family's here (issue #2207): the unit leader reads
+     * it on the administration page, a treasurer in Finance.
      */
-    public function testWhatIsStillOwedIsShownToTheMemberAndToStaff(): void
+    public function testWhatIsStillOwedIsShownToTheMemberOnly(): void
     {
         $profile = $this->createMemberInSection();
 
@@ -767,11 +762,11 @@ class MemberPageServiceTest extends TestCase
 
         $service = $this->buildService(null, null, null, null, null, $provider);
 
-        $ownPage = $service->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $ownPage = $service->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
         $this->assertSame([$view], $ownPage['open_payments']);
 
-        $staffView = $service->buildPageData($profile, $this->scoutYearId, false, true, Role::ADMIN);
-        $this->assertSame([$view], $staffView['open_payments']);
+        $staffView = $service->buildPageData($profile, $this->scoutYearId, false, Role::ADMIN);
+        $this->assertSame([], $staffView['open_payments']);
     }
 
     /**
@@ -787,7 +782,7 @@ class MemberPageServiceTest extends TestCase
         $provider->expects($this->never())->method('getOpenPayments');
 
         $data = $this->buildService(null, null, null, null, null, $provider)
-            ->buildPageData($profile, $this->scoutYearId, false, false, Role::IDENTIFIED);
+            ->buildPageData($profile, $this->scoutYearId, false, Role::IDENTIFIED);
 
         $this->assertSame([], $data['open_payments']);
     }
@@ -796,7 +791,7 @@ class MemberPageServiceTest extends TestCase
     {
         $profile = $this->createMemberInSection();
 
-        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertSame([], $data['open_payments']);
     }
@@ -871,7 +866,7 @@ class MemberPageServiceTest extends TestCase
         );
         $this->blockedMemberAddress($email);
 
-        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, true, Role::IDENTIFIED);
+        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertTrue($data['member_email_bounces'][$emailId]['blocked'] ?? null);
         $this->assertSame(
@@ -916,7 +911,7 @@ class MemberPageServiceTest extends TestCase
         $oldRecord = $this->memberService->getMemberProfile($profile->memberYearId);
         $this->assertSame('parent-a@example.org', $oldRecord->email, 'premise: the old record prints A');
 
-        $old = $this->buildService()->buildPageData($oldRecord, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $old = $this->buildService()->buildPageData($oldRecord, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertSame([], array_map(static fn($row) => $row->email, $old['member_emails']));
         $this->assertSame([], $old['member_email_bounces']);
@@ -926,8 +921,22 @@ class MemberPageServiceTest extends TestCase
             $old['member_email_former_desk']
         );
 
+        // A temporary member's access stops at the record they were added on
+        // (issue #2207): no link to a page that would refuse them.
+        $temporary = $this->buildService()->buildPageData(
+            $oldRecord,
+            $this->scoutYearId,
+            true,
+            Role::ADMIN,
+            false
+        );
+        $this->assertSame(
+            ['email' => 'parent-a@example.org', 'current_member_year_id' => null],
+            $temporary['member_email_former_desk']
+        );
+
         $current = $this->buildService()->buildPageData(
-            $this->memberService->getMemberProfile($currentMemberYearId), $newYearId, true, false, Role::IDENTIFIED
+            $this->memberService->getMemberProfile($currentMemberYearId), $newYearId, true, Role::IDENTIFIED
         );
         $this->assertSame(['parent-b@example.org'], array_map(static fn($row) => $row->email, $current['member_emails']));
         $this->assertNull($current['member_email_former_desk']);
@@ -960,7 +969,7 @@ class MemberPageServiceTest extends TestCase
         $this->blockedMemberAddress('parent@example.org');
 
         $data = $this->buildService()->buildPageData(
-            $this->memberService->getMemberProfile($profile->memberYearId), $this->scoutYearId, true, false, Role::IDENTIFIED
+            $this->memberService->getMemberProfile($profile->memberYearId), $this->scoutYearId, true, Role::IDENTIFIED
         );
 
         $this->assertNull($data['member_email_former_desk']);
@@ -971,22 +980,22 @@ class MemberPageServiceTest extends TestCase
     // --- Documents officiels (module official_documents, §44) ---
 
     /**
-     * The block is the member's own, and `$isSelf` is what decides it —
-     * never `$showPersonal`, which admits a chief. §44.1 of the functional
+     * The block is the member's own, and `$isSelf` is what decides it.
+     * §44.1 of the functional
      * specification makes that an interdiction rather than a preference:
      * what the site would show a staff member is an unsigned draft, so
      * reading it means believing a version that has no value.
      *
-     * The chief in this test is a chief of everything (`$isChiefOrAbove`
-     * true, role admin) and still gets nothing, which is the whole point.
+     * The reader refused in this test has the admin role and still gets
+     * nothing, which is the whole point.
      */
     public function testTheOfficialDocumentsBlockIsTheMembersOwnAndNoChiefSeesIt(): void
     {
         $profile = $this->createMemberInSection();
         $service = $this->buildService(officialDocuments: new FakeOfficialDocumentsProvider());
 
-        $own = $service->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
-        $chief = $service->buildPageData($profile, $this->scoutYearId, false, true, Role::ADMIN);
+        $own = $service->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
+        $chief = $service->buildPageData($profile, $this->scoutYearId, false, Role::ADMIN);
 
         $this->assertInstanceOf(OfficialDocumentsSummary::class, $own['official_documents']);
         $this->assertNull($chief['official_documents'], 'no staff view of these documents, ever');
@@ -1000,7 +1009,7 @@ class MemberPageServiceTest extends TestCase
     {
         $profile = $this->createMemberInSection();
 
-        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $data = $this->buildService()->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertArrayHasKey('official_documents', $data);
         $this->assertNull($data['official_documents']);
@@ -1017,7 +1026,7 @@ class MemberPageServiceTest extends TestCase
         $provider = new FakeOfficialDocumentsProvider();
 
         $this->buildService(officialDocuments: $provider)
-            ->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+            ->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
 
         $this->assertSame([$profile->memberYearId, $profile->memberId], $provider->asked);
     }
@@ -1032,10 +1041,10 @@ class MemberPageServiceTest extends TestCase
         $provider = new FakeOfficialDocumentsProvider();
         $service = $this->buildService(officialDocuments: $provider);
 
-        $service->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
+        $service->buildPageData($profile, $this->scoutYearId, true, Role::IDENTIFIED);
         $this->assertTrue($provider->healthSheetOpen);
 
-        $service->buildPageData($profile, $this->scoutYearId, true, false, Role::ADMIN, false);
+        $service->buildPageData($profile, $this->scoutYearId, true, Role::ADMIN, false);
         $this->assertFalse($provider->healthSheetOpen);
     }
 }

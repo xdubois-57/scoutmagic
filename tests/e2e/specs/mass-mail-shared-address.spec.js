@@ -171,7 +171,7 @@ test('a classic list sends one message per address, files it on each child\'s pa
 
     // ---------------------------------------------------------------
     // The parents' side: one notification, both pages, each with the
-    // communication once, and « concerne aussi » linking the two.
+    // communication once, and a detail that names no other child.
     // ---------------------------------------------------------------
     const parents = await browser.newContext();
     try {
@@ -202,19 +202,28 @@ test('a classic list sends one message per address, files it on each child\'s pa
         await expect(parentPage.getByRole('heading', { level: 1, name: subject })).toBeVisible();
         const landedOn = Number.parseInt(new URL(parentPage.url()).pathname.split('/')[2], 10);
         expect([hathi.member_year_id, rikki.member_year_id]).toContain(landedOn);
-        const other = landedOn === hathi.member_year_id ? rikki : hathi;
+        const [other] = [hathi, rikki].filter((sibling) => sibling.member_year_id !== landedOn);
 
-        // …and names the other, whom this account may open, with a link to
-        // their own entry.
-        // Scoped to the sentence: the navigation names both children too.
-        const alsoConcerns = parentPage.locator('p', { hasText: 'Cette communication concerne aussi' });
-        await expect(alsoConcerns).toBeVisible();
-        await alsoConcerns.getByRole('link', { name: new RegExp(other.first_name) }).click();
+        // …which says nothing of the other, though this account is linked to
+        // both (issue #2207): their entry is on their own page.
+        // Scoped to the page: the navigation names both children.
+        await expect(parentPage.getByRole('main')).not.toContainText('concerne aussi');
+        await expect(parentPage.getByRole('main')).not.toContainText(other.first_name);
+        const otherCard = await recentCommunications(parentPage, other.member_year_id);
+        await otherCard.getByRole('link', { name: subject }).click();
         await parentPage.waitForURL(
             new RegExp(`/members/${other.member_year_id}/emails/\\d+$`),
             { waitUntil: 'domcontentloaded' },
         );
         await expect(parentPage.getByRole('heading', { level: 1, name: subject })).toBeVisible();
+
+        // The administrator who sent it is linked to neither child: neither
+        // the page nor this very entry opens for them.
+        for (const path of [`/members/${other.member_year_id}`, new URL(parentPage.url()).pathname]) {
+            const refused = await page.request.get(path);
+            expect(refused.status(), `${path} is refused to the administrator`).toBe(403);
+            expect(await refused.text()).not.toContain(subject);
+        }
 
         expect(parentErrors.serverErrors, 'the application returned a server error').toEqual([]);
         expect(parentErrors.pageErrors, 'uncaught JavaScript error in the browser').toEqual([]);
