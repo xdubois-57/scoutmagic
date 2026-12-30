@@ -469,6 +469,7 @@ class RentalTestHelper
             previous_persons INTEGER,
             previous_total_cents INTEGER,
             contract_document_id INTEGER,
+            deposit_due_date TEXT,
             created_by_member_id INTEGER,
             created_by_account_id INTEGER,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,

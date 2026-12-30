@@ -190,11 +190,13 @@ final class PaymentSettings
     }
 
     /**
-     * When the deposit falls due for a contract first sent at $sentAt:
-     * `depositDueDays` after that first send, null without a deadline.
+     * When the deposit falls due for a contract sent at $sentAt:
+     * `depositDueDays` after that send, null without a deadline.
      *
-     * The first send, never a later one: a replacement contract does not
-     * move a deadline the renter was already given (issue #927).
+     * The first send sets it (issue #927); a replacement contract moves it
+     * only when it raises the deposit beyond what came in, and then never
+     * past the balance's date (issue #2216,
+     * RentalPaymentService::replacementDepositDueDate()).
      */
     public function depositDueDate(\DateTimeImmutable $sentAt): ?string
     {

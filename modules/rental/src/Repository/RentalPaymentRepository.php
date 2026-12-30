@@ -212,6 +212,16 @@ class RentalPaymentRepository
         return $stmt->rowCount() > 0;
     }
 
+    /**
+     * The deposit's deadline a countersigned replacement contract stated
+     * (#2216): it replaces the one the first send set.
+     */
+    public function setDepositDueDate(int $bookingId, string $dueDate): void
+    {
+        $this->pdo->prepare('UPDATE rental_bookings SET deposit_due_date = ?, updated_at = ? WHERE id = ?')
+            ->execute([$dueDate, (new \DateTimeImmutable())->format('Y-m-d H:i:s'), $bookingId]);
+    }
+
     // ── The security deposit's manual half ──────────────────────────────
 
     public function setSecurityDepositStatus(int $bookingId, SecurityDepositStatus $status): void

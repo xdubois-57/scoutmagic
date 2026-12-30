@@ -693,20 +693,74 @@ class RentalPaymentService
 
     /**
      * The first contract went out at $sentAt: the deposit's deadline is
-     * set from it (`depositDueDays` after), **once** — a later send, a
-     * replacement contract included, never moves it (issue #927).
+     * set from it (`depositDueDays` after), **once** — a later send never
+     * moves it (issue #927). A replacement contract that raises the deposit
+     * beyond what came in states a new one, applied at its countersignature
+     * (replacementDepositDueDate(), issue #2216).
      *
      * Stored whether or not a receivable exists yet, so a booking whose
      * payments are switched on later still knows when its deposit was due.
      */
     public function contractSent(RentalBooking $booking, PaymentSettings $settings, \DateTimeImmutable $sentAt): void
     {
+        // Only when none is set: a later send of a contract does not move
+        // the deadline. A replacement contract that raises the deposit
+        // carries its own (replacementDepositDueDate(), #2216).
         $due = $settings->depositDueDate($sentAt);
         if ($due === null) {
             return;
         }
 
         $this->paymentRepository->setDepositDueDateIfUnset($booking->id, $due);
+    }
+
+    /**
+     * The deposit's new deadline for a replacement contract sent at
+     * $sentAt (issue #2216) — or null, which leaves the first one standing.
+     *
+     * Only when the contract RAISES the deposit and what was counted —
+     * Finance's receipts and the steps ticked by hand — does not cover the
+     * new one: $sentAt plus the asset's `depositDueDays`, brought back to
+     * the balance's date when it would fall after it; when that date has
+     * already passed at the send, the send plus the delay stands, never
+     * past the arrival. Null for an asset with no deposit delay: it never
+     * had a deadline.
+     */
+    public function replacementDepositDueDate(
+        RentalBooking $booking,
+        PaymentSettings $settings,
+        RentalBooking $terms,
+        \DateTimeImmutable $sentAt
+    ): ?string {
+        $newTotal = $terms->effectiveTotalCents();
+        $newDeposit = $newTotal !== null ? $settings->depositFor($newTotal) : null;
+        $due = $settings->depositDueDate($sentAt);
+        if ($newDeposit === null || $due === null) {
+            return null;
+        }
+
+        $status = HandTickedPayments::forRenter($this->statusFor($booking, $settings));
+        $oldDeposit = $status['deposit_cents'] ?? null;
+        $covered = (int) $status['rental_counted_cents'] >= $newDeposit;
+        if ((is_int($oldDeposit) && $newDeposit <= $oldDeposit) || $covered) {
+            return null;
+        }
+
+        $balanceDue = $settings->balanceDueDate($terms->arrivalDate);
+        if ($balanceDue !== null && $due > $balanceDue) {
+            return $balanceDue >= $sentAt->format('Y-m-d') ? $balanceDue : min($due, $terms->arrivalDate);
+        }
+
+        return $due;
+    }
+
+    /**
+     * A countersigned replacement contract's deadline for the deposit
+     * (issue #2216) becomes the booking's.
+     */
+    public function applyDepositDueDate(RentalBooking $booking, string $dueDate): void
+    {
+        $this->paymentRepository->setDepositDueDate($booking->id, $dueDate);
     }
 
     /**
@@ -775,7 +829,7 @@ class RentalPaymentService
      *   refunded_cents: int, tracked: bool,
      *   deposit_cents: ?int, deposit_received: bool, fully_paid: bool,
      *   communication: ?string, deposit_due_date: ?string, balance_due_date: ?string,
-     *   hand_ticked: array<string, int>, hand_ticked_cents: int,
+     *   hand_ticked: array<string, int>, hand_ticked_cents: int, settled: bool,
      *   abandoned_debt_cents: int, abandoned_debt_paid_cents: int,
      *   security_deposit: array{
      *     status: SecurityDepositStatus, amount_cents: ?int, received_cents: int, due_date: ?string,

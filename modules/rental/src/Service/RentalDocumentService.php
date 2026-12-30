@@ -478,7 +478,12 @@ class RentalDocumentService
         PaymentSettings $paymentSettings,
         ?string $communication = null,
         ?int $actorMemberId = null,
-        ?Settlement $validatedSettlement = null
+        ?Settlement $validatedSettlement = null,
+        /**
+         * The deposit's deadline a replacement contract states when it
+         * moves it (#2216); null reads the booking's.
+         */
+        ?string $depositDueDate = null
     ): RentalDocument {
         if (!$type->isGenerated()) {
             throw new RentalException("Ce type de document ne se génère pas.");
@@ -508,7 +513,7 @@ class RentalDocumentService
             );
         }
 
-        $values = $this->valuesFor($booking, $asset, $paymentSettings, $communication);
+        $values = $this->valuesFor($booking, $asset, $paymentSettings, $communication, $depositDueDate);
         if ($type === DocumentType::INVOICE) {
             $values = array_merge(
                 $values,
@@ -1601,7 +1606,8 @@ class RentalDocumentService
         RentalBooking $booking,
         RentalAsset $asset,
         PaymentSettings $paymentSettings,
-        ?string $communication = null
+        ?string $communication = null,
+        ?string $depositDueDate = null
     ): array {
         $total = $booking->effectiveTotalCents();
         $billing = $this->bookingRepository->findBillingIdentity($booking->id);
@@ -1612,6 +1618,9 @@ class RentalDocumentService
         $nights = self::nightsBetween($booking->arrivalDate, $booking->departureDate);
         $terms = $this->payments?->contractTerms($booking, $paymentSettings)
             ?? ['iban' => null, 'holder' => null, 'deposit_due_date' => null];
+        if ($depositDueDate !== null) {
+            $terms['deposit_due_date'] = $depositDueDate;
+        }
         $balanceDue = $paymentSettings->balanceDueDate($booking->arrivalDate);
         // As of today, the day the contract is generated: a deadline
         // already gone is never offered (issue #977).

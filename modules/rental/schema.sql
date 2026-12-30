@@ -558,9 +558,12 @@ CREATE TABLE IF NOT EXISTS rental_bookings (
     -- move under a renter who was told a figure. A percentage that changes
     -- on the asset afterwards does not rewrite what was asked.
     deposit_amount_cents INT UNSIGNED NULL,
-    -- Set once, at the FIRST contract sent: a replacement contract does not
-    -- move it. The balance's deadline is not stored — it is the arrival
-    -- less the asset's `balance_due_days`, read when shown.
+    -- Set at the FIRST contract sent. A replacement contract moves it only
+    -- when it raises the deposit beyond what came in (#2216): the deadline
+    -- it states (rental_booking_modifications.deposit_due_date) applies at
+    -- its countersignature, with the new amount. The balance's deadline is
+    -- not stored — it is the arrival less the asset's `balance_due_days`,
+    -- read when shown.
     deposit_due_date DATE NULL,
 
     -- The security deposit included in the receivable, snapshotted with it
@@ -1024,6 +1027,11 @@ CREATE TABLE IF NOT EXISTS rental_booking_modifications (
     -- No foreign key: it points at a row of rental_documents of the same
     -- booking, which only the booking's purge removes, with this row.
     contract_document_id INT UNSIGNED NULL,
+    -- The deposit's new deadline, when this contract raises the deposit
+    -- beyond what came in (#2216): its send plus the asset's delay, never
+    -- past the balance's date. Stated by the contract, applied to the
+    -- booking at the countersignature; NULL leaves the first one standing.
+    deposit_due_date DATE NULL,
 
     created_by_member_id INT UNSIGNED NULL,
     -- The account when no member did it: a superadmin, who acts as no member (#1418).
