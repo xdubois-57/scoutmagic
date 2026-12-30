@@ -142,4 +142,50 @@ class InvoiceBalanceTest extends TestCase
             recordedKeptCents: 36000
         );
     }
+    public function testMoneyTickedByHandHasItsOwnSentenceAndIsDeducted(): void
+    {
+        $status = [
+            'tracked' => true,
+            'available' => true,
+            'total_cents' => 81800,
+            'received_cents' => 10000,
+            'remaining_cents' => 71800,
+            'refunded_cents' => 0,
+            'hand_ticked_cents' => 15000,
+        ];
+        $balance = InvoiceBalance::of($status, null);
+
+        // 818 = 100 by transfer + 150 by hand + 568 still due.
+        $this->assertSame(56800, $balance->dueCents);
+        $this->assertSame(10000, $balance->receivedCents);
+        $this->assertSame(15000, $balance->handCents);
+        $this->assertSame(
+            'Déjà reçu par virement : 100,00 €. Reçu hors virement : 150,00 €.',
+            $balance->receivedSentence()
+        );
+
+        $byHandOnly = InvoiceBalance::of(['received_cents' => 0, 'hand_ticked_cents' => 15000] + $status, null);
+        $this->assertSame('Reçu hors virement : 150,00 €.', $byHandOnly->receivedSentence());
+    }
+
+    public function testWithoutATickTheReceivedSentenceIsUnchanged(): void
+    {
+        $balance = InvoiceBalance::of([
+            'tracked' => true,
+            'available' => true,
+            'received_cents' => 15000,
+            'remaining_cents' => 0,
+        ], null);
+
+        $this->assertSame('Déjà reçu : 150,00 €.', $balance->receivedSentence());
+        $this->assertNull(InvoiceBalance::of(['rental_cents' => 50000], null)->receivedSentence());
+    }
+
+    public function testUntrackedTheTicksAreDeductedFromTheAgreedTotal(): void
+    {
+        $balance = InvoiceBalance::of(['total_cents' => 81800, 'hand_ticked_cents' => 81800], null);
+
+        $this->assertTrue($balance->hasNothingToPay());
+        $this->assertSame('Reçu hors virement : 818,00 €.', $balance->receivedSentence());
+    }
 }

@@ -20,13 +20,11 @@ où en est-elle, et que faut-il faire.
 Une phrase nomme ce qui retient la réservation : une modification en
 cours d'abord — son contrat de remplacement à envoyer, la copie signée
 attendue ou à contresigner —, puis une question qui attend la réponse du
-locataire, puis l'étape suivante — un contrat à envoyer, un
-paiement attendu, une confirmation. Un retard du locataire et des dates
+locataire, puis l'étape suivante. Un retard du locataire et des dates
 qui ne sont plus bloquées s'ajoutent sur une ligne à part.
 
 Dessous, **un seul bouton** quand c'est à l'unité d'agir : l'action qui
-fait avancer la réservation. Quand on attend le locataire, aucun bouton
-n'est mis en avant. Refuser ou annuler n'est jamais l'action proposée :
+fait avancer la réservation ; aucun quand on attend le locataire. Refuser ou annuler n'est jamais l'action proposée :
 ce sont des décisions réelles, rangées derrière « Autres décisions ».
 Confirmée, elle ne s'annule plus une fois l'état des lieux d'entrée signé,
 un décompte validé ou le départ passé.
@@ -44,8 +42,8 @@ ne confirment d'elles-mêmes.
 ## Cycle de vie
 
 Cinq phases : la demande, l'accord, avant le séjour, le séjour, après le
-séjour. Tant que la réservation n'est pas confirmée, les phases qui
-suivent l'accord restent visibles, mais sans bouton ni case active.
+séjour. Avant la confirmation, les phases qui suivent l'accord restent
+visibles, sans bouton ni case active.
 
 Chaque étape dit **comment elle se coche** :
 
@@ -58,10 +56,12 @@ Chaque étape dit **comment elle se coche** :
 
 Toute étape à faire se coche en touchant **son rond numéroté** — un
 contrat signé sur papier, un acompte payé en liquide. Une confirmation
-le rappelle : ce n'est pas la bonne pratique, le site ne la vérifiera
-plus. La coche compte comme celle du site : étape suivante, « À
-traiter », rappels. La ligne dit qui l'a cochée et quand ; le même rond
-la rouvre. Une étape que le site a vérifiée lui-même ne se rouvre pas.
+rappelle que le site ne la vérifiera plus. La coche compte comme celle
+du site : étape suivante, « À traiter », rappels. **Une étape de paiement
+cochée compte ce qui lui manquait comme reçu** : le locataire ne le paie
+plus, et sa facture le montre « hors virement ». La ligne dit qui l'a
+cochée et quand ; le même rond la rouvre, montant compris. Une étape que
+le site a vérifiée lui-même ne se rouvre pas.
 Les deux états des lieux ne se cochent jamais : ils se signent avec le
 locataire, et une fois signés ne se rouvrent plus.
 

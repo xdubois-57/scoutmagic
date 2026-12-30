@@ -51,21 +51,22 @@ facture complémentaire.
 ## Les coordonnées de facturation
 
 Raison sociale, e-mail, adresse, numéros de TVA et d'entreprise,
-référence de commande, et le responsable du groupe sur place. Le locataire
-les donne avec sa demande et les corrige depuis sa page de suivi ; ici,
-rien n'est obligatoire, mais sans nom ni adresse le contrat ne se génère
+référence de commande, responsable sur place. Le locataire les donne
+avec sa demande et les corrige depuis sa page de suivi ; ici, rien
+n'est obligatoire, mais sans nom ni adresse le contrat ne se génère
 pas. Tout est chiffré au repos.
 
 ## La facture
 
 Après un décompte validé, elle reprend ses lignes, le total retenu et le
 nombre réel de participants ; avant, le prix convenu. Elle indique ce qui
-est déjà reçu et se termine par « Reste à payer » (compte, communication,
-échéance), « Rien à payer » ou « À vous rembourser ».
+est déjà reçu — à part, ce qui est coché à la main — et finit par
+« Reste à payer » (compte, communication, échéance), « Rien à payer » ou
+« À vous rembourser ».
 
 Le texte se rédige dans les gabarits du bien ; pour cette réservation
-seulement, ajustez-le avant de générer. Chaque génération crée une
-version de plus, sans écraser la précédente.
+seulement, ajustez-le avant de générer. Chaque génération ajoute une
+version.
 
 **La facture attend la fin de l'état des lieux.** Tant que celui de
 sortie n'est pas validé, le bouton est remplacé par une

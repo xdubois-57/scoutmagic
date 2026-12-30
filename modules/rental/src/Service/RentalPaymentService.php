@@ -24,6 +24,7 @@ use Modules\Finance\Api\StatementImportStatusInterface;
 use Modules\Finance\Api\StructuredCommunicationInterface;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Payment\DepositMode;
+use Modules\Rental\Payment\HandTickedPayments;
 use Modules\Rental\Payment\PaymentSettings;
 use Modules\Rental\Payment\SecurityDepositStatus;
 use Modules\Rental\Audit\BookingAudit;
@@ -774,6 +775,7 @@ class RentalPaymentService
      *   refunded_cents: int, tracked: bool,
      *   deposit_cents: ?int, deposit_received: bool, fully_paid: bool,
      *   communication: ?string, deposit_due_date: ?string, balance_due_date: ?string,
+     *   hand_ticked: array<string, int>, hand_ticked_cents: int,
      *   security_deposit: array{
      *     status: SecurityDepositStatus, amount_cents: ?int, received_cents: int, due_date: ?string,
      *     returned_cents: ?int, withheld_cents: ?int, returned_at: ?string, note: ?string
@@ -876,6 +878,17 @@ class RentalPaymentService
             ? Settlement::balanceDueAfter($settledAt)->format('Y-m-d')
             : $settings->balanceDueDate($booking->arrivalDate);
 
+        // The payment steps ticked by hand (#2216): beside Finance's
+        // figures, never in them — HandTickedPayments::forRenter() is what
+        // deducts them from what the renter is asked.
+        $handTicked = HandTickedPayments::counted(
+            $this->paymentRepository->handTickedPayments($booking->id),
+            $receivedCents,
+            $depositCents,
+            $totalCents,
+            $securityAmountCents
+        );
+
         return [
             'available' => $this->isAvailable(),
             'enabled' => $settings->enabled,
@@ -903,6 +916,8 @@ class RentalPaymentService
             'communication' => $payment['rental_communication'] ?? null,
             'deposit_due_date' => $payment['deposit_due_date'] ?? null,
             'balance_due_date' => $balanceDueDate,
+            'hand_ticked' => $handTicked,
+            'hand_ticked_cents' => array_sum($handTicked),
             'security_deposit' => [
                 'status' => $depositStatus,
                 'amount_cents' => $securityAmountCents,
@@ -1886,6 +1901,10 @@ class RentalPaymentService
             return null;
         }
 
+        // What the renter is asked deducts what a manager ticked by hand
+        // (#2216), the same counted money the next step and the invoice read.
+        $status = HandTickedPayments::forRenter($status);
+
         // The deposit while it is outstanding, the rest afterwards — the
         // same thresholds the journey ticks, so the amount asked for and
         // the step waiting for it never disagree.
@@ -1907,7 +1926,11 @@ class RentalPaymentService
             $dueDate = $status['deposit_due_date'] ?? null;
         } else {
             $amountCents = $remainingCents;
-            $stage = $amountCents > 0 ? 'balance' : null;
+            // The rental covered, only the security deposit left: the
+            // amount is the security deposit's, and says so.
+            $stage = $amountCents > 0
+                ? (HandTickedPayments::onlySecurityDepositDue($status) ? 'security_deposit' : 'balance')
+                : null;
             $dueDate = $amountCents > 0 ? ($status['balance_due_date'] ?? null) : null;
         }
 

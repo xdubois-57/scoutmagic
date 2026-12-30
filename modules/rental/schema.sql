@@ -941,6 +941,12 @@ CREATE TABLE IF NOT EXISTS rental_booking_milestone_marks (
     -- The account when no member did it: a superadmin, who acts as no member (#1418).
     marked_by_account_id INT UNSIGNED NULL,
     marked_at DATETIME NOT NULL,
+    -- A payment step ticked by hand (« Acompte reçu », « Solde reçu »,
+    -- « Caution reçue »): what the step still lacked when it was ticked,
+    -- which everything the renter reads deducts from what is asked (#2216).
+    -- NULL for any other step, and for a payment tick from before #2216,
+    -- which counts the step's amount as it reads today.
+    amount_cents INT NULL,
 
     UNIQUE KEY idx_rental_milestone_marks_unique (booking_id, milestone_key),
     CONSTRAINT fk_rental_milestone_marks_booking

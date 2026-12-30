@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Rental\Payment;
 
 use Modules\Rental\Stay\Settlement;
+use Modules\Rental\Support;
 
 /**
  * What an invoice concludes on: what is still due, what has come in, and
@@ -27,7 +28,13 @@ final class InvoiceBalance
         public readonly ?int $receivedCents,
         public readonly int $overpaidCents,
         /** The part of the surplus that may be promised back (issue #2018). */
-        public readonly int $announcedCents
+        public readonly int $announcedCents,
+        /**
+         * What a manager ticked by hand as received (issue #2216): money
+         * that came in outside a transfer, on its own line so that the
+         * invoice's sum checks out. Never part of `receivedCents`.
+         */
+        public readonly int $handCents = 0
     ) {
     }
 
@@ -40,15 +47,19 @@ final class InvoiceBalance
     {
         // Whether Finance can read the receivable, not whether payments are
         // still switched on for the asset: money received stays received.
+        $hand = (int) ($status['hand_ticked_cents'] ?? 0);
         if (($status['tracked'] ?? false) === true && ($status['available'] ?? false) === true) {
             $overpaid = (int) ($status['overpaid_cents'] ?? 0);
+            // What is still due deducts the ticks, as the renter's page does.
+            $renter = HandTickedPayments::forRenter($status);
 
             return new self(
-                (int) ($status['remaining_cents'] ?? 0),
-                max(0, (int) ($status['received_cents'] ?? 0) - (int) ($status['refunded_cents'] ?? 0)),
+                (int) ($renter['remaining_cents'] ?? 0),
+                max(0, (int) ($renter['finance_received_cents'] ?? 0) - (int) ($status['refunded_cents'] ?? 0)),
                 $overpaid,
                 // Unknown means nothing is promised back (#2018).
-                (int) ($instructions['announced_overpaid_cents'] ?? 0)
+                (int) ($instructions['announced_overpaid_cents'] ?? 0),
+                $hand
             );
         }
         if ($settlement !== null) {
@@ -60,7 +71,10 @@ final class InvoiceBalance
             return new self(max(0, $settlement->balanceCents), $received, $overpaid, $overpaid);
         }
 
-        return new self(self::agreedTotal($status), null, 0, 0);
+        // Nothing records the transfers; what was ticked by hand is known.
+        $agreed = self::agreedTotal($status);
+
+        return new self($agreed !== null ? max(0, $agreed - $hand) : null, null, 0, 0, $hand);
     }
 
     /**
@@ -81,6 +95,26 @@ final class InvoiceBalance
         }
 
         return null;
+    }
+
+    /**
+     * « Déjà reçu : … » — and, in a sentence of its own, what a manager
+     * ticked by hand as received outside a transfer (issue #2216), so that
+     * the total, the receipts and the rest to pay add up. One keyword, so
+     * that a unit's own invoice template shows it too. Null with neither.
+     */
+    public function receivedSentence(): ?string
+    {
+        $lines = [];
+        if ($this->receivedCents !== null && ($this->receivedCents > 0 || $this->handCents === 0)) {
+            $lines[] = 'Déjà reçu' . ($this->handCents > 0 ? ' par virement' : '') . ' : '
+                . Support::euros($this->receivedCents) . '.';
+        }
+        if ($this->handCents > 0) {
+            $lines[] = 'Reçu hors virement : ' . Support::euros($this->handCents) . '.';
+        }
+
+        return $lines === [] ? null : implode(' ', $lines);
     }
 
     /** True only when it is known that nothing is left to pay. */

@@ -242,6 +242,7 @@ class RentalTestHelper
             marked_by_member_id INTEGER,
             marked_by_account_id INTEGER,
             marked_at TEXT NOT NULL,
+            amount_cents INTEGER,
             UNIQUE (booking_id, milestone_key),
             FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
         )');
