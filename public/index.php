@@ -2578,12 +2578,13 @@ if ($settingService->get('remote_backup_settings_pruned') !== '1') {
 // description of the page being shown (lot C), asked lazily.
 $seoRegistry = new \Core\Seo\SeoRegistry();
 $seoPageProviders = new \Core\Seo\SeoPageProviders();
-$twig->addGlobal('seo_meta', new \Core\Seo\SeoMeta(
+$seoMeta = new \Core\Seo\SeoMeta(
     new \Core\Seo\SeoPageLocator($seoRegistry, $seoPageProviders),
     $settingService,
     $request->getMethod(),
     $request->getPath()
-));
+);
+$twig->addGlobal('seo_meta', $seoMeta);
 
 // Register param() Twig function — reads from settings database
 $twig->addFunction(new TwigFunction(
@@ -14605,7 +14606,10 @@ if ($isEnabled('rental')) {
 
     $rentalAssetRepository = new \Modules\Rental\Repository\RentalAssetRepository($pdo, $encryptionService);
     // The rentals offered to search engines (#2191), named by the module's `seo` entry.
-    $seoPageProviders->register(new \Modules\Rental\Seo\RentalSeoPages($rentalAssetRepository, $editableContentService));
+    $seoPageProviders->register(new \Modules\Rental\Seo\RentalSeoPages(
+        $rentalAssetRepository,
+        $editableContentService
+    ));
     $rentalManagerRepository = new \Modules\Rental\Repository\RentalAssetManagerRepository($pdo);
 
     // Reconcile this module's manager references after a Desk import
