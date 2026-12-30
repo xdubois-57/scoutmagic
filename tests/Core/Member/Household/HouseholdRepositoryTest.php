@@ -18,6 +18,7 @@ use Tests\DatabaseTestHelper;
  * HouseholdRepositoryOnMysqlTest runs the same cases on the production
  * engine.
  */
+#[Group('database')]
 class HouseholdRepositoryTest extends TestCase
 {
     private const HOME = ['Rue de la Station', '5', '1000'];

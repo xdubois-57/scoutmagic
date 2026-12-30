@@ -136,7 +136,7 @@ final class PopulationBuilder
      * « Justesse des tarifs » screen.
      *
      * Only the **Domicile** address counts, as it does on the site
-     * (`Core\Member\Household\HouseholdRepository::householdAddressCondition()`):
+     * (`Core\Member\Household\HouseholdRepository::HOUSEHOLD_ADDRESS_CONDITION`):
      * it is the address the federation bills on.
      *
      * This is what makes a household that changes size change tariff:

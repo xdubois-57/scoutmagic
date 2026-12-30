@@ -60,7 +60,7 @@ class FeeEstimationRepository
     /**
      * The member_years whose household is at this normalized address blind
      * index — the same rule as the Desk count
-     * ({@see \Core\Member\Household\HouseholdRepository::householdAddressCondition()})
+     * ({@see \Core\Member\Household\HouseholdRepository::HOUSEHOLD_ADDRESS_CONDITION})
      * — for the given scout year, excluding anyone marked leaving (Core\
      * Member\DepartureService) — a household member who won't be back
      * shouldn't inflate the suggested fee category.
@@ -80,7 +80,7 @@ class FeeEstimationRepository
                AND my.scout_year_id = ?
                AND my.is_active = 1
                AND my.leaving = 0
-               AND ' . \Core\Member\Household\HouseholdRepository::householdAddressCondition('ma')
+               AND ' . \Core\Member\Household\HouseholdRepository::HOUSEHOLD_ADDRESS_CONDITION
         );
         $stmt->execute([$addressBlindIndex, $scoutYearId]);
 

@@ -32,7 +32,7 @@ use Core\Member\HouseholdFeeCategory;
  * (the Desk type « Domicile », which the federation bills on — issue
  * #2211); the secondary address counts only when there is no usable
  * « Domicile »
- * ({@see HouseholdRepository::householdAddressCondition()}).
+ * ({@see HouseholdRepository::HOUSEHOLD_ADDRESS_CONDITION}).
  */
 final class Household
 {

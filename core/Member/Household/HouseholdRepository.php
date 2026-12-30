@@ -24,38 +24,33 @@ use Core\Security\EncryptionService;
  * A member_year is in ONE household: the federation bills on the main
  * address, the Desk type « Domicile » (issue #2211). The secondary address
  * decides only for somebody whose « Domicile » is missing or unusable.
- * {@see householdAddressCondition()} is that rule, and the only spelling
+ * {@see HOUSEHOLD_ADDRESS_CONDITION} is that rule, and the only spelling
  * of it — the projected count reads it too.
  */
 class HouseholdRepository
 {
-    private const MAIN_ADDRESS_TYPE = 'Domicile';
+    /**
+     * SQL keeping, out of a member_year's address rows, the single one that
+     * decides its household: a usable « Domicile » first, otherwise the
+     * first usable address. A row with no blind index is never chosen, so a
+     * member_year with none matches nothing. The outer query names
+     * member_addresses `ma`.
+     */
+    public const HOUSEHOLD_ADDRESS_CONDITION = <<<'SQL'
+        ma.id = (
+            SELECT main.id FROM member_addresses main
+            WHERE main.member_year_id = ma.member_year_id
+              AND main.address_normalized_blind_index IS NOT NULL
+              AND main.address_normalized_blind_index <> ''
+            ORDER BY CASE WHEN main.address_type = 'Domicile' THEN 0 ELSE 1 END, main.id
+            LIMIT 1
+        )
+        SQL;
 
     public function __construct(
         private \PDO $pdo,
         private EncryptionService $encryption
     ) {
-    }
-
-    /**
-     * SQL keeping, out of a member_year's address rows, the single one that
-     * decides its household: a usable « Domicile » first, otherwise the
-     * first usable address. A row with no blind index is never chosen, so a
-     * member_year with none matches nothing.
-     *
-     * @param string $alias the alias of member_addresses in the outer query
-     */
-    public static function householdAddressCondition(string $alias): string
-    {
-        return $alias . '.id = (
-                   SELECT main.id FROM member_addresses main
-                   WHERE main.member_year_id = ' . $alias . '.member_year_id
-                     AND main.address_normalized_blind_index IS NOT NULL
-                     AND main.address_normalized_blind_index <> \'\'
-                   ORDER BY CASE WHEN main.address_type = \'' . self::MAIN_ADDRESS_TYPE . '\' THEN 0 ELSE 1 END,
-                            main.id
-                   LIMIT 1
-               )';
     }
 
     /**
@@ -106,7 +101,7 @@ class HouseholdRepository
              JOIN member_addresses ma ON ma.member_year_id = my.id
              WHERE my.scout_year_id = ?
                AND my.is_active = 1
-               AND ' . self::householdAddressCondition('ma') . '
+               AND ' . self::HOUSEHOLD_ADDRESS_CONDITION . '
              ORDER BY ma.address_normalized_blind_index, my.id'
         );
         $stmt->execute([$scoutYearId]);
@@ -146,7 +141,7 @@ class HouseholdRepository
              WHERE ma.address_normalized_blind_index = ?
                AND my.scout_year_id = ?
                AND my.is_active = 1
-               AND ' . self::householdAddressCondition('ma') . '
+               AND ' . self::HOUSEHOLD_ADDRESS_CONDITION . '
              ORDER BY my.id'
         );
         $stmt->execute([$addressBlindIndex, $scoutYearId]);
