@@ -19,12 +19,17 @@ namespace Core\Seo;
  * `lastModified` is only given when the content's own modification date
  * is known: a date renewed on every generation would tell a search engine
  * that everything changed all the time, which is worse than saying nothing.
+ *
+ * `description` is the page's `<meta name="description">`, rendered by
+ * `base.html.twig` with the canonical address (#2191, lot C) — null when
+ * the page has none to give, or renders its own (an article's summary).
  */
 final class SeoPage
 {
     public function __construct(
         public readonly string $path,
         public readonly ?\DateTimeImmutable $lastModified = null,
+        public readonly ?string $description = null,
     ) {
     }
 }

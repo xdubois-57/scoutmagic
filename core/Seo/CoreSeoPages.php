@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Core\Seo;
 
+use Core\Config\SettingService;
+use Core\Page\TextPage;
 use Core\Page\TextPageRepository;
 use Core\Service\DateInput;
 use Core\View\EditableContentRepository;
@@ -21,26 +23,62 @@ use Core\View\EditableContentRepository;
  * and the unit's own text, and no single date says when that changed. A
  * free-text page has its text's, which is the date that matters to a
  * reader — moving the page in a menu does not change what it says.
+ *
+ * Descriptions (D4, D5): the home page's is Core\Seo\HomeDescription's; a
+ * free-text page's is the start of its own text (Core\Seo\Excerpt).
  */
 final class CoreSeoPages implements SeoPageProvider
 {
     public function __construct(
         private readonly TextPageRepository $textPages,
         private readonly EditableContentRepository $contents,
+        private readonly SettingService $settings,
     ) {
     }
 
     public function seoPages(): array
     {
-        $pages = [new SeoPage('/')];
+        $pages = [$this->home()];
         foreach ($this->textPages->findActive() as $page) {
-            if ($page->roleMin() !== 'public') {
-                continue;
+            $seoPage = $this->pageOf($page);
+            if ($seoPage !== null) {
+                $pages[] = $seoPage;
             }
-            $content = $this->contents->findByKey($page->contentKey());
-            $pages[] = new SeoPage($page->path(), DateInput::fromStorage($content['modified_at'] ?? null));
         }
 
         return $pages;
+    }
+
+    public function seoPage(string $path): ?SeoPage
+    {
+        if ($path === '/') {
+            return $this->home();
+        }
+        if (!str_starts_with($path, TextPage::PATH_PREFIX)) {
+            return null;
+        }
+        $page = $this->textPages->findActiveBySlug(substr($path, strlen(TextPage::PATH_PREFIX)));
+
+        return $page !== null && $page->path() === $path ? $this->pageOf($page) : null;
+    }
+
+    private function home(): SeoPage
+    {
+        return new SeoPage('/', null, HomeDescription::of($this->settings));
+    }
+
+    /** The one rule for a free-text page, for the list and for the page alike. */
+    private function pageOf(TextPage $page): ?SeoPage
+    {
+        if ($page->roleMin() !== 'public') {
+            return null;
+        }
+        $content = $this->contents->findByKey($page->contentKey());
+
+        return new SeoPage(
+            $page->path(),
+            DateInput::fromStorage($content['modified_at'] ?? null),
+            Excerpt::of(isset($content['content_value']) ? (string) $content['content_value'] : null)
+        );
     }
 }

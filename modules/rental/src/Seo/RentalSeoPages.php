@@ -8,8 +8,12 @@ declare(strict_types=1);
 
 namespace Modules\Rental\Seo;
 
+use Core\Seo\Excerpt;
 use Core\Seo\SeoPage;
 use Core\Seo\SeoPageProvider;
+use Core\View\EditableContentService;
+use Modules\Rental\Document\AssetPresentation;
+use Modules\Rental\Repository\RentalAsset;
 use Modules\Rental\Repository\RentalAssetRepository;
 
 /**
@@ -29,17 +33,45 @@ use Modules\Rental\Repository\RentalAssetRepository;
  */
 final class RentalSeoPages implements SeoPageProvider
 {
-    public function __construct(private readonly RentalAssetRepository $assets)
-    {
+    public function __construct(
+        private readonly RentalAssetRepository $assets,
+        private readonly EditableContentService $contents,
+    ) {
     }
 
     public function seoPages(): array
     {
         $pages = [new SeoPage('/locations')];
         foreach ($this->assets->findAllPublic() as $asset) {
-            $pages[] = new SeoPage('/locations/' . $asset->slug);
+            $pages[] = $this->pageOf($asset);
         }
 
         return $pages;
+    }
+
+    public function seoPage(string $path): ?SeoPage
+    {
+        if ($path === '/locations') {
+            return new SeoPage('/locations');
+        }
+        if (preg_match('~^/locations/([a-z0-9-]+)$~', $path, $m) !== 1) {
+            return null;
+        }
+        $asset = $this->assets->findBySlug($m[1]);
+
+        return $asset !== null && $asset->isPubliclyVisible() ? $this->pageOf($asset) : null;
+    }
+
+    /**
+     * Described by the start of its « Présentation du bien » (D5) — the
+     * text the unit wrote, never the placeholder shown while it has not.
+     */
+    private function pageOf(RentalAsset $asset): SeoPage
+    {
+        return new SeoPage(
+            '/locations/' . $asset->slug,
+            null,
+            Excerpt::of($this->contents->get(AssetPresentation::key($asset->id, 'intro')))
+        );
     }
 }

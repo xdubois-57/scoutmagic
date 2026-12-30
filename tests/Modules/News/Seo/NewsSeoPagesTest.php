@@ -57,8 +57,13 @@ final class NewsSeoPagesTest extends TestCase
     {
         return array_map(
             static fn (SeoPage $page): string => $page->path,
-            (new NewsSeoPages($this->articles))->seoPages()
+            $this->provider()->seoPages()
         );
+    }
+
+    private function provider(): NewsSeoPages
+    {
+        return new NewsSeoPages($this->articles);
     }
 
     public function testOnlyAnOnlinePublicIndexedArticleIsOffered(): void
@@ -75,6 +80,21 @@ final class NewsSeoPagesTest extends TestCase
         $this->assertSame(['/news', '/news/' . $offered], $paths);
         foreach ([$notIndexed, $members, $deadlinePassed, $scheduled, $draft] as $id) {
             $this->assertNotContains('/news/' . $id, $paths);
+            $this->assertNull($this->provider()->seoPage('/news/' . $id), 'the page asks the same rule');
+        }
+    }
+
+    public function testAPageAsksAboutItselfAndGetsWhatTheListSays(): void
+    {
+        $this->published(Article::VISIBILITY_PUBLIC, true);
+        $this->published(Article::VISIBILITY_PUBLIC, true);
+
+        foreach ($this->provider()->seoPages() as $page) {
+            $this->assertEquals($page, $this->provider()->seoPage($page->path), $page->path);
+            $this->assertNull($page->description, 'the article page renders its summary itself');
+        }
+        foreach (['/news/0', '/news/999999', '/news/1/form', '/newsletter'] as $path) {
+            $this->assertNull($this->provider()->seoPage($path), $path);
         }
     }
 

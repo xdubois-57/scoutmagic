@@ -9,7 +9,6 @@ declare(strict_types=1);
 namespace Tests\Core\Seo;
 
 use Core\Seo\SeoPage;
-use Core\Seo\SeoPageProvider;
 use Core\Seo\SeoPageProviders;
 use Core\Seo\SeoRegistry;
 use Core\Seo\SitemapService;
@@ -200,30 +199,4 @@ final class SitemapServiceTest extends TestCase
             $this->assertFalse(SeoRegistry::isPlainPath($path), $path);
         }
     }
-}
-
-/** A provider answering the pages it was given. */
-abstract class FakeSeoPages implements SeoPageProvider
-{
-    /** @param list<SeoPage> $pages */
-    public function __construct(private readonly array $pages)
-    {
-    }
-
-    public function seoPages(): array
-    {
-        return $this->pages;
-    }
-}
-
-final class FakeHomePages extends FakeSeoPages
-{
-}
-
-final class FakeNewsPages extends FakeSeoPages
-{
-}
-
-final class FakeOtherPages extends FakeSeoPages
-{
 }
