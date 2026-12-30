@@ -3204,6 +3204,10 @@ class OutboundMailControllerTest extends TestCase
         // The family's row puts « Second » first on Authentification, in bold.
         $this->assertMatchesRegularExpression('/fw-semibold">1\. Second/', $body);
         $this->assertStringNotContainsString('ne peuvent pas être lues', $body);
+        // The two groups and « Ordre par défaut » take the theme's colours:
+        // `table-light` stays near-white in the dark theme (#2163).
+        $this->assertSame(3, substr_count($body, '<tr class="table-group-heading"><th scope="rowgroup"'));
+        $this->assertStringNotContainsString('table-light', $body);
     }
 
     public function testTheRoutingPageSaysWhenTheExceptionsCannotBeRead(): void

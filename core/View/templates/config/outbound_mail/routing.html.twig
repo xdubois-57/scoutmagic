@@ -118,7 +118,7 @@
                 </thead>
                 <tbody>
                     {% for group in groups %}
-                        <tr class="table-light"><th scope="rowgroup" colspan="{{ lanes|length + 2 }}" class="small">{{ group.label }}</th></tr>
+                        <tr class="table-group-heading"><th scope="rowgroup" colspan="{{ lanes|length + 2 }}" class="small">{{ group.label }}</th></tr>
                         {% for row in group.rows %}
                             <tr>
                                 <th scope="row" class="fw-normal">{{ row.label }}</th>
@@ -127,7 +127,7 @@
                             </tr>
                         {% endfor %}
                     {% endfor %}
-                    <tr class="table-light"><th scope="rowgroup" colspan="{{ lanes|length + 2 }}" class="small">Ordre par défaut</th></tr>
+                    <tr class="table-group-heading"><th scope="rowgroup" colspan="{{ lanes|length + 2 }}" class="small">Ordre par défaut</th></tr>
                     <tr>
                         <th scope="row" class="fw-normal">Tous les autres</th>
                         {% for lane in lanes %}<td class="small">{{ r.order_cell(default_cells[lane.key], true) }}</td>{% endfor %}

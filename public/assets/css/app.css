@@ -907,6 +907,17 @@ body.cookie-banner-visible {
     overscroll-behavior: contain;
 }
 
+/* A heading row that groups the rows under it (« Ordre des relais »,
+   core/View/templates/config/outbound_mail/routing.html.twig). Bootstrap's
+   `.table-light` fixes a near-white background and black text whatever the
+   theme, so in the dark one the headings glared (issue #2163). This row takes
+   the theme's own tertiary background and body text: slightly apart from the
+   other rows in both themes. */
+.table-group-heading {
+    --bs-table-bg: var(--bs-tertiary-bg);
+    --bs-table-color: var(--bs-body-color);
+}
+
 /* Today's row in the SOS planning's phone list
    (modules/sos_staff/views/planning.html.twig). Bootstrap's `.table-warning`
    fixes a pale-yellow background and black text whatever the theme, while
