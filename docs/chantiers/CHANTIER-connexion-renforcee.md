@@ -2,7 +2,7 @@
 
 > **Sources**, dans cet ordre en cas de divergence :
 > 1. ce document ;
-> 2. la maquette [`maquettes/connexion-renforcee.html`](maquettes/connexion-renforcee.html), à ouvrir depuis une copie du dépôt (elle charge le Bootstrap du site), qui fait foi pour les écrans, les libellés et les états ;
+> 2. la maquette [`maquettes/connexion-renforcee.html`](maquettes/connexion-renforcee.html), à ouvrir depuis une copie du dépôt (elle charge le Bootstrap du site), qui fait foi pour les écrans, les libellés et les états. Sur les pages existantes, ses repères (visibles avec « Notes et repères ») disent ce qui existe déjà, ce qui s'ajoute (encadré vert) et où ;
 > 3. le ticket #2261.
 
 ## 0. Comment travailler
@@ -130,7 +130,7 @@
 
 - **La sous-page** `/admin/members/securite` (rôle `admin`) avec la recherche actuelle en premier onglet « Rechercher ». Les cases par rôle, et le **compteur** calculé avant d'enregistrer : comptes concernés, déjà en connexion renforcée, à guider (dont sans mot de passe), et à désactiver si on décoche (D9). Le changement est journalisé `security`.
 - **Le décochage** (D9) : il désactive en une transaction chez les comptes visés, puis envoie l'e-mail de sécurité à chacun, par une tâche de fond si le nombre l'exige.
-- **La fiche du membre** : une carte « Connexion » par compte (mot de passe défini ou non, clés, connexion renforcée et sa cause, application), avec « Réinitialiser le mot de passe » et « Retirer l'application d'authentification », chacune derrière une boîte de confirmation. On referme les sessions (`sessions_valid_from`), on envoie l'e-mail à la personne qui nomme l'acteur, et on journalise `security`. Il faut `RecentAuthentication` pour l'acteur, et on refuse sur son propre compte. Le cas superadmin suit D16.
+- **La fiche du membre** (`admin/members/show.html.twig`) : **une seule carte ajoutée**, « Connexion », placée **juste après « Données Desk »** (qui liste les adresses) ; le reste de la fiche ne change pas. Une ligne par compte (mot de passe défini ou non, clés, connexion renforcée et sa cause, application), avec « Réinitialiser le mot de passe » et « Retirer l'application d'authentification », chacune derrière une boîte de confirmation. On referme les sessions (`sessions_valid_from`), on envoie l'e-mail à la personne qui nomme l'acteur, et on journalise `security`. Il faut `RecentAuthentication` pour l'acteur, et on refuse sur son propre compte. Le cas superadmin suit D16.
 
 ### E. Proposition de clé numérique (D15)
 
