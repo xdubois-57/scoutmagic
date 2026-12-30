@@ -886,7 +886,9 @@ class RentalPaymentService
             $receivedCents,
             $depositCents,
             $totalCents,
-            $securityAmountCents
+            // Settled, the total is what the unit keeps: no security
+            // deposit on top of it any more.
+            $settledAt !== null ? null : $securityAmountCents
         );
 
         return [
@@ -918,6 +920,8 @@ class RentalPaymentService
             'balance_due_date' => $balanceDueDate,
             'hand_ticked' => $handTicked,
             'hand_ticked_cents' => array_sum($handTicked),
+            // A settlement is validated: the total is what the unit keeps.
+            'settled' => $settledAt !== null,
             'security_deposit' => [
                 'status' => $depositStatus,
                 'amount_cents' => $securityAmountCents,
@@ -1924,8 +1928,12 @@ class RentalPaymentService
                 $overpaidCents,
                 (int) ($status['finance_received_cents'] ?? $receivedCents) - (int) ($status['refunded_cents'] ?? 0)
             );
-        } elseif (is_int($depositCents) && !$status['deposit_received'] && $depositCents - $receivedCents > 0) {
-            $amountCents = min($depositCents - $receivedCents, $remainingCents);
+        } elseif (is_int($depositCents) && !$status['deposit_received']
+            && $depositCents - (int) $status['rental_counted_cents'] > 0
+        ) {
+            // The rental's money only: a security deposit ticked by hand
+            // does not pay the deposit (#2216).
+            $amountCents = min($depositCents - (int) $status['rental_counted_cents'], $remainingCents);
             $stage = 'deposit';
             $dueDate = $status['deposit_due_date'] ?? null;
         } else {

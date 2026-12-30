@@ -1335,8 +1335,9 @@ class RentalManagementController extends AbstractController
                             // What a payment step still lacked, kept with
                             // its tick (#2216) — read under the lock, so two
                             // ticks at once never both count the same money.
+                            $current = $this->bookingRepository->findById($booking->id) ?? $booking;
                             $amountCents = $done
-                                ? HandTickedPayments::amountWhenTicked($key, $this->paymentStatus($booking, $asset))
+                                ? HandTickedPayments::amountWhenTicked($key, $this->paymentStatus($current, $asset))
                                 : null;
                             $marks->set(
                                 $booking,

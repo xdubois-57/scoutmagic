@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Rental\Payment;
 
+use Modules\Rental\Booking\BookingMilestones;
 use Modules\Rental\Booking\RenterNextStep;
 use Modules\Rental\Payment\InvoiceBalance;
 use Modules\Rental\Stay\Settlement;
@@ -151,6 +152,7 @@ class InvoiceBalanceTest extends TestCase
             'received_cents' => 10000,
             'remaining_cents' => 71800,
             'refunded_cents' => 0,
+            'hand_ticked' => [BookingMilestones::SECURITY_DEPOSIT_RECEIVED => 15000],
             'hand_ticked_cents' => 15000,
         ];
         $balance = InvoiceBalance::of($status, null);
@@ -166,6 +168,48 @@ class InvoiceBalanceTest extends TestCase
 
         $byHandOnly = InvoiceBalance::of(['received_cents' => 0, 'hand_ticked_cents' => 15000] + $status, null);
         $this->assertSame('Reçu hors virement : 150,00 €.', $byHandOnly->receivedSentence());
+    }
+
+    /**
+     * Untracked, a settlement never counts the rental's ticks (#2216,
+     * review): deducted once here; the security deposit's cash is not,
+     * the settlement returns it on its own.
+     */
+    public function testAnUntrackedSettlementDeductsTheRentalTicksOnce(): void
+    {
+        $status = [
+            'tracked' => false,
+            'hand_ticked' => [
+                BookingMilestones::DEPOSIT_RECEIVED => 10000,
+                BookingMilestones::BALANCE_RECEIVED => 20000,
+                BookingMilestones::SECURITY_DEPOSIT_RECEIVED => 15000,
+            ],
+            'hand_ticked_cents' => 45000,
+        ];
+        $settlement = new Settlement(
+            id: 1,
+            bookingId: 9,
+            version: 1,
+            finalPersons: 20,
+            lines: [],
+            totalCents: 36000,
+            alreadyPaidCents: 0,
+            balanceCents: 36000,
+            securityDepositWithheldCents: 0,
+            securityDepositReturnCents: 0,
+            isValidated: true,
+            validatedAt: new \DateTimeImmutable('2027-07-20 10:00:00'),
+            validatedByMemberId: 1,
+            createdByMemberId: 1,
+            createdAt: new \DateTimeImmutable('2027-07-20 09:00:00'),
+            recordedKeptCents: 36000
+        );
+
+        $balance = InvoiceBalance::of($status, $settlement);
+
+        $this->assertSame(6000, $balance->dueCents);
+        $this->assertSame(30000, $balance->handCents);
+        $this->assertSame('Reçu hors virement : 300,00 €.', $balance->receivedSentence());
     }
 
     public function testWithoutATickTheReceivedSentenceIsUnchanged(): void

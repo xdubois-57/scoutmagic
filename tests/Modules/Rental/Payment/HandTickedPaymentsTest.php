@@ -168,4 +168,91 @@ class HandTickedPaymentsTest extends TestCase
 
         $this->assertSame($once, HandTickedPayments::forRenter($once));
     }
+
+    // ── Review of PR #2258 ─────────────────────────────────────────────
+
+    public function testATickMeasuresWhatIsDueNetOfRefunds(): void
+    {
+        $status = [
+            'total_cents' => 70000,
+            'received_cents' => 60000,
+            'refunded_cents' => 10000,
+            'deposit_cents' => 20000,
+            'hand_ticked' => [],
+            'security_deposit' => null,
+        ];
+
+        $this->assertSame(20000, HandTickedPayments::amountWhenTicked(BookingMilestones::BALANCE_RECEIVED, $status));
+    }
+
+    public function testASettledTotalHasNoSecurityDepositOnTop(): void
+    {
+        $status = [
+            'total_cents' => 70000,
+            'received_cents' => 60000,
+            'refunded_cents' => 0,
+            'deposit_cents' => 20000,
+            'hand_ticked' => [],
+            'settled' => true,
+            'security_deposit' => ['amount_cents' => 20000, 'received_cents' => 20000],
+        ];
+
+        $this->assertSame(10000, HandTickedPayments::amountWhenTicked(BookingMilestones::BALANCE_RECEIVED, $status));
+    }
+
+    public function testASecurityDepositTickedNeverPaysTheDeposit(): void
+    {
+        $sec = BookingMilestones::SECURITY_DEPOSIT_RECEIVED;
+        $renter = HandTickedPayments::forRenter(self::paymentStatus([$sec => 15000], 10000, 25000));
+
+        $this->assertFalse($renter['deposit_received']);
+        $this->assertSame(10000, $renter['rental_counted_cents']);
+        $this->assertSame(56800, $renter['remaining_cents']);
+    }
+
+    public function testAStepTickedForNothingIsStillDone(): void
+    {
+        $bal = BookingMilestones::BALANCE_RECEIVED;
+        $status = self::paymentStatus([$bal => 0], 66800, 25000);
+        $this->assertSame(0, $status['hand_ticked_cents']);
+
+        $renter = HandTickedPayments::forRenter($status);
+
+        $this->assertTrue($renter['fully_paid'], 'only the security deposit is left, which its own step asks');
+        $this->assertTrue(HandTickedPayments::onlySecurityDepositDue($renter));
+    }
+
+    public function testALegacyBalanceTickNeverDeductsADepositNobodyPaid(): void
+    {
+        $bal = BookingMilestones::BALANCE_RECEIVED;
+        $dep = BookingMilestones::DEPOSIT_RECEIVED;
+
+        $this->assertSame([$bal => 66800], HandTickedPayments::counted([$bal => null], 0, 25000, 81800, 15000));
+        $this->assertSame(
+            [$dep => 25000, $bal => 41800],
+            HandTickedPayments::counted([$dep => null, $bal => null], 0, 25000, 81800, 15000)
+        );
+        $this->assertSame([$bal => 41800], HandTickedPayments::counted([$bal => null], 25000, 25000, 81800, 15000));
+    }
+
+    public function testThePaidRentalIsComparedWithTheRentalAlone(): void
+    {
+        $bal = BookingMilestones::BALANCE_RECEIVED;
+        $sec = BookingMilestones::SECURITY_DEPOSIT_RECEIVED;
+        // Both ticked at 818 €, then the price rose by 100 €.
+        $status = [
+            'total_cents' => 91800,
+            'received_cents' => 0,
+            'remaining_cents' => 91800,
+            'deposit_cents' => 25000,
+            'hand_ticked' => [$bal => 66800, $sec => 15000],
+            'hand_ticked_cents' => 81800,
+            'security_deposit' => ['amount_cents' => 15000, 'received_cents' => 0],
+        ];
+
+        $renter = HandTickedPayments::forRenter($status);
+
+        $this->assertSame(10000, $renter['remaining_cents']);
+        $this->assertFalse($renter['fully_paid']);
+    }
 }

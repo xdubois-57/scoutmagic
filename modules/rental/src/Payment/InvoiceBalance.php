@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Rental\Payment;
 
+use Modules\Rental\Booking\BookingMilestones;
 use Modules\Rental\Stay\Settlement;
 use Modules\Rental\Support;
 
@@ -67,14 +68,33 @@ final class InvoiceBalance
 
             // Nothing records what was received here: a 0 is « unknown ».
             $received = $settlement->alreadyPaidCents > 0 ? $settlement->alreadyPaidCents : null;
+            // The settlement never counts the rental's ticks (its receipts
+            // are Finance's): deducted here, once. The security deposit's
+            // cash is not: an untracked settlement returns it on its own.
+            $rentalHand = self::rentalHandCents($status);
 
-            return new self(max(0, $settlement->balanceCents), $received, $overpaid, $overpaid);
+            return new self(
+                max(0, $settlement->balanceCents - $rentalHand),
+                $received,
+                $overpaid,
+                $overpaid,
+                $rentalHand
+            );
         }
 
         // Nothing records the transfers; what was ticked by hand is known.
         $agreed = self::agreedTotal($status);
 
         return new self($agreed !== null ? max(0, $agreed - $hand) : null, null, 0, 0, $hand);
+    }
+
+    /** @param array<string, mixed> $status */
+    private static function rentalHandCents(array $status): int
+    {
+        $ticked = is_array($status['hand_ticked'] ?? null) ? $status['hand_ticked'] : [];
+
+        return (int) ($ticked[BookingMilestones::DEPOSIT_RECEIVED] ?? 0)
+            + (int) ($ticked[BookingMilestones::BALANCE_RECEIVED] ?? 0);
     }
 
     /**

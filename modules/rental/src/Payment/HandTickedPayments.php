@@ -58,7 +58,13 @@ final class HandTickedPayments
             if (!array_key_exists($key, $ticks)) {
                 continue;
             }
-            $amount = $ticks[$key] ?? self::stepAmount($key, $depositCents, $totalCents, $securityCents);
+            $amount = $ticks[$key] ?? self::stepAmount(
+                $key,
+                $depositCents,
+                $totalCents,
+                $securityCents,
+                $receivedCents + ($counted[BookingMilestones::DEPOSIT_RECEIVED] ?? 0)
+            );
             if ($key === BookingMilestones::DEPOSIT_RECEIVED && $depositCents !== null && $depositCents > 0
                 && $receivedCents === $depositCents
             ) {
@@ -91,7 +97,8 @@ final class HandTickedPayments
             return null;
         }
 
-        $received = (int) ($status['received_cents'] ?? 0);
+        // Net of what went back, as Finance counts what is still due.
+        $received = (int) ($status['received_cents'] ?? 0) - (int) ($status['refunded_cents'] ?? 0);
         $hand = is_array($status['hand_ticked'] ?? null) ? $status['hand_ticked'] : [];
         unset($hand[$key]);
         $rentalCounted = $received;
@@ -130,25 +137,35 @@ final class HandTickedPayments
 
         $hand = (int) ($status['hand_ticked_cents'] ?? 0);
         $received = (int) ($status['received_cents'] ?? 0);
+        $ticked = is_array($status['hand_ticked'] ?? null) ? $status['hand_ticked'] : [];
         $status['finance_received_cents'] = $received;
-        if ($hand <= 0) {
+        $status['rental_counted_cents'] = $received;
+        // A step ticked for nothing — the money was already in — still
+        // says the step is done: only no tick at all leaves Finance's answer.
+        if ($ticked === []) {
             return $status;
         }
 
         $counted = $received + $hand;
+        // The rental's money: a security deposit ticked by hand never
+        // makes up the deposit's or the rental's threshold.
+        $rentalCounted = $received;
+        foreach (self::RENTAL_KEYS as $rentalKey) {
+            $rentalCounted += (int) ($ticked[$rentalKey] ?? 0);
+        }
         $status['received_cents'] = $counted;
+        $status['rental_counted_cents'] = $rentalCounted;
         $status['remaining_cents'] = max(0, (int) ($status['remaining_cents'] ?? 0) - $hand);
 
         $deposit = $status['deposit_cents'] ?? null;
-        $status['deposit_received'] = is_int($deposit) && $counted >= $deposit;
+        $status['deposit_received'] = is_int($deposit) && $rentalCounted >= $deposit;
         $total = $status['total_cents'] ?? null;
-        $ticked = is_array($status['hand_ticked'] ?? null) ? $status['hand_ticked'] : [];
         // The balance step is done once everything counted covers the total
         // — or the rental, when the balance was ticked by hand: what is left
         // then is the security deposit's, which its own step asks for.
         $status['fully_paid'] = is_int($total) && $total > 0 && ($counted >= $total
             || (array_key_exists(BookingMilestones::BALANCE_RECEIVED, $ticked)
-                && $counted >= $total - self::securityCents($status)));
+                && $rentalCounted >= $total - self::securityCents($status)));
 
         $security = is_array($status['security_deposit'] ?? null) ? $status['security_deposit'] : null;
         $securityTicked = array_key_exists(BookingMilestones::SECURITY_DEPOSIT_RECEIVED, $ticked);
@@ -182,21 +199,40 @@ final class HandTickedPayments
     /**
      * The step's amount as it reads today, for a tick stored without one.
      */
-    private static function stepAmount(string $key, ?int $depositCents, ?int $totalCents, ?int $securityCents): int
-    {
+    /**
+     * The step's amount as it reads today, for a tick stored without one:
+     * the balance is the rental less what was counted for it — Finance's
+     * receipts and the deposit's tick — never less a deposit nobody paid.
+     */
+    private static function stepAmount(
+        string $key,
+        ?int $depositCents,
+        ?int $totalCents,
+        ?int $securityCents,
+        int $rentalCountedCents
+    ): int {
         $security = max(0, (int) $securityCents);
         $rental = $totalCents !== null ? $totalCents - $security : 0;
 
         return match ($key) {
             BookingMilestones::DEPOSIT_RECEIVED => (int) $depositCents,
-            BookingMilestones::BALANCE_RECEIVED => max(0, $rental - (int) $depositCents),
+            BookingMilestones::BALANCE_RECEIVED => max(0, $rental - $rentalCountedCents),
             default => $security,
         };
     }
 
-    /** @param array<string, mixed> $status */
+    /**
+     * The security deposit on top of the rental. Nothing once a settlement
+     * is validated: the total is then what the unit keeps, the security
+     * deposit's share of it included (`settled`, statusFor()).
+     *
+     * @param array<string, mixed> $status
+     */
     private static function securityCents(array $status): int
     {
+        if (($status['settled'] ?? false) === true) {
+            return 0;
+        }
         $security = is_array($status['security_deposit'] ?? null) ? $status['security_deposit'] : [];
 
         return max(0, (int) ($security['amount_cents'] ?? 0));
