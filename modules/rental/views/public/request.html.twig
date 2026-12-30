@@ -28,8 +28,9 @@
             <div class="alert alert-danger" role="alert">{{ error }}</div>
         {% endfor %}
 
-        <form method="post" action="/locations/{{ asset.slug }}/demande">
+        <form method="post" action="/locations/{{ asset.slug }}/demande" data-submit-lock>
             {{ csrf_field()|raw }}
+            {{ creation_field()|raw }}
 
             <fieldset class="mb-4">
                 <legend class="h5">Votre séjour</legend>
@@ -199,4 +200,8 @@
             <button type="submit" class="btn btn-primary">Envoyer ma demande</button>
         </form>
     </div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ asset('/assets/js/form-submit-lock.js') }}" defer></script>
 {% endblock %}

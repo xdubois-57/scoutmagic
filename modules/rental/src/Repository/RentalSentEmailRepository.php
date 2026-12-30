@@ -132,6 +132,23 @@ class RentalSentEmailRepository
         return $row !== false && (int) $row[0] > 0 && (int) $row[1] === 0;
     }
 
+    /** Whether an e-mail carrying the booking's tracking link has left. */
+    public function trackingLinkSent(int $bookingId): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM rental_booking_sent_emails
+             WHERE booking_id = ? AND kind IN (?, ?) AND status = ?'
+        );
+        $stmt->execute([
+            $bookingId,
+            SentEmail::KIND_ACKNOWLEDGEMENT,
+            SentEmail::KIND_TRACKING_LINK,
+            SentEmail::STATUS_SENT,
+        ]);
+
+        return (int) $stmt->fetchColumn() > 0;
+    }
+
     /**
      * How many e-mails of this kind were logged for the booking since
      * `$since`, sent or not — the ceiling of « Écrire au locataire ».

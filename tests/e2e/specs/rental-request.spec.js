@@ -221,7 +221,9 @@ test.describe('Rentals', () => {
         // the failure and nothing in the message to say so.
         await waitOutHumanCheckDelay(renter);
 
-        await renter.getByRole('button', { name: 'Envoyer ma demande' }).click();
+        // A double click, as a hurried visitor sends it: one request, and the
+        // confirmation rather than « Cette période n'est pas disponible » (#2217).
+        await renter.getByRole('button', { name: 'Envoyer ma demande' }).dblclick();
 
         // --- What the visitor gets back. ---
         // A reference they can quote, which is also what a reply's subject

@@ -15393,6 +15393,9 @@ if ($isEnabled('rental')) {
             stayService: $rentalStayService,
             // Managers who could not be told of a request are said (#1221).
             journalService: $journalService,
+            // A double tap on the request form is one request (#2217).
+            creations: $creationGuard,
+            sentEmails: new \Modules\Rental\Repository\RentalSentEmailRepository($pdo, $encryptionService),
             // The privacy policy the renter takes note of, and its archived
             // version the booking cites (chantier RGPD, IT-06).
             privacyPolicy: $privacyPolicyService,

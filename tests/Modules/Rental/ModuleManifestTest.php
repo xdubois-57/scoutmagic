@@ -230,10 +230,11 @@ class ModuleManifestTest extends TestCase
      *
      * 1.66.0 offers its public assets to search engines (`seo`, #2191).
      * 1.66.1 settles a per-person price on the real head count (#2218).
+     * 1.66.2 records one request for a double tap on its form (#2217).
      */
     public function testTheVersionIncludesPortableUnicodePdfs(): void
     {
-        $this->assertSame('1.66.1', $this->manifest->version);
+        $this->assertSame('1.66.2', $this->manifest->version);
     }
 
     /**

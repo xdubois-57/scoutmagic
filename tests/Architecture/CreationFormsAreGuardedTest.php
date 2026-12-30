@@ -23,6 +23,7 @@ final class CreationFormsAreGuardedTest extends TestCase
         'MassMail\\Controller\\MassMailController' => 'mass_mail/views/compose.html.twig',
         'Gallery\\Controller\\GalleryChiefController' => 'gallery/views/album_form.html.twig',
         'Calendar\\Controller\\CalendarChiefController' => null,
+        'Rental\\Controller\\RentalRequestController' => 'rental/views/public/request.html.twig',
     ];
 
     public function testTheCompositionRootHandsTheGuardToEveryOne(): void

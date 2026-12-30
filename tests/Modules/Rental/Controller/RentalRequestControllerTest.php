@@ -311,7 +311,10 @@ class RentalRequestControllerTest extends TestCase
             ),
             journalService: $journalService,
             // The privacy policy in force, archived on read (chantier RGPD, IT-06).
-            privacyPolicy: $this->privacyPolicy()
+            privacyPolicy: $this->privacyPolicy(),
+            // One send, one request (#2217), as public/index.php wires it.
+            creations: new \Core\Creation\CreationGuard(new \Core\Creation\CreationClaimRepository($this->pdo)),
+            sentEmails: new \Modules\Rental\Repository\RentalSentEmailRepository($this->pdo, $this->encryption)
         );
 
         if (session_status() === PHP_SESSION_NONE) {
@@ -770,6 +773,110 @@ class RentalRequestControllerTest extends TestCase
 
         $this->assertSame(1, $this->bookingCount());
         $this->assertStringContainsString('alert-danger', (string) $response->getBody());
+    }
+
+    // ── One send, one request (#2217) ───────────────────────────────────
+
+    public function testADoubleSendIsOneRequestAnsweredTwiceAlike(): void
+    {
+        $assetId = $this->createAsset();
+        $this->addManager($assetId, 'manager@unite.test');
+        $this->addAccount('manager@unite.test');
+        $body = $this->validBody(['creation_token' => \Core\Creation\CreationToken::draw()]);
+
+        $first = $this->submit($body);
+        $mails = count($this->sentMail);
+        // The second request read the session before the first wrote to it.
+        unset($_SESSION['_rental_request_receipt']);
+        $second = $this->submit($body);
+
+        $this->assertSame(self::SENT, $first->getHeaders()['Location'] ?? null);
+        $this->assertSame(self::SENT, $second->getHeaders()['Location'] ?? null);
+        $this->assertSame(1, $this->bookingCount());
+        $this->assertSame(1, $mails);
+        $this->assertCount(1, $this->sentMail);
+        $this->assertCount(1, $this->notifications);
+        $receipt = \Modules\Rental\Booking\RequestReceipt::read($assetId) ?? self::fail('no receipt');
+        $this->assertSame('jeanne.martin@example.be', $receipt['email']);
+        $this->assertTrue($receipt['acknowledged']);
+    }
+
+    public function testASecondSendSaysTheAcknowledgementDidNotLeaveWhenTheFirstFailed(): void
+    {
+        $assetId = $this->createAsset();
+        $this->refusedRecipient = 'jeanne.martin@example.be';
+        $body = $this->validBody(['creation_token' => \Core\Creation\CreationToken::draw()]);
+
+        $this->submit($body);
+        unset($_SESSION['_rental_request_receipt']);
+        $second = $this->submit($body);
+
+        $this->assertSame(self::SENT, $second->getHeaders()['Location'] ?? null);
+        $receipt = \Modules\Rental\Booking\RequestReceipt::read($assetId) ?? self::fail('no receipt');
+        $this->assertFalse($receipt['acknowledged']);
+    }
+
+    public function testASignedInDoubleSendWithItsOwnAddressLandsBothOnTheTrackingPage(): void
+    {
+        $this->createAsset();
+        AuthSession::login(1, 'jeanne.martin@example.be', 'identified');
+        $this->twig->addGlobal('is_authenticated', true);
+        $body = $this->validBody(['creation_token' => \Core\Creation\CreationToken::draw()], withHumanCheck: false);
+
+        $first = $this->submit($body);
+        $second = $this->submit($body);
+
+        $location = (string) ($first->getHeaders()['Location'] ?? '');
+        $this->assertStringStartsWith('/locations/suivi/', $location);
+        $this->assertSame($location, $second->getHeaders()['Location'] ?? null);
+        $this->assertSame(1, $this->bookingCount());
+        $this->assertCount(1, $this->sentMail);
+    }
+
+    public function testASignedInSecondSendConfirmsWhenTheTrackingTokenCannotBeReadBack(): void
+    {
+        $assetId = $this->createAsset();
+        AuthSession::login(1, 'jeanne.martin@example.be', 'identified');
+        $this->twig->addGlobal('is_authenticated', true);
+        $body = $this->validBody(['creation_token' => \Core\Creation\CreationToken::draw()], withHumanCheck: false);
+
+        $this->submit($body);
+        $this->pdo->prepare('UPDATE rental_bookings SET tracking_token_encrypted = ?')->execute(['unreadable']);
+        $second = $this->submit($body);
+
+        $this->assertSame(self::SENT, $second->getHeaders()['Location'] ?? null);
+        $this->assertNotNull(\Modules\Rental\Booking\RequestReceipt::read($assetId));
+        $this->assertSame(1, $this->bookingCount());
+    }
+
+    public function testARefusedSendGivesItsTokenBackToTheSamePage(): void
+    {
+        $this->createAsset();
+        $this->assertSame(302, $this->submit($this->validBody(['email' => 'first@example.be']))->getStatusCode());
+        $token = \Core\Creation\CreationToken::draw();
+
+        $refused = $this->submit($this->validBody(['creation_token' => $token]));
+        $corrected = $this->submit($this->validBody([
+            'creation_token' => $token,
+            'arrival' => $this->arrival(60),
+            'departure' => $this->departure(63),
+        ]));
+
+        $this->assertStringContainsString('alert-danger', (string) $refused->getBody());
+        $this->assertStringContainsString('value="jeanne.martin@example.be"', (string) $refused->getBody());
+        $this->assertSame(self::SENT, $corrected->getHeaders()['Location'] ?? null);
+        $this->assertSame(2, $this->bookingCount());
+    }
+
+    public function testTheFormCarriesACreationTokenAndLocksItsButton(): void
+    {
+        $this->createAsset();
+
+        $form = $this->renderForm();
+
+        $this->assertMatchesRegularExpression('/name="creation_token" value="[0-9a-f-]{36}"/', $form);
+        $this->assertMatchesRegularExpression('/<form method="post"[^>]*data-submit-lock>/', $form);
+        $this->assertStringContainsString('/assets/js/form-submit-lock.js', $form);
     }
 
     public function testAnUntickedConditionsBoxIsRefused(): void
