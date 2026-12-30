@@ -996,7 +996,7 @@ class SendBatchHandlerTest extends TestCase
         $update = $this->pdo->prepare(
             "UPDATE mass_mail_emails
                 SET subject = 'Camp de {{Prenom}}',
-                    body_html = '<p>Bonjour {{Prenom}}, le camp approche.</p>',
+                    body_html = '<p>Bonjour {{Prenom}}, le camp approche.</p><p>À bientôt &amp; merci</p>',
                     list_type = 'mail_merge',
                     audience_id = ?
               WHERE id = ?"
@@ -1042,6 +1042,8 @@ class SendBatchHandlerTest extends TestCase
         $this->assertSame('Camp de Prenom', $copy->subject);
         $this->assertStringContainsString('Bonjour Prenom,', $copy->bodyHtml);
         $this->assertStringNotContainsString('{{', $copy->bodyHtml);
+        // Its text part is converted like the real message's (#2189).
+        $this->assertSame("Bonjour Prenom, le camp approche.\n\nÀ bientôt & merci", $copy->bodyText);
     }
 
     /** An ordinary mailing personalises no subject, so the copy keeps it. */
@@ -1393,6 +1395,35 @@ class SendBatchHandlerTest extends TestCase
 
         $this->assertStringNotContainsString('<script>', (string) $capturedBody);
         $this->assertStringContainsString('&lt;script&gt;', (string) $capturedBody);
+    }
+
+    /**
+     * Issue #2189: the text part keeps paragraphs apart, decodes entities
+     * and keeps a link's address working.
+     */
+    public function testTheTextPartIsReadable(): void
+    {
+        $this->pdo->exec('DELETE FROM mass_mail_deliveries');
+        $this->pdo->exec('DELETE FROM mass_mail_emails');
+        [$emailId] = $this->createMergeEmailWithRecipient(['Prenom' => "L'Aîné", 'Montant' => '1']);
+        $this->pdo->prepare('UPDATE mass_mail_emails SET body_html = ? WHERE id = ?')->execute([
+            '<p>Bonjour {{Prenom}},</p><p><a href="https://example.org/w?a=1&amp;b=2">Infos</a></p><p>À bientôt</p>',
+            $emailId,
+        ]);
+
+        $text = '';
+        $mailService = $this->mailServiceDouble();
+        $mailService->method('send')->willReturnCallback(function (...$args) use (&$text): void {
+            $text = $args[3];
+        });
+
+        (new SendBatchHandler())->handle([], $this->buildContext($mailService));
+
+        $this->assertStringStartsWith(
+            "Bonjour L'Aîné,\n\nInfos : https://example.org/w?a=1&b=2\n\nÀ bientôt\n\n---\n",
+            $text
+        );
+        $this->assertStringContainsString('/mass-mail/unsubscribe/', $text);
     }
 
     public function testMergeRecipientWhoseAudienceRowWasPurgedFailsExplicitly(): void

@@ -3536,7 +3536,7 @@ per-message in `Task\SendBatchHandler`, at actual send time, via
 `Service\MergeRenderer`: `{{tokens}}` matched case-insensitively against
 headers, every substituted body value **always HTML-escaped** (file cells
 are arbitrary input landing inside the sanitized body), subject rendered
-as plain text, unknown tokens left visible rather than silently swallowed. `renderHtml()` ends with `Core\Security\HtmlSanitizer` on the **merged** text (#1929): a section is a cut on the HTML string, so what the save-time pass cleaned is no longer what is output once the cut is made — the preview, the family's "as sent" page and the e-mail all go through that one method.
+as plain text, unknown tokens left visible rather than silently swallowed. In the HTML body a token's **name** is entity-decoded before it is looked up — the editor stores « Montant & frais » as `{{Montant &amp; frais}}` — and never in the subject (#2189). The import writes a numeric cell with no format of its own as French Excel shows it (15 significant digits, decimal comma, no exponent), and every text part is `EmailTemplateRenderer::toPlainText()`, never a `strip_tags()`. `renderHtml()` ends with `Core\Security\HtmlSanitizer` on the **merged** text (#1929): a section is a cut on the HTML string, so what the save-time pass cleaned is no longer what is output once the cut is made — the preview, the family's "as sent" page and the e-mail all go through that one method.
 Test mode gains a per-recipient preview (`GET
 /mass-mail/{id}/merge-preview?offset=N`, `getMergePreview()`) that pages
 through rows with real substituted values and surfaces unknown tokens and

@@ -57,6 +57,8 @@ Chaque colonne devient une variable : écrivez {{Prenom}} ou
 « Variable ». Une variable inconnue reste visible telle quelle, et
 l'aperçu de test la signale.
 
+Un nombre sans format arrive comme « 80,1 » ; sinon, formatez la cellule.
+
 ## Qui est l'expéditeur
 
 Le message part sous le nom de votre section suivi de celui de l'unité,
@@ -76,10 +78,8 @@ fichier. L'e-mail de test part avec la ligne affichée : repérez-y une
 colonne mal nommée ou une cellule vide. Seuls l'importateur du fichier
 et le Staff d'Unité y ont accès.
 
-Pour modifier le texte, utilisez « Repasser en brouillon ». L'onglet
-« Destinataires » montre le fichier importé, avec toutes ses colonnes.
+« Repasser en brouillon » rouvre le texte. L'onglet « Destinataires »
+montre le fichier importé.
 
-Les destinataires extérieurs à l'unité disposent du même lien de
-désinscription que les membres, et le fichier importé est effacé
-automatiquement après usage — les données ne restent pas
-indéfiniment sur le site.
+Les destinataires extérieurs ont le même lien de désinscription, et le
+fichier importé est effacé après usage.
