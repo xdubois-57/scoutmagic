@@ -415,7 +415,8 @@ class EmailTemplateRenderer
             static function (array $match): string {
                 $url = trim($match[2]);
                 $label = trim(strip_tags($match[3]));
-                $decode = static fn (string $text): string => html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $decode = static fn (string $text): string
+                    => html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
                 if ($url === '' || $label === '' || $decode($label) === $decode($url)) {
                     return $url !== '' ? $url : $label;
