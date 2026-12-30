@@ -137,6 +137,48 @@ class ResponseService
     }
 
     /**
+     * The sum of every number field over the given responses — the
+     * responses page's « Total » row (issue #2247). A field's TYPE decides,
+     * never its label or what a value looks like: a text answer « 12 » is
+     * not added up.
+     *
+     * A quantity (priced or capped) counts what storedQuantity() says, so
+     * an answer the server would refuse today adds nothing, as in the
+     * capacity total. A plain number field takes decimals, and its own
+     * stored figure counts as written; anything that is not a finite
+     * number of zero or more adds nothing.
+     *
+     * @param FormField[] $fields
+     * @param int[] $responseIds
+     * @return array<int, float> number field id => total
+     */
+    public function numberTotals(array $fields, array $responseIds): array
+    {
+        $numberFields = [];
+        foreach ($fields as $field) {
+            if ($field->fieldType === FormField::TYPE_NUMBER) {
+                $numberFields[$field->id] = $field;
+            }
+        }
+
+        $values = $this->responseRepository->getValuesForFields($responseIds, array_keys($numberFields));
+
+        $totals = [];
+        foreach ($numberFields as $fieldId => $field) {
+            $totals[$fieldId] = 0.0;
+            foreach ($values[$fieldId] ?? [] as $stored) {
+                if ($field->isQuantity()) {
+                    $totals[$fieldId] += $field->storedQuantity($stored) ?? 0;
+                } elseif (is_numeric($stored) && (float) $stored >= 0 && is_finite((float) $stored)) {
+                    $totals[$fieldId] += (float) $stored;
+                }
+            }
+        }
+
+        return $totals;
+    }
+
+    /**
      * Shared by the confirmation email and Controller\FormController's
      * confirmation screen (module spec §16: "SEPA QR code in both") — a
      * second QR render for the screen is a deliberate, cheap trade-off

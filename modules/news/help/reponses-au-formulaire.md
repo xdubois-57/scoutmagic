@@ -27,6 +27,10 @@ chef d'unité seulement — n'importe laquelle. Corriger à la place de
 quelqu'un sert à rectifier une erreur manifeste, jamais à décider pour
 lui.
 
+La première ligne, **Total (N)**, additionne les champs de type Nombre
+et les montants des N réponses du filtre affiché, toutes pages
+comprises.
+
 ## Suivre les paiements
 
 Si l'évènement est payant, deux colonnes s'ajoutent : **Attendu**, la
@@ -45,8 +49,8 @@ un virement fait en une fois pour plusieurs enfants.
 
 « Exporter » télécharge ce que le filtre affiche, dans le même ordre :
 réponses, montant attendu, montant reçu, état du paiement et état du
-billet. C'est dans un tableur qu'on fait les comptes d'une soirée. Le
-fichier est réutilisable tel quel comme audience de publipostage.
+billet. Le fichier est réutilisable tel quel comme audience de
+publipostage.
 
 « Écrire » prépare un brouillon de publipostage adressé aux personnes
 que le filtre affiche, et vous dépose dans l'écran de composition.

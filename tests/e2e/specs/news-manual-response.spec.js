@@ -138,6 +138,9 @@ test('a form of the former site is taken over: its communication, its 2024 trans
     const added = page.getByRole('table').getByRole('row', { name: new RegExp(`^${FAMILY_EMAIL}`) });
     await expect(added.getByText('Partiel', { exact: true })).toBeVisible();
     await expect(added.getByText('Ajoutée à la main')).toBeVisible();
+    // The totals of the column, right under the headings (issue #2247).
+    const totals = page.getByRole('table').locator('tr[data-response-totals]');
+    await expect(totals.locator('th, td')).toHaveText(['Total (1)', '2', '36,00 €', '20,00 €', '', '']);
 
     // The site gave it once: a second response cannot have it, and what was
     // typed stays.
