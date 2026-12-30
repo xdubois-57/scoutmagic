@@ -86,6 +86,7 @@ final class AlertSurfaces
             Check\RemoteQuotaCheck::KEY => 'Espace hors site',
             Check\AuthenticationLaneCheck::KEY => 'Voie d\'authentification',
             Check\DeferredMailBacklogCheck::KEY => 'Messages différés',
+            Check\UnsentMailCheck::KEY => 'E-mails jamais partis',
             Check\MailDnsRecordsCheck::KEY => 'Enregistrements DNS de l\'e-mail',
             Check\WebServerRulesCheck::KEY => 'Règles du serveur web',
             Check\WebServerSelfCheckCheck::KEY => 'Contrôle du serveur web',
@@ -158,6 +159,11 @@ final class AlertSurfaces
                 'path' => Check\WebServerRulesCheck::HELP_PATH,
                 'label' => Check\WebServerRulesCheck::HELP_LABEL,
                 'why' => Check\WebServerSelfCheckCheck::ATTENTION_WHY,
+            ],
+            Check\UnsentMailCheck::KEY => [
+                'path' => Check\UnsentMailCheck::ACTION_PATH,
+                'label' => Check\UnsentMailCheck::ACTION_LABEL,
+                'why' => Check\UnsentMailCheck::ATTENTION_WHY,
             ],
         ];
     }

@@ -86,7 +86,7 @@ final class DeferredMailRepository
     /**
      * The messages whose next attempt is due, oldest first.
      *
-     * @param (callable(?string): void)|null $onUnreadable Told the origin of
+     * @param (callable(?string, int): void)|null $onUnreadable Told the origin (and the id) of
      *        each row this call abandons as unreadable (see below), so the
      *        drain can report it to the sender like any other abandonment
      *        (issue #1454). The origin is a plain column: reading it never
@@ -131,7 +131,7 @@ final class DeferredMailRepository
                 // window to ask why.
                 $this->abandon((int) $row['id'], (int) $row['attempts'], 'contenu illisible');
                 if ($onUnreadable !== null) {
-                    $onUnreadable(isset($row['origin']) ? (string) $row['origin'] : null);
+                    $onUnreadable(isset($row['origin']) ? (string) $row['origin'] : null, (int) $row['id']);
                 }
             }
         }
@@ -271,6 +271,32 @@ final class DeferredMailRepository
         return array_map('strval', $statement->fetchAll(PDO::FETCH_COLUMN));
     }
 
+    /**
+     * Mark an abandoned message as one nobody shows (issue #2188): it never
+     * left, and no module tells its sender so — the « E-mails jamais
+     * partis » alert counts these.
+     */
+    public function markUnseen(int $id): void
+    {
+        $this->pdo->prepare('UPDATE mail_deferred_messages SET unseen = 1 WHERE id = ? AND status = ?')
+            ->execute([$id, DeferredMessage::STATUS_ABANDONED]);
+    }
+
+    /**
+     * How many messages were abandoned unseen at or after $since (issue
+     * #2188) — a count only: the alert names no recipient and no subject,
+     * so nothing here reads a payload.
+     */
+    public function countUnseenAbandonedSince(string $since): int
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM mail_deferred_messages WHERE status = ? AND unseen = 1 AND settled_at >= ?'
+        );
+        $statement->execute([DeferredMessage::STATUS_ABANDONED, $since]);
+
+        return (int) $statement->fetchColumn();
+    }
+
     public function countAbandoned(): int
     {
         $statement = $this->pdo->prepare('SELECT COUNT(*) FROM mail_deferred_messages WHERE status = ?');
@@ -319,7 +345,8 @@ final class DeferredMailRepository
     {
         $this->pdo->prepare(
             'UPDATE mail_deferred_messages
-             SET status = ?, attempts = 0, last_reason = \'\', next_attempt_at = ?, expires_at = ?, settled_at = NULL
+             SET status = ?, attempts = 0, last_reason = \'\', next_attempt_at = ?, expires_at = ?, settled_at = NULL,
+                 unseen = 0
              WHERE id = ? AND status = ?'
         )->execute([
             DeferredMessage::STATUS_PENDING,

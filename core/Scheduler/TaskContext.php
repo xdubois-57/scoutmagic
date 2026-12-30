@@ -128,6 +128,21 @@ class TaskContext
     }
 
     /**
+     * $moduleId's answer to a core hook several modules implement, each
+     * for what it sent itself (`TaskCapabilities::registerPerModule()`,
+     * issue #2188) — null when that module registered none, is not
+     * enabled right now, or this context carries no capabilities.
+     *
+     * @template T of object
+     * @param class-string<T> $interface
+     * @return T|null
+     */
+    public function getOptionalFor(string $interface, string $moduleId): ?object
+    {
+        return $this->capabilities?->resolveForModule($interface, $moduleId);
+    }
+
+    /**
      * Another module's capability for ERASING what that module still holds
      * about a business object of the caller's — available whether or not
      * the module is enabled (null when it was never registered, when its
