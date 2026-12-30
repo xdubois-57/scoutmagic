@@ -14,9 +14,7 @@ use Core\Http\Response;
 use Core\Member\MemberNotFoundException;
 use Core\Member\MemberService;
 use Core\Security\AuthSession;
-use Core\Security\Role;
 use Modules\MassMail\Api\MassMailQueryInterface;
-use Modules\MassMail\Service\TargetEmailLink;
 use Twig\Environment;
 
 /**
@@ -43,16 +41,15 @@ class MemberEmailController extends AbstractController
      * never a `members` one; `{target_id}` is the entry (one target of a
      * communication, issue #999). role_min: identified, additionally scoped
      * server-side (role_min alone is not the real boundary, same principle
-     * as MemberController::show()) to chief/admin or the member themselves
-     * via MemberService::canAccess(). On top of that,
+     * as MemberController::show()) to the members linked to the account via
+     * MemberService::canOpenFamilyPage(), whatever its role. On top of that,
      * findEmailDetailForMember() re-verifies server-side that the target
      * really belongs to this member, so a target id from one member's page
      * can never be reused to read another member's mail.
      *
-     * « Cette communication concerne aussi … » names the other members the
-     * same classic-list communication was meant for **only when this reader
-     * may already open their page** — canAccess() again, for each — with a
-     * link to their own entry. Nobody else is ever named.
+     * The page says nothing of the other members the same communication was
+     * meant for, nor how many they are (issue #2207), even when the account
+     * is linked to them too: each has the entry on their own page.
      *
      * @param array<string, string> $params
      */
@@ -61,15 +58,13 @@ class MemberEmailController extends AbstractController
         $memberYearId = (int) $params['id'];
         $targetId = (int) $params['target_id'];
         $userEmail = AuthSession::getEmail() ?? '';
-        $userRole = AuthSession::getRole();
 
-        // Same rule as the family page this entry hangs from (issue #1266):
-        // the family, or the unit leader — a chief outside the family reads
-        // the communication from the mass-mail module, not through a
-        // member's page.
-        if (!$this->memberService->canOpenFamilyPage($userEmail, $memberYearId, $userRole)) {
+        // Same rule as the family page this entry hangs from (issue #2207):
+        // the family alone. The staff read the communication from the
+        // mass-mail module, not through a member's page.
+        if (!$this->memberService->canOpenFamilyPage($userEmail, $memberYearId)) {
             return $this->forbidden(
-                "Ce courrier n'est consultable que par la famille de la personne concernée et par le Chef d'Unité.",
+                "Ce courrier n'est consultable que par la famille de la personne concernée.",
                 $request
             );
         }
@@ -77,6 +72,9 @@ class MemberEmailController extends AbstractController
         try {
             $profile = $this->memberService->getMemberProfile($memberYearId);
         } catch (MemberNotFoundException $e) {
+            // @catch-unreachable canOpenFamilyPage(), just above, answers true only after reading this
+            // member_years row; getMemberProfile() reads the same row next, in this request, so only a
+            // delete landing between the two reads ends here.
             return new Response('Member not found', 404);
         }
 
@@ -85,13 +83,9 @@ class MemberEmailController extends AbstractController
             return new Response('Not found', 404);
         }
 
-        $alsoConcerns = $this->alsoConcerns($detail['other_targets'], $userEmail, $userRole);
-
         return $this->render('members/email_detail.html.twig', [
             'member' => $profile,
             'email' => $detail,
-            'also_concerns' => array_slice($alsoConcerns, 0, self::ALSO_CONCERNS_SHOWN),
-            'also_concerns_more' => max(0, count($alsoConcerns) - self::ALSO_CONCERNS_SHOWN),
             // Real ancestor page: the member's own page this email was
             // listed on — a breadcrumb_trail, not a `parents` menu label
             // (design.md §7.3).
@@ -99,87 +93,5 @@ class MemberEmailController extends AbstractController
                 ['label' => $profile->getDisplayName(), 'url' => '/members/' . $profile->memberYearId],
             ],
         ]);
-    }
-
-    /**
-     * How many of the other members are named before « et N autres » — a
-     * chief opening one entry of « Membres actifs » may see every other
-     * member, and four hundred names are not a sentence.
-     */
-    private const ALSO_CONCERNS_SHOWN = 10;
-
-    /**
-     * The other targets this reader may see, named, each with a link to its
-     * own entry when it has a member_years row to go through — and named
-     * without one otherwise (the link would have nowhere to land).
-     *
-     * A member without that row has no page to check canAccess() against,
-     * so only a role that opens every page (chief and above) names them: the
-     * same answer canAccess() gives such a role, and no name for anybody
-     * else.
-     *
-     * @param list<array{target_id: int, member_id: int, scout_year_id: int|null}> $others
-     * @return list<array{name: string, url: string|null}>
-     */
-    private function alsoConcerns(array $others, string $userEmail, string $userRole): array
-    {
-        $byYear = [];
-        foreach ($others as $other) {
-            if ($other['scout_year_id'] !== null) {
-                $byYear[$other['scout_year_id']][] = $other['member_id'];
-            }
-        }
-        $memberYearIds = [];
-        $displayNames = [];
-        foreach ($byYear as $scoutYearId => $memberIds) {
-            foreach ($this->memberService->findMemberYearIdsByMembersAndYear($memberIds, $scoutYearId) as $id => $my) {
-                $memberYearIds[$scoutYearId . ':' . $id] = $my;
-            }
-            foreach ($this->memberService->findDisplayNamesByMemberIds($memberIds, $scoutYearId) as $id => $name) {
-                $displayNames[$scoutYearId . ':' . $id] = $name;
-            }
-        }
-        $opensEveryPage = Role::fromString($userRole)->hasAccess(Role::ADMIN);
-
-        $named = [];
-        $withoutName = [];
-        foreach ($others as $other) {
-            $key = $other['scout_year_id'] . ':' . $other['member_id'];
-            $otherMemberYearId = $memberYearIds[$key] ?? null;
-
-            $visible = $otherMemberYearId !== null
-                ? $this->memberService->canOpenFamilyPage($userEmail, $otherMemberYearId, $userRole)
-                : $opensEveryPage;
-            if (!$visible) {
-                continue;
-            }
-
-            $name = $displayNames[$key] ?? null;
-            if ($name === null) {
-                $withoutName[] = $other['member_id'];
-            }
-            $named[] = [
-                'member_id' => $other['member_id'],
-                'name' => $name,
-                'url' => $otherMemberYearId !== null
-                    ? TargetEmailLink::url($otherMemberYearId, $other['target_id'])
-                    : null,
-            ];
-        }
-
-        // A member with no row for the year — or none active — is named by
-        // their most recent one.
-        $fallback = $withoutName !== [] ? $this->memberService->findNamesForMembers($withoutName) : [];
-
-        $result = [];
-        foreach ($named as $entry) {
-            $result[] = [
-                'name' => $entry['name'] ?? ($fallback[$entry['member_id']] ?? 'Membre'),
-                'url' => $entry['url'],
-            ];
-        }
-        usort($result, static fn(array $a, array $b): int => strcasecmp($a['name'], $b['name']));
-
-        return $result;
     }
 }
