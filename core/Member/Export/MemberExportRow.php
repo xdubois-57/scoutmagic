@@ -61,6 +61,7 @@ final class MemberExportRow
         public readonly bool $leaving,
         public readonly ?string $leavingComment,
         public readonly ?string $handicap,
+        public readonly ?string $feeDeskCode,
         public readonly string $movementStatusLabel,
         public readonly ?string $previousSectionName,
         public readonly ?string $previousBranchName
@@ -106,6 +107,7 @@ final class MemberExportRow
             leaving: $this->leaving,
             leavingComment: $this->leavingComment,
             handicap: $this->handicap,
+            feeDeskCode: $this->feeDeskCode,
             movementStatusLabel: $this->movementStatusLabel,
             previousSectionName: $this->previousSectionName,
             previousBranchName: $this->previousBranchName

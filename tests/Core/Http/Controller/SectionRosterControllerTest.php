@@ -355,6 +355,21 @@ class SectionRosterControllerTest extends TestCase
         unlink($path);
     }
 
+    /** Issue #2245: « Tarif Desk » follows the exporting account, on this page too. */
+    public function testOnlyAUnitChiefsExportCarriesTheDeskFee(): void
+    {
+        $branchId = $this->createBranch('LOU', 'Louveteaux', 20);
+        $sectionId = $this->createSection('LOU01', $branchId, 'Ma section');
+        $this->createMemberInSection($sectionId, 'Alice', 'identified');
+        $this->pdo->exec("INSERT INTO fee_categories (desk_code, label) VALUES ('N_N_COTISATION NORMALE', 'Normale')");
+        $this->pdo->exec('UPDATE member_years SET fee_category_id = ' . (int) $this->pdo->lastInsertId());
+
+        $this->assertArrayNotHasKey('Tarif Desk', $this->exportedRows($sectionId)['Alice']);
+
+        AuthSession::login(1, 'admin@test.be', 'admin');
+        $this->assertSame('N_N_COTISATION NORMALE', $this->exportedRows($sectionId)['Alice']['Tarif Desk']);
+    }
+
     public function testExportRespectsTheSectionFilter(): void
     {
         $branchId = $this->createBranch('LOU', 'Louveteaux', 20);

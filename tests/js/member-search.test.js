@@ -35,6 +35,7 @@ function resultRow(id, lastName, firstName) {
 const EXPORT_FORM = `
     <form method="get" action="/admin/members/export" id="member-export-form">
         <input type="checkbox" id="member-export-select-all">
+        <a href="/admin/members/export" id="member-export-all-link">Exporter les résultats</a>
         <button type="submit" id="member-export-selection-btn">
             Exporter la sélection<span id="member-export-selection-count"></span>
         </button>
@@ -192,6 +193,36 @@ describe('member-search.js', () => {
 
             expect(checkboxes().some(cb => cb.checked)).toBe(false);
             expect(/** @type {HTMLButtonElement} */ (el('member-export-selection-btn')).disabled).toBe(true);
+        });
+
+        it('asks for all the results when every row is ticked, never for every id', async () => {
+            await boot();
+            const followed = vi.fn((event) => event.preventDefault());
+            el('member-export-all-link').addEventListener('click', followed);
+            const all = /** @type {HTMLInputElement} */ (el('member-export-select-all'));
+            all.checked = true;
+            all.dispatchEvent(new Event('change'));
+
+            const submit = new Event('submit', { cancelable: true });
+            el('member-export-form').dispatchEvent(submit);
+
+            expect(submit.defaultPrevented).toBe(true);
+            expect(followed).toHaveBeenCalledOnce();
+        });
+
+        it('submits a partial selection as it was ticked', async () => {
+            await boot();
+            const followed = vi.fn();
+            el('member-export-all-link').addEventListener('click', followed);
+            const first = checkboxes()[0];
+            first.checked = true;
+            first.dispatchEvent(new Event('change'));
+
+            const submit = new Event('submit', { cancelable: true });
+            el('member-export-form').dispatchEvent(submit);
+
+            expect(submit.defaultPrevented).toBe(false);
+            expect(followed).not.toHaveBeenCalled();
         });
 
         it('never sends anything by itself — the export form is a plain GET submit', async () => {

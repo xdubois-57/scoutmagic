@@ -68,6 +68,29 @@ class MemberSearchService
     }
 
     /**
+     * Every member of the year under this membership scope, sorted by last
+     * name then first name: what a search submitted with no text shows
+     * (issue #2245). Its own method: search() keeps answering nothing to an
+     * empty query for whoever did not mean « everybody ».
+     *
+     * @return MemberSearchResult[]
+     */
+    public function listYear(int $scoutYearId, string $scope = self::SCOPE_ACTIVE): array
+    {
+        return $this->sortByName($this->inScope($this->allForYear($scoutYearId), $scope));
+    }
+
+    /**
+     * listYear(), grouped as the search page shows its rows.
+     *
+     * @return GroupedMemberSearchResult[]
+     */
+    public function listYearGrouped(int $scoutYearId, string $scope, int $effectiveScoutYearId): array
+    {
+        return $this->groupByMember($this->inScope($this->allForYear($scoutYearId), $scope), $effectiveScoutYearId);
+    }
+
+    /**
      * Match against the year's rows WITHOUT their addresses first — a
      * search is nearly always a name, and an address is seven decryptions
      * per row for the whole year — then fetch the addresses of the rows
@@ -156,17 +179,24 @@ class MemberSearchService
         if ($needle === '') {
             return [];
         }
+        return array_values(array_filter(
+            $this->inScope($pool, $scope),
+            static fn(MemberSearchResult $m): bool => str_contains(self::fold($m->haystack()), $needle)
+        ));
+    }
+
+    /**
+     * @param MemberSearchResult[] $pool
+     * @return MemberSearchResult[]
+     */
+    private function inScope(array $pool, string $scope): array
+    {
         $scope = self::normalizeScope($scope);
 
-        return array_values(array_filter($pool, static function (MemberSearchResult $m) use ($needle, $scope): bool {
-            if ($scope === self::SCOPE_ACTIVE && !$m->isActive) {
-                return false;
-            }
-            if ($scope === self::SCOPE_INACTIVE && $m->isActive) {
-                return false;
-            }
-
-            return str_contains(self::fold($m->haystack()), $needle);
+        return array_values(array_filter($pool, static fn(MemberSearchResult $m): bool => match ($scope) {
+            self::SCOPE_ACTIVE => $m->isActive,
+            self::SCOPE_INACTIVE => !$m->isActive,
+            default => true,
         }));
     }
 

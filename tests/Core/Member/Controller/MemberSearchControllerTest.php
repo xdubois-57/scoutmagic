@@ -1333,6 +1333,57 @@ class MemberSearchControllerTest extends TestCase
         }
     }
 
+    /** Issue #2245: submitting the search with no text shows the whole list. */
+    public function testAnEmptySearchListsEveryMemberOfTheFilter(): void
+    {
+        $active = $this->seedMember(firstName: 'aline');
+        $inactive = $this->seedMember(firstName: 'bruno', active: false);
+        $this->seedMemberInPastYear();
+
+        $body = $this->controller->index($this->get(['q' => '  ']), [])->getBody();
+        $this->assertStringContainsString('/admin/members/' . $active, $body);
+        $this->assertStringNotContainsString('/admin/members/' . $inactive, $body);
+        $this->assertStringNotContainsString('Entrez un nom', $body);
+
+        $all = $this->controller->index($this->get(['q' => '', 'scope' => 'all', 'annees' => '1']), [])->getBody();
+        $this->assertStringContainsString('/admin/members/' . $inactive, $all);
+        // Never widened to every year without a text to look for.
+        $this->assertStringNotContainsString('ANCIENNE', $all);
+        $this->assertStringContainsString('id="member-export-all-link"', $all);
+    }
+
+    public function testTheWidenedSearchDoesNotOfferTheSelectionShortcut(): void
+    {
+        $this->seedMember();
+
+        $body = $this->controller->index($this->get(['q' => 'dupont', 'annees' => '1']), [])->getBody();
+
+        $this->assertStringContainsString('Exporter les résultats', $body);
+        $this->assertStringNotContainsString('id="member-export-all-link"', $body);
+    }
+
+    public function testAnEmptySearchExportsTheWholeList(): void
+    {
+        $this->seedMember(firstName: 'aline');
+        $this->seedMember(firstName: 'bruno', active: false);
+        $this->pdo->exec("INSERT INTO fee_categories (desk_code, label) VALUES ('F_F_COTISATION FAMILLE', 'Famille')");
+        $this->pdo->exec('UPDATE member_years SET fee_category_id = ' . (int) $this->pdo->lastInsertId());
+
+        $rows = $this->exportToRows(['q' => '']);
+        $this->assertCount(2, $rows);
+        $this->assertSame('F_F_COTISATION FAMILLE', $rows[1][array_search('Tarif Desk', $rows[0], true)]);
+        $this->assertCount(3, $this->exportToRows(['q' => '', 'scope' => 'all']));
+    }
+
+    public function testExportWithoutAnySearchReturns400(): void
+    {
+        $this->seedMember();
+
+        $response = $this->controller->export(new Request('GET', '/admin/members/export', [], [], [], []), []);
+
+        $this->assertSame(400, $response->getStatusCode());
+    }
+
     public function testExportOfSearchResultsProducesTheCanonicalXlsx(): void
     {
         $this->seedMember();
