@@ -965,8 +965,9 @@ final class HostHealth
      */
     public static function searchEngines(?string $origin, ?string $customRobotsTxt): HostCheck
     {
-        $consequence = 'Les moteurs de recherche trouvent quand même les pages publiques en suivant les liens, '
-            . 'mais plus lentement et sans savoir lesquelles ont changé.';
+        // Shown in every state, the OK one included: true whatever the verdict.
+        $consequence = 'Sans plan du site, les moteurs de recherche trouvent quand même les pages publiques '
+            . 'en suivant les liens, mais plus lentement et sans savoir lesquelles ont changé.';
         if ($origin === null) {
             return new HostCheck(
                 'search_engines',

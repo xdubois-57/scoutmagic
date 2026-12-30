@@ -652,6 +652,7 @@ final class HostHealthTest extends TestCase
 
         $this->assertSame(HostCheck::STATE_OK, $line->state);
         $this->assertSame('Plan du site publié : https://unite.example/sitemap.xml', $line->status);
+        $this->assertStringStartsWith('Sans plan du site,', $line->consequence, 'never says the sitemap is missing');
     }
 
     public function testTheUnitsRobotsTxtIsFoundInEitherLayout(): void
