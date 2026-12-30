@@ -12,9 +12,8 @@ related: attestations, attestations-distribuer
 ---
 
 Après le découpage, le site vous montre une ligne par attestation : le nom
-lu dans le PDF, et le membre auquel il correspond. Vérifiez maintenant :
-ensuite, le document s'appelle « Attestation fiscale 2025 » sur la page
-de son membre, et rien n'y indique quel nom est imprimé à l'intérieur.
+lu dans le PDF, et le membre auquel il correspond. Vérifiez maintenant : sur la
+page du membre, rien n'indiquera quel nom est imprimé dans le document.
 
 L'appariement se fait sur le nom seul et couvre toutes les années scoutes :
 une attestation concerne souvent quelqu'un qui a quitté l'unité.
@@ -33,20 +32,21 @@ fréquente : ouvrez leur PDF.
 ## Les lignes à traiter
 
 **Homonymie** : plusieurs membres portent ce nom. Le site ne choisit
-jamais à votre place : choisissez le bon membre, puis « Rattacher ».
+jamais : choisissez le bon membre, puis « Rattacher ».
 
 **Plusieurs noms** : les pages citent plusieurs membres, le découpage est
 peut-être décalé. Ouvrez le PDF. Si toutes ses pages concernent le même
 membre, rattachez-le ; sinon redéposez un fichier corrigé.
 
-**Non apparié** : aucun membre de ce nom. Sans membre, il n'y a ni page où
-déposer le document, ni destinataire.
+**Non apparié** : aucun membre de ce nom. Sans membre, elle ne peut pas
+être distribuée.
 
 **À vérifier** : le membre est reconnu, mais une page a peut-être été avalée
 (illisible, sans nom de membre, avec plusieurs noms) ou tout le fichier forme
-une seule attestation. La commande d'ensemble ne la coche pas : ouvrez le
-PDF, puis cochez la ligne si tout concerne ce membre. Une page générale,
-identique chez au moins trois membres sans nom commun, ne compte pas.
+une seule attestation. Elle n'est jamais cochée d'avance : ouvrez le PDF, puis
+cochez-la si tout concerne ce membre. Une page sans nom ne compte pas si la
+première et la dernière page nomment ce membre, ou si elle est identique chez
+au moins trois membres sans nom commun.
 
 **Fonction indéterminée** : l'attestation cite plusieurs sections, une
 section inconnue ou une section où ce membre n'avait pas de fonction, ou il
@@ -63,12 +63,13 @@ animateurs ou les intendants si leur attestation doit partir.
 La fonction affichée est celle de l'année du lot, dans la section que
 l'attestation cite ; sans section citée, la fonction principale.
 
-Le filtre par fonction sert à traiter un groupe d'un geste : la commande
-d'ensemble n'agit que sur les lignes des fonctions choisies. Filtrer ne coche
-et ne décoche rien.
+**Sélectionner les lignes affichées** coche ou décoche d'un clic toutes celles
+qui peuvent l'être, « à vérifier » comprises : contrôlez leur PDF avant de
+publier. Avec le filtre par fonction, elle n'agit que sur les fonctions
+choisies. Filtrer ne change aucune coche.
 
 Le compteur « affichées » parle du filtre ; **celui « à distribuer »
-décide** de ce que le lot contiendra.
+décide** de ce que le lot contiendra. Sans ligne cochée, « Publier » est inactif.
 
 Un membre qui a déjà reçu une attestation de même catégorie pour la même
 année est signalé sous sa ligne, sans blocage : ce peut être une correction.
@@ -77,5 +78,4 @@ année est signalé sous sa ligne, sans blocage : ce peut être une correction.
 > qui n'ont pas de membre. Le lot conserve leur nombre, pas leur contenu,
 > et le fichier d'origine n'existe plus : redéposez-le pour les récupérer.
 
-« Publier » dépose ensuite les attestations sur les pages des membres ; voir
-**Distribuer un lot d'attestations**.
+Suite : **Distribuer un lot d'attestations**.

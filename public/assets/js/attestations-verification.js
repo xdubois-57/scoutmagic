@@ -18,8 +18,10 @@
 //
 //  2. THE BULK COMMAND ACTS ON WHAT IS SHOWN, AND ITS LABEL SAYS HOW MANY.
 //     « Tout désélectionner » on a filtered screen reads as the whole batch
-//     and touches part of it. The label carries the count of visible rows,
-//     recomputed on every filter change.
+//     and touches part of it. The label carries the count of rows it will
+//     tick or untick, and the count shown when some cannot be, recomputed on
+//     every change. A row « à vérifier » is one of them (issue #2157): it
+//     starts unticked, and ticking the lot is the reader's explicit choice.
 //
 //  3. UNRESOLVED ROWS ARE NEVER HIDDEN. A row with no member, or whose
 //     function is in doubt, has no function to filter on, so any filter
@@ -34,7 +36,9 @@
     var LIST_ID = 'attestations-lines';
     var VISIBLE_COUNT_ID = 'attestations-visible-count';
     var SELECTED_COUNT_ID = 'attestations-selected-count';
+    var PUBLISH_ID = 'attestations-publish';
     var PUBLISH_COUNT_ID = 'attestations-publish-count';
+    var PUBLISH_NOUN_ID = 'attestations-publish-noun';
     var PENDING_COUNT_ID = 'attestations-pending-count';
     var TOGGLE_ID = 'attestations-toggle-visible';
     var HIDDEN_CLASS = 'd-none';
@@ -136,6 +140,30 @@
     }
 
     /**
+     * The publish button: « Publier 1 attestation », « Publier 127
+     * attestations », and nothing to press while nothing is ticked —
+     * publishing then would only delete the batch, which « Abandonner » does
+     * under its own name.
+     *
+     * @param {HTMLElement[]} rows
+     * @param {HTMLElement|null} button
+     * @param {HTMLElement|null} nounEl
+     * @returns {void}
+     */
+    function refreshPublish(rows, button, nounEl) {
+        var selected = rows.filter(function (row) {
+            return checkboxOf(row)?.checked === true;
+        }).length;
+
+        if (nounEl) {
+            nounEl.textContent = (selected > 1 ? nounEl.dataset.many : nounEl.dataset.one) || '';
+        }
+        if (button) {
+            button.toggleAttribute('disabled', selected === 0);
+        }
+    }
+
+    /**
      * The rows still waiting on a person, counted as the server does: no
      * member yet, or held back for a check and not ticked.
      *
@@ -155,9 +183,8 @@
 
     /**
      * The rows the bulk command acts on: shown, of a chosen function when a
-     * filter is on, tickable, and — unless
-     * already ticked by hand — not held back for a check. Ticking such a row
-     * is a decision about that row, after opening its PDF (issue #2036).
+     * filter is on, and tickable. Whether a row is « à vérifier » or already
+     * ticked does not matter (issue #2157).
      *
      * @param {HTMLElement[]} rows
      * @returns {HTMLElement[]}
@@ -165,8 +192,7 @@
     function bulkRows(rows) {
         return rows.filter(function (row) {
             var box = checkboxOf(row);
-            return isVisible(row) && row.dataset.outsideFilter !== '1' && box !== null && !box.disabled
-                && (row.dataset.needsCheck !== '1' || box.checked);
+            return isVisible(row) && row.dataset.outsideFilter !== '1' && box !== null && !box.disabled;
         });
     }
 
@@ -187,9 +213,10 @@
     }
 
     /**
-     * The label carries the number of rows the command will touch. Both
-     * wordings are rendered server-side into data attributes, so this
-     * script never invents user-facing French of its own.
+     * The label carries the number of rows the command will touch, and how
+     * many are shown when it cannot touch them all. Every wording is rendered
+     * server-side into data attributes, so this script never invents
+     * user-facing French of its own.
      *
      * @param {HTMLElement} button
      * @param {HTMLElement[]} rows
@@ -197,12 +224,22 @@
      */
     function refreshToggleLabel(button, rows) {
         var count = bulkRows(rows).length;
+        var shown = rows.filter(isVisible).length;
+        var labels = button.dataset;
+        var template = labels.noneLabel;
 
-        var template = allVisibleChecked(rows)
-            ? (button.dataset.deselectLabel || '')
-            : (button.dataset.selectLabel || '');
+        if (count > 0) {
+            var deselect = allVisibleChecked(rows);
+            if (count < shown) {
+                template = deselect ? labels.deselectPartLabel : labels.selectPartLabel;
+            } else if (count === 1) {
+                template = deselect ? labels.deselectOneLabel : labels.selectOneLabel;
+            } else {
+                template = deselect ? labels.deselectLabel : labels.selectLabel;
+            }
+        }
 
-        button.textContent = template.replace('{n}', String(count));
+        button.textContent = (template || '').replace('{n}', String(count)).replace('{m}', String(shown));
         button.toggleAttribute('disabled', count === 0);
     }
 
@@ -230,12 +267,15 @@
         var visibleEl = document.getElementById(VISIBLE_COUNT_ID);
         var selectedEl = document.getElementById(SELECTED_COUNT_ID);
         var publishEl = document.getElementById(PUBLISH_COUNT_ID);
+        var publishButton = document.getElementById(PUBLISH_ID);
+        var publishNoun = document.getElementById(PUBLISH_NOUN_ID);
         var pendingEl = document.getElementById(PENDING_COUNT_ID);
         var toggle = document.getElementById(TOGGLE_ID);
         var filter = document.getElementById(FILTER_ID);
 
         function refresh() {
             refreshCounters(rows, visibleEl, selectedEl, publishEl);
+            refreshPublish(rows, publishButton, publishNoun);
             refreshPending(rows, pendingEl);
             if (toggle) {
                 refreshToggleLabel(/** @type {HTMLElement} */ (toggle), rows);
@@ -263,6 +303,10 @@
                 refresh();
             });
         }
+
+        // A browser that comes back to the page, or reloads it, can put the
+        // ticks back after this script has counted them.
+        globalThis.addEventListener('pageshow', refresh);
 
         refresh();
     }

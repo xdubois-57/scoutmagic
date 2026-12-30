@@ -26,7 +26,12 @@ function renderRows(rows) {
         <p id="attestations-visible-count" data-total="${rows.length}"></p>
         <button type="button" id="attestations-toggle-visible"
                 data-select-label="Sélectionner les {n} lignes affichées"
-                data-deselect-label="Désélectionner les {n} lignes affichées"></button>
+                data-select-one-label="Sélectionner la ligne affichée"
+                data-select-part-label="Sélectionner {n} des {m} lignes affichées"
+                data-deselect-label="Désélectionner les {n} lignes affichées"
+                data-deselect-one-label="Désélectionner la ligne affichée"
+                data-deselect-part-label="Désélectionner {n} des {m} lignes affichées"
+                data-none-label="Aucune ligne affichée à sélectionner"></button>
         <div id="attestations-lines">
             ${rows.map(([id, fn, always, checked, disabled]) => `
                 <div class="attestations-line" data-line-id="${id}"
@@ -116,7 +121,7 @@ describe('the bulk command', () => {
 
         // Two Scouts are tickable and shown; the unresolved row is shown but
         // not tickable, and the animateur is hidden.
-        expect(button.textContent).toBe('Désélectionner les 2 lignes affichées');
+        expect(button.textContent).toBe('Désélectionner 2 des 3 lignes affichées');
     });
 
     it('acts only on the rows that are shown', async () => {
@@ -174,7 +179,7 @@ describe('the bulk command', () => {
         rows[0].querySelector('input').checked = false;
         api.refreshToggleLabel(button, rows);
 
-        expect(button.textContent).toBe('Sélectionner les 3 lignes affichées');
+        expect(button.textContent).toBe('Sélectionner 3 des 4 lignes affichées');
     });
 
     it('never ticks a row that has no destination', async () => {
@@ -198,6 +203,7 @@ describe('the bulk command', () => {
         api.refreshToggleLabel(button, rows);
 
         expect(button.hasAttribute('disabled')).toBe(true);
+        expect(button.textContent).toBe('Aucune ligne affichée à sélectionner');
     });
 });
 
@@ -210,20 +216,39 @@ describe('a row held back for a check', () => {
         document.querySelector('[data-line-id="2"]').dataset.needsCheck = '1';
     }
 
-    it('is never ticked by the bulk command', async () => {
+    it('is ticked by the bulk command with the others, and unticked with them', async () => {
         const api = await loadVerification();
         heldBackBatch();
         const rows = api.rowsOf(document.getElementById('attestations-lines'));
         const button = document.getElementById('attestations-toggle-visible');
+        const ticks = () => rows.map((row) => row.querySelector('input').checked);
 
         api.refreshToggleLabel(button, rows);
-        expect(button.textContent).toBe('Désélectionner les 1 lignes affichées');
+        expect(button.textContent).toBe('Sélectionner les 2 lignes affichées');
 
         api.toggleVisible(rows);
-        api.toggleVisible(rows);
+        expect(ticks()).toEqual([true, true]);
 
-        expect(rows[0].querySelector('input').checked).toBe(true);
-        expect(rows[1].querySelector('input').checked).toBe(false);
+        api.toggleVisible(rows);
+        expect(ticks()).toEqual([false, false]);
+    });
+
+    it('of another function than the filter\'s stays shown and is left alone', async () => {
+        const api = await loadVerification();
+        renderRows([
+            [1, 'Scout', 0, false, false],
+            [2, "Animateur d'unité", 1, false, false],
+        ]);
+        document.querySelector('[data-line-id="2"]').dataset.needsCheck = '1';
+        const rows = api.rowsOf(document.getElementById('attestations-lines'));
+        const button = document.getElementById('attestations-toggle-visible');
+
+        api.applyFilter(rows, ['Scout']);
+        api.refreshToggleLabel(button, rows);
+        expect(button.textContent).toBe('Sélectionner 1 des 2 lignes affichées');
+
+        api.toggleVisible(rows);
+        expect(rows.map((row) => row.querySelector('input').checked)).toEqual([true, false]);
     });
 
     it('stays « à traiter » until somebody ticks it', async () => {
@@ -326,6 +351,119 @@ describe('wiring', () => {
         box.dispatchEvent(new Event('change', { bubbles: true }));
 
         expect(document.getElementById('attestations-selected-count').textContent).toBe('2');
+    });
+});
+
+/** The whole screen as the batch page draws it, wired. */
+async function openScreen(rows, heldBack = []) {
+    renderRows(rows);
+    heldBack.forEach((id) => {
+        document.querySelector(`[data-line-id="${id}"]`).dataset.needsCheck = '1';
+    });
+    document.body.insertAdjacentHTML('beforeend', `
+        <div id="attestations-pending-count"></div>
+        <button type="submit" id="attestations-publish">Publier
+            <span id="attestations-publish-count"></span>
+            <span id="attestations-publish-noun" data-one="attestation" data-many="attestations"></span>
+        </button>`);
+    await loadVerification();
+
+    const text = (id) => document.getElementById(id).textContent.replace(/\s+/g, ' ').trim();
+    return {
+        text,
+        toggle: document.getElementById('attestations-toggle-visible'),
+        publish: document.getElementById('attestations-publish'),
+        boxes: [...document.querySelectorAll('.attestations-line-check')],
+        tick(index, checked = true) {
+            this.boxes[index].checked = checked;
+            this.boxes[index].dispatchEvent(new Event('change', { bubbles: true }));
+        },
+        filter(selectedIds) {
+            document.getElementById('attestations-function-filter').dispatchEvent(
+                new CustomEvent('select-bar:change', { detail: { selectedIds } })
+            );
+        },
+    };
+}
+
+describe('the batch of issue #2157', () => {
+    it('127 rows to check: one click ticks them all, a second unticks them', async () => {
+        const ids = Array.from({ length: 127 }, (_, i) => i + 1);
+        const screen = await openScreen(ids.map((id) => [id, 'Scout', 1, false, false]), ids);
+
+        // Nothing is ticked in advance, and nothing can be published yet.
+        expect(screen.boxes.some((box) => box.checked)).toBe(false);
+        expect(screen.text('attestations-toggle-visible')).toBe('Sélectionner les 127 lignes affichées');
+        expect(screen.toggle.disabled).toBe(false);
+        expect(screen.text('attestations-publish')).toBe('Publier 0 attestation');
+        expect(screen.publish.disabled).toBe(true);
+        expect(screen.text('attestations-pending-count')).toBe('127');
+
+        screen.toggle.click();
+        expect(screen.boxes.every((box) => box.checked)).toBe(true);
+        expect(screen.text('attestations-toggle-visible')).toBe('Désélectionner les 127 lignes affichées');
+        expect(screen.text('attestations-selected-count')).toBe('127');
+        expect(screen.text('attestations-publish')).toBe('Publier 127 attestations');
+        expect(screen.publish.disabled).toBe(false);
+        expect(screen.text('attestations-pending-count')).toBe('0');
+
+        screen.toggle.click();
+        expect(screen.boxes.some((box) => box.checked)).toBe(false);
+        expect(screen.text('attestations-publish')).toBe('Publier 0 attestation');
+        expect(screen.publish.disabled).toBe(true);
+    });
+
+    it('counts a row ticked by hand despite its warning, hidden by the filter or not', async () => {
+        const screen = await openScreen([
+            [1, 'Scout', 1, false, false],
+            [2, 'Scout', 0, false, false],
+            [3, "Animateur d'unité", 0, false, false],
+        ], [1]);
+
+        screen.tick(0);
+        expect(screen.text('attestations-publish')).toBe('Publier 1 attestation');
+        screen.tick(2);
+        expect(screen.text('attestations-publish')).toBe('Publier 2 attestations');
+
+        screen.filter(['Scout']);
+        expect(screen.text('attestations-selected-count')).toBe('2');
+        expect(screen.text('attestations-publish')).toBe('Publier 2 attestations');
+
+        // The command touches the filtered rows; the hidden one keeps its tick.
+        screen.toggle.click();
+        screen.toggle.click();
+        expect(screen.boxes.map((box) => box.checked)).toEqual([false, false, true]);
+        expect(screen.text('attestations-publish')).toBe('Publier 1 attestation');
+
+        // What the form would send is what the button says.
+        expect(screen.boxes.filter((box) => box.checked && !box.disabled)).toHaveLength(1);
+    });
+
+    it('tells the rows it can tick from those it shows, and one row from several', async () => {
+        const mixed = await openScreen([[1, 'Scout', 0, false, false], [2, '', 1, false, true]]);
+        expect(mixed.text('attestations-toggle-visible')).toBe('Sélectionner 1 des 2 lignes affichées');
+        mixed.toggle.click();
+        expect(mixed.text('attestations-toggle-visible')).toBe('Désélectionner 1 des 2 lignes affichées');
+        expect(mixed.boxes[1].checked).toBe(false);
+
+        const single = await openScreen([[1, 'Scout', 0, false, false]]);
+        expect(single.text('attestations-toggle-visible')).toBe('Sélectionner la ligne affichée');
+        single.toggle.click();
+        expect(single.text('attestations-toggle-visible')).toBe('Désélectionner la ligne affichée');
+
+        const none = await openScreen([[1, '', 1, false, true]]);
+        expect(none.text('attestations-toggle-visible')).toBe('Aucune ligne affichée à sélectionner');
+        expect(none.toggle.disabled).toBe(true);
+    });
+
+    it('counts again when the browser puts the ticks back', async () => {
+        const screen = await openScreen([[1, 'Scout', 0, false, false]]);
+
+        screen.boxes[0].checked = true;
+        globalThis.dispatchEvent(new Event('pageshow'));
+
+        expect(screen.text('attestations-publish')).toBe('Publier 1 attestation');
+        expect(screen.publish.disabled).toBe(false);
     });
 });
 
