@@ -36,7 +36,10 @@ final class NewsSeoPages implements SeoPageProvider
     public function seoPages(?\DateTimeImmutable $now = null): array
     {
         $pages = [new SeoPage('/news')];
-        foreach ($this->articles->findByVisibilities([Article::VISIBILITY_PUBLIC], $now) as $article) {
+        $articles = $this->articles->findByVisibilities([Article::VISIBILITY_PUBLIC], $now);
+        // Every cover's address in one query rather than one per article.
+        FilePublicIds::prime(array_map(static fn (Article $article): ?int => $article->imageFileId, $articles));
+        foreach ($articles as $article) {
             $page = $this->pageOf($article, $now);
             if ($page !== null) {
                 $pages[] = $page;
