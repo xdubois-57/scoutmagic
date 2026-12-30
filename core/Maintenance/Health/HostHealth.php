@@ -14,6 +14,7 @@ use Core\Maintenance\BackupService;
 use Core\Maintenance\Portable\PortableKeys;
 use Core\Scheduler\CronHealth;
 use Core\Scheduler\CronStatus;
+use Core\Seo\SitemapService;
 use Core\Pdf\PdfCompressor;
 use Core\System\CronExecutionFacts;
 use Core\System\ShellExecutor;
@@ -111,6 +112,32 @@ final class HostHealth
         return $found;
     }
 
+    /** A robots.txt larger than this is read only this far: the line looked for is short and usually near the top. */
+    private const ROBOTS_READ_LIMIT = 65536;
+
+    /**
+     * The unit's own robots.txt (#2191), looked for where the web server
+     * would serve it — the document root, `$publicDir` in layout A and its
+     * parent in layout B, as installerLeftovers() looks — or null.
+     */
+    public static function customRobotsTxt(string $publicDir): ?string
+    {
+        if ($publicDir === '') {
+            return null;
+        }
+        $publicDir = rtrim($publicDir, '/');
+        foreach (array_unique([$publicDir, dirname($publicDir)]) as $dir) {
+            $path = $dir . '/robots.txt';
+            if (is_file($path)) {
+                $text = @file_get_contents($path, false, null, 0, self::ROBOTS_READ_LIMIT);
+
+                return $text === false ? '' : $text;
+            }
+        }
+
+        return null;
+    }
+
     /**
      * Measures this host. Spawns a process or two for ffmpeg and ffprobe,
      * and writes then deletes a small zip: called for the one page that
@@ -149,6 +176,8 @@ final class HostHealth
             // The web PHP's own: a countersignature runs in a request (#1532).
             siteGhostscript: (new PdfCompressor($this->storagePath . '/temp'))->ghostscriptAvailable(),
             webCommandsBounded: ShellExecutor::isBounded(),
+            siteOrigin: SitemapService::origin((string) ($this->settingService->get('base_url') ?? '')),
+            customRobotsTxt: self::customRobotsTxt($this->publicDir),
         );
     }
 
@@ -174,6 +203,7 @@ final class HostHealth
             self::php($facts->phpVersion),
             self::database($facts->databaseDriver, $facts->databaseVersion),
             self::storage($facts->storageWritable),
+            self::searchEngines($facts->siteOrigin, $facts->customRobotsTxt),
         ];
     }
 
@@ -924,6 +954,50 @@ final class HostHealth
                 . 'recréer token.php, et token.php rouvrirait l\'assistant d\'installation si le site était '
                 . 'réinitialisé.',
             'Supprimer ' . ($count > 1 ? 'ces fichiers' : 'ce fichier') . ' via FTP, à la racine du site.'
+        );
+    }
+
+    /**
+     * What search engines are told about the site (#2191): nothing at all
+     * without `base_url` — no /sitemap.xml, no canonical address, no
+     * structured data — and a sitemap nobody is pointed to when the unit's
+     * own robots.txt, which replaces the generated one, does not name it.
+     */
+    public static function searchEngines(?string $origin, ?string $customRobotsTxt): HostCheck
+    {
+        $consequence = 'Les moteurs de recherche trouvent quand même les pages publiques en suivant les liens, '
+            . 'mais plus lentement et sans savoir lesquelles ont changé.';
+        if ($origin === null) {
+            return new HostCheck(
+                'search_engines',
+                'Référencement',
+                HostCheck::STATE_DEGRADED,
+                'Adresse du site (URL de base) non renseignée : pas de plan du site',
+                'Sans elle, le site ne publie ni /sitemap.xml, ni adresse canonique, ni données structurées. '
+                    . $consequence,
+                'Renseigner l\'URL de base dans Installation & serveur (par exemple https://www.unite-exemple.be).'
+            );
+        }
+        $sitemap = $origin . '/sitemap.xml';
+        if ($customRobotsTxt !== null && preg_match('/^\s*sitemap\s*:/im', $customRobotsTxt) !== 1) {
+            return new HostCheck(
+                'search_engines',
+                'Référencement',
+                HostCheck::STATE_DEGRADED,
+                'Le robots.txt déposé à la racine du site ne nomme pas le plan du site',
+                'Ce fichier remplace celui que le site génère, qui le nommerait : un moteur ne trouve '
+                    . $sitemap . ' que si on le lui soumet. ' . $consequence,
+                'Ajouter la ligne « Sitemap: ' . $sitemap . ' » au fichier robots.txt, via FTP.'
+            );
+        }
+
+        return new HostCheck(
+            'search_engines',
+            'Référencement',
+            HostCheck::STATE_OK,
+            'Plan du site publié : ' . $sitemap,
+            $consequence,
+            'Rien à faire.'
         );
     }
 

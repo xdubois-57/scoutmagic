@@ -98,6 +98,26 @@ final class NewsSeoPagesTest extends TestCase
         }
     }
 
+    public function testAnEditADeletionOrAVisibilityChangeIsSeenAtOnce(): void
+    {
+        $edited = $this->published(Article::VISIBILITY_PUBLIC, true);
+        $hidden = $this->published(Article::VISIBILITY_PUBLIC, true);
+        $deleted = $this->published(Article::VISIBILITY_PUBLIC, true);
+        $this->assertEqualsCanonicalizing(
+            ['/news', '/news/' . $edited, '/news/' . $hidden, '/news/' . $deleted],
+            $this->paths()
+        );
+
+        $this->articles->update($edited, 'Nouveau titre', Article::VISIBILITY_PUBLIC, true, null, null);
+        $this->articles->update($hidden, 'Article', Article::VISIBILITY_IDENTIFIED, true, null, null);
+        $this->articles->delete($deleted);
+
+        $this->assertSame(['/news', '/news/' . $edited], $this->paths());
+        $this->assertSame('Nouveau titre', $this->provider()->seoPage('/news/' . $edited)?->structuredData['headline']);
+        $this->assertNull($this->provider()->seoPage('/news/' . $hidden));
+        $this->assertNull($this->provider()->seoPage('/news/' . $deleted));
+    }
+
     public function testAnArticleUntilItsDeadlineDayIncluded(): void
     {
         $id = $this->published(Article::VISIBILITY_PUBLIC, true, (new \DateTimeImmutable())->format('Y-m-d'));

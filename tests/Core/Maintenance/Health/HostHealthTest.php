@@ -31,7 +31,7 @@ final class HostHealthTest extends TestCase
             [
                 'cron', 'secure_connection', 'installer_files', 'shell_web', 'shell_cron', 'command_time_limit',
                 'ffmpeg', 'pdf_compression', 'pdf_text_isolation', 'pdf_rasterization', 'site_ghostscript', 'archive_encryption',
-                'sodium', 'gd', 'mail', 'php', 'database', 'storage',
+                'sodium', 'gd', 'mail', 'php', 'database', 'storage', 'search_engines',
             ],
             array_map(static fn(HostCheck $c): string => $c->key, $checks)
         );
@@ -65,6 +65,7 @@ final class HostHealthTest extends TestCase
             lastInsecureAccessAt: self::NOW - 60,
             installerLeftovers: ['token.php'],
             siteGhostscript: false,
+            siteOrigin: null,
         ));
 
         foreach ($checks as $check) {
@@ -592,6 +593,8 @@ final class HostHealthTest extends TestCase
         array $installerLeftovers = [],
         ?bool $siteGhostscript = true,
         bool $webCommandsBounded = true,
+        ?string $siteOrigin = 'https://unite.example',
+        ?string $customRobotsTxt = null,
     ): HostFacts {
         return new HostFacts(
             $cron ?? new CronStatus(CronStatus::STATE_ACTIVE, self::NOW - 30, self::NOW - 30, 60, self::NOW),
@@ -613,7 +616,61 @@ final class HostHealthTest extends TestCase
             $installerLeftovers,
             $siteGhostscript,
             $webCommandsBounded,
+            $siteOrigin,
+            $customRobotsTxt,
         );
+    }
+
+    public function testWithoutBaseUrlTheSiteOffersNoSitemap(): void
+    {
+        $line = $this->line('search_engines', $this->facts(siteOrigin: null));
+
+        $this->assertSame(HostCheck::STATE_DEGRADED, $line->state);
+        $this->assertStringContainsString('URL de base', $line->status);
+        $this->assertStringContainsString('Installation & serveur', $line->ask);
+    }
+
+    public function testACustomRobotsTxtMustNameTheSitemap(): void
+    {
+        $without = $this->line('search_engines', $this->facts(customRobotsTxt: "User-agent: *\nDisallow: /admin\n"));
+        $empty = $this->line('search_engines', $this->facts(customRobotsTxt: ''));
+        $with = $this->line(
+            'search_engines',
+            $this->facts(customRobotsTxt: "User-agent: *\n  SITEMAP : https://unite.example/sitemap.xml\n")
+        );
+
+        foreach ([$without, $empty] as $line) {
+            $this->assertSame(HostCheck::STATE_DEGRADED, $line->state);
+            $this->assertStringContainsString('« Sitemap: https://unite.example/sitemap.xml »', $line->ask);
+        }
+        $this->assertSame(HostCheck::STATE_OK, $with->state);
+    }
+
+    public function testTheGeneratedRobotsTxtNeedsNothing(): void
+    {
+        $line = $this->line('search_engines', $this->facts());
+
+        $this->assertSame(HostCheck::STATE_OK, $line->state);
+        $this->assertSame('Plan du site publié : https://unite.example/sitemap.xml', $line->status);
+    }
+
+    public function testTheUnitsRobotsTxtIsFoundInEitherLayout(): void
+    {
+        $root = sys_get_temp_dir() . '/scoutmagic_robots_' . uniqid();
+        mkdir($root . '/public', 0755, true);
+        try {
+            $this->assertNull(HostHealth::customRobotsTxt($root . '/public'));
+            $this->assertNull(HostHealth::customRobotsTxt(''));
+            file_put_contents($root . '/robots.txt', "User-agent: *\n");
+            $this->assertSame("User-agent: *\n", HostHealth::customRobotsTxt($root . '/public'), 'layout B');
+            file_put_contents($root . '/public/robots.txt', 'A');
+            $this->assertSame('A', HostHealth::customRobotsTxt($root . '/public'), 'layout A first');
+        } finally {
+            @unlink($root . '/public/robots.txt');
+            @unlink($root . '/robots.txt');
+            rmdir($root . '/public');
+            rmdir($root);
+        }
     }
 
     public function testACronThatRunsNoCommandIsSaidSoBesideTheBoundedWebPhp(): void
