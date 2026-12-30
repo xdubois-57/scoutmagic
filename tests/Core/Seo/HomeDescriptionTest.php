@@ -71,6 +71,7 @@ final class HomeDescriptionTest extends TestCase
     {
         $this->assertSame('Namur', HomeDescription::locality("Rue X 3\n5000 Namur"));
         $this->assertSame("Braine-l'Alleud", HomeDescription::locality("1420 Braine-l'Alleud"));
+        $this->assertSame('Braine-l’Alleud', HomeDescription::locality('1420 Braine-l’Alleud'), 'typographic apostrophe');
         $this->assertSame('Liège', HomeDescription::locality("1000 Bruxelles\n4000 Liège\nBelgique"));
         foreach ([null, '', 'Au fond du bois', 'Boîte 12', 'Rue X 3, 5000 Namur', '75001 Paris'] as $address) {
             $this->assertNull(HomeDescription::locality($address), var_export($address, true));

@@ -68,7 +68,8 @@ final class HomeDescription
     /**
      * The locality of a Belgian address — the words after a four-digit
      * postcode on its last such line (« 5000 Namur », « B-1348
-     * Louvain-la-Neuve ») — or null when no line reads that way.
+     * Louvain-la-Neuve », « 1420 Braine-l’Alleud » with either apostrophe)
+     * — or null when no line reads that way.
      */
     public static function locality(?string $address): ?string
     {
@@ -77,7 +78,7 @@ final class HomeDescription
         }
         $locality = null;
         foreach (preg_split('/\R/u', $address) ?: [] as $line) {
-            if (preg_match('/^\s*(?:B-?\s*)?\d{4}\s+(\p{L}[\p{L}\p{M}\' .-]*\p{L})\s*$/u', $line, $m) === 1) {
+            if (preg_match('/^\s*(?:B-?\s*)?\d{4}\s+(\p{L}[\p{L}\p{M}\'’ .-]*\p{L})\s*$/u', $line, $m) === 1) {
                 $locality = $m[1];
             }
         }
