@@ -849,6 +849,60 @@ class RentalRequestControllerTest extends TestCase
         $this->assertSame(1, $this->bookingCount());
     }
 
+    /** An e-mail that left for the old address is not one the corrected address received. */
+    public function testASecondSendAfterAnAddressCorrectionDoesNotClaimTheOldDelivery(): void
+    {
+        $assetId = $this->createAsset();
+        $body = $this->validBody(['creation_token' => \Core\Creation\CreationToken::draw()]);
+        $this->submit($body);
+        $this->correctTheRenterAddress('corrigee@example.be');
+
+        $this->submit($body);
+
+        $receipt = \Modules\Rental\Booking\RequestReceipt::read($assetId) ?? self::fail('no receipt');
+        $this->assertSame('corrigee@example.be', $receipt['email']);
+        $this->assertFalse($receipt['acknowledged']);
+    }
+
+    /**
+     * A manager corrects the address while the second send is being answered:
+     * the new tracking link must not reach whoever holds the old one.
+     */
+    public function testAnAddressCorrectedDuringTheSecondSendGetsNoLinkToTheOldOne(): void
+    {
+        $this->createAsset();
+        AuthSession::login(1, 'jeanne.martin@example.be', 'identified');
+        $this->twig->addGlobal('is_authenticated', true);
+        $body = $this->validBody(['creation_token' => \Core\Creation\CreationToken::draw()], withHumanCheck: false);
+        $this->submit($body);
+
+        $bookings = $this->getMockBuilder(RentalBookingService::class)
+            ->setConstructorArgs([$this->bookingRepository, new JournalService(new JournalRepository($this->pdo))])
+            ->onlyMethods(['trackingTokenFor'])
+            ->getMock();
+        $bookings->expects($this->once())->method('trackingTokenFor')->willReturnCallback(
+            function (int $id): ?string {
+                $this->correctTheRenterAddress('corrigee@example.be');
+
+                return $this->bookingRepository->trackingTokenOf($id);
+            }
+        );
+        (new \ReflectionProperty(RentalRequestController::class, 'bookingService'))
+            ->setValue($this->controller, $bookings);
+
+        $second = $this->submit($body);
+
+        $this->assertSame(self::SENT, $second->getHeaders()['Location'] ?? null);
+    }
+
+    private function correctTheRenterAddress(string $email): void
+    {
+        $id = (int) $this->pdo->query('SELECT id FROM rental_bookings')->fetchColumn();
+        $booking = $this->bookingRepository->findById($id) ?? self::fail('no booking');
+        $this->bookingRepository->replaceRenterEmail($booking, $email);
+        $this->bookingRepository->regenerateTrackingToken($id);
+    }
+
     public function testARefusedSendGivesItsTokenBackToTheSamePage(): void
     {
         $this->createAsset();

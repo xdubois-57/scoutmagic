@@ -132,11 +132,14 @@ class RentalSentEmailRepository
         return $row !== false && (int) $row[0] > 0 && (int) $row[1] === 0;
     }
 
-    /** Whether an e-mail carrying the booking's tracking link has left. */
-    public function trackingLinkSent(int $bookingId): bool
+    /**
+     * Whether an e-mail carrying the booking's tracking link has left for this
+     * address. One sent to an address since corrected does not count.
+     */
+    public function trackingLinkSentTo(int $bookingId, string $recipient): bool
     {
         $stmt = $this->pdo->prepare(
-            'SELECT COUNT(*) FROM rental_booking_sent_emails
+            'SELECT recipient_encrypted FROM rental_booking_sent_emails
              WHERE booking_id = ? AND kind IN (?, ?) AND status = ?'
         );
         $stmt->execute([
@@ -146,7 +149,15 @@ class RentalSentEmailRepository
             SentEmail::STATUS_SENT,
         ]);
 
-        return (int) $stmt->fetchColumn() > 0;
+        $wanted = RentalBookingRepository::normalizeEmail($recipient);
+        foreach ($stmt->fetchAll(\PDO::FETCH_COLUMN) as $encrypted) {
+            $sentTo = $this->encryption->decrypt((string) $encrypted, self::CTX_RECIPIENT);
+            if (RentalBookingRepository::normalizeEmail($sentTo) === $wanted) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

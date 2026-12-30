@@ -652,6 +652,11 @@ class RentalRequestController extends AbstractController
      */
     private function answerFiledRequest(RentalAsset $asset, int $bookingId): Response
     {
+        // The token BEFORE the booking: should a manager correct the address
+        // in between (#2076), the address read afterwards is the new one, and
+        // the new link is not handed to whoever held the old address.
+        $token = AuthSession::isAuthenticated() ? $this->bookingService->trackingTokenFor($bookingId) : null;
+
         $booking = $this->bookingService->findById($bookingId);
         if ($booking === null || $booking->assetId !== $asset->id) {
             return $this->redirect('/locations/' . $asset->slug);
@@ -660,12 +665,10 @@ class RentalRequestController extends AbstractController
         return $this->answerRequest(
             $asset,
             $booking,
-            $this->sentEmails?->trackingLinkSent($bookingId) ?? true,
-            // Read back only for the address already proven; null when it
-            // cannot be, and « Demande envoyée » answers instead.
-            AuthSession::isOwnAddress($booking->renterEmail)
-                ? $this->bookingService->trackingTokenFor($bookingId)
-                : null
+            $this->sentEmails?->trackingLinkSentTo($bookingId, $booking->renterEmail) ?? true,
+            // Used for the address already proven only; null when it cannot be
+            // read back, and « Demande envoyée » answers instead.
+            $token
         );
     }
 
