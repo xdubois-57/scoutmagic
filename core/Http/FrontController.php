@@ -23,6 +23,7 @@ use Core\Security\AuthSession;
 use Core\Security\ProfileCompletionGate;
 use Core\Security\RbacGuard;
 use Core\Security\Role;
+use Core\Seo\PrivateLinks;
 use Core\Service\DateInput;
 use Core\Url\Redirect\RedirectResolver;
 use Core\View\ConfigurationMode;
@@ -194,6 +195,12 @@ class FrontController
         // the topics that matched are ever read past their front matter.
         $this->twig->addGlobal('route_help', $this->buildRouteHelp($request));
 
+        // A private link (Core\Seo\PrivateLinks, #2191 D9) is never
+        // indexed: the page's own <meta> through this global, the header
+        // for every other format — below, on whatever the action returns.
+        $isPrivateLink = PrivateLinks::isPrivateLink($resolvedRoute->path);
+        $this->twig->addGlobal('robots_noindex', $isPrivateLink);
+
         $controllerClass = $resolvedRoute->controllerClass;
         $action = $resolvedRoute->action;
 
@@ -213,10 +220,30 @@ class FrontController
                 throw $e;
             }
 
-            return $this->renderConstraintViolation($verdict, $e, $request);
+            return self::withNoindex($this->renderConstraintViolation($verdict, $e, $request), $isPrivateLink);
         }
 
-        return $this->applyEtagIfEligible($request, $response);
+        return $this->applyEtagIfEligible($request, self::withNoindex($response, $isPrivateLink));
+    }
+
+    /**
+     * `X-Robots-Tag: noindex` on the answer to a private link, whatever
+     * its format — a PDF, a feed and a redirect included. A directive the
+     * controller already set (`noindex, nofollow`, `noimageindex`) is kept:
+     * it says at least as much.
+     */
+    private static function withNoindex(Response $response, bool $isPrivateLink): Response
+    {
+        if (!$isPrivateLink) {
+            return $response;
+        }
+        foreach (array_keys($response->getHeaders()) as $name) {
+            if (strcasecmp((string) $name, 'X-Robots-Tag') === 0) {
+                return $response;
+            }
+        }
+
+        return $response->setHeader('X-Robots-Tag', PrivateLinks::DIRECTIVE);
     }
 
     /**

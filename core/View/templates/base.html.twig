@@ -33,6 +33,11 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/pwa/icon-16.png?v={{ pwa_icon_version|default(1) }}">
     {% endif %}
     <meta name="theme-color" content="{{ pwa_theme_color|default('#0d6efd') }}">
+    {# A private link (Core\Seo\PrivateLinks, #2191 D9) is never indexed;
+       Core\Http\FrontController sets the global, and the header too. #}
+    {% if robots_noindex|default(false) %}
+    <meta name="robots" content="noindex">
+    {% endif %}
     {% block head_meta %}{% endblock %}
     {# Color scheme (design.md §7.8) — deliberately inline AND before the
        stylesheets: Bootstrap 5.3 themes entirely off `data-bs-theme` on
