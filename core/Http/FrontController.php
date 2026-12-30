@@ -229,17 +229,22 @@ class FrontController
     /**
      * `X-Robots-Tag: noindex` on the answer to a private link, whatever
      * its format — a PDF, a feed and a redirect included. A directive the
-     * controller already set (`noindex, nofollow`, `noimageindex`) is kept:
-     * it says at least as much.
+     * controller already set is kept when it already says `noindex`
+     * (`noindex, nofollow`); any other (`max-image-preview:large`) gets
+     * `noindex` added in front, never lets the page be indexed.
      */
     private static function withNoindex(Response $response, bool $isPrivateLink): Response
     {
         if (!$isPrivateLink) {
             return $response;
         }
-        foreach (array_keys($response->getHeaders()) as $name) {
+        foreach ($response->getHeaders() as $name => $value) {
             if (strcasecmp((string) $name, 'X-Robots-Tag') === 0) {
-                return $response;
+                $value = (string) $value;
+
+                return stripos($value, PrivateLinks::DIRECTIVE) !== false
+                    ? $response
+                    : $response->setHeader((string) $name, PrivateLinks::DIRECTIVE . ', ' . $value);
             }
         }
 

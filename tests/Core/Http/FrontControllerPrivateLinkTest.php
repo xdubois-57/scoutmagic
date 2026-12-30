@@ -78,6 +78,13 @@ final class FrontControllerPrivateLinkTest extends TestCase
         $this->assertSame('noindex, nofollow', $response->getHeaders()['X-Robots-Tag']);
     }
 
+    public function testAnotherDirectiveOfTheControllerGetsNoindexAdded(): void
+    {
+        $response = $this->handle('/finance/qr/{id}/{token}', '/finance/qr/3/abc', 'unrelated');
+
+        $this->assertSame('noindex, max-image-preview:large', $response->getHeaders()['X-Robots-Tag']);
+    }
+
     public function testTheLayoutCarriesTheMetaTag(): void
     {
         $this->twig->addGlobal('robots_noindex', true);
@@ -99,5 +106,11 @@ final class PrivateLinkStubController extends AbstractController
     public function strict(Request $request, array $params): Response
     {
         return (new Response('ok', 200))->setHeader('X-Robots-Tag', 'noindex, nofollow');
+    }
+
+    /** @param array<string, string> $params */
+    public function unrelated(Request $request, array $params): Response
+    {
+        return (new Response('ok', 200))->setHeader('X-Robots-Tag', 'max-image-preview:large');
     }
 }
