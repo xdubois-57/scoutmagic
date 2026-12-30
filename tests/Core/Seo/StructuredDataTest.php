@@ -41,7 +41,10 @@ final class StructuredDataTest extends TestCase
     public function testATextFieldStartingWithASlashIsNotAnAddress(): void
     {
         $data = json_decode(
-            StructuredData::toJson(['headline' => '/news vue de près', 'nested' => ['url' => '/a']], 'https://u.example'),
+            StructuredData::toJson(
+                ['headline' => '/news vue de près', 'nested' => ['url' => '/a']],
+                'https://u.example'
+            ),
             true,
             512,
             JSON_THROW_ON_ERROR
