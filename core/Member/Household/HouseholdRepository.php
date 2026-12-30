@@ -20,9 +20,33 @@ use Core\Security\EncryptionService;
  * member_years.leaving beyond reporting it. Filtering on it belongs to
  * Core\Member\Household\Household, which needs both answers from one read;
  * a repository that filtered would make the Desk count unobtainable.
+ *
+ * A member_year is in ONE household: the federation bills on the main
+ * address, the Desk type « Domicile » (issue #2211). The secondary address
+ * decides only for somebody whose « Domicile » is missing or unusable.
+ * {@see HOUSEHOLD_ADDRESS_CONDITION} is that rule, and the only spelling
+ * of it — the projected count reads it too.
  */
 class HouseholdRepository
 {
+    /**
+     * SQL keeping, out of a member_year's address rows, the single one that
+     * decides its household: a usable « Domicile » first, otherwise the
+     * first usable address. A row with no blind index is never chosen, so a
+     * member_year with none matches nothing. The outer query names
+     * member_addresses `ma`.
+     */
+    public const HOUSEHOLD_ADDRESS_CONDITION = <<<'SQL'
+        ma.id = (
+            SELECT main.id FROM member_addresses main
+            WHERE main.member_year_id = ma.member_year_id
+              AND main.address_normalized_blind_index IS NOT NULL
+              AND main.address_normalized_blind_index <> ''
+            ORDER BY CASE WHEN main.address_type = 'Domicile' THEN 0 ELSE 1 END, main.id
+            LIMIT 1
+        )
+        SQL;
+
     public function __construct(
         private \PDO $pdo,
         private EncryptionService $encryption
@@ -69,7 +93,7 @@ class HouseholdRepository
     public function findHouseholdsForYear(int $scoutYearId): array
     {
         $stmt = $this->pdo->prepare(
-            'SELECT DISTINCT ma.address_normalized_blind_index AS blind_index,
+            'SELECT ma.address_normalized_blind_index AS blind_index,
                     my.id AS member_year_id,
                     my.member_id AS member_id,
                     my.leaving AS leaving
@@ -77,8 +101,7 @@ class HouseholdRepository
              JOIN member_addresses ma ON ma.member_year_id = my.id
              WHERE my.scout_year_id = ?
                AND my.is_active = 1
-               AND ma.address_normalized_blind_index IS NOT NULL
-               AND ma.address_normalized_blind_index <> \'\'
+               AND ' . self::HOUSEHOLD_ADDRESS_CONDITION . '
              ORDER BY ma.address_normalized_blind_index, my.id'
         );
         $stmt->execute([$scoutYearId]);
@@ -110,7 +133,7 @@ class HouseholdRepository
     public function findMembersAtAddress(string $addressBlindIndex, int $scoutYearId): array
     {
         $stmt = $this->pdo->prepare(
-            'SELECT DISTINCT my.id AS member_year_id,
+            'SELECT my.id AS member_year_id,
                     my.member_id AS member_id,
                     my.leaving AS leaving
              FROM member_years my
@@ -118,6 +141,7 @@ class HouseholdRepository
              WHERE ma.address_normalized_blind_index = ?
                AND my.scout_year_id = ?
                AND my.is_active = 1
+               AND ' . self::HOUSEHOLD_ADDRESS_CONDITION . '
              ORDER BY my.id'
         );
         $stmt->execute([$addressBlindIndex, $scoutYearId]);

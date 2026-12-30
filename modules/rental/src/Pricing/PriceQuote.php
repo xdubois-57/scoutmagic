@@ -36,6 +36,9 @@ final class PriceQuote
      * @param string[] $warnings User-facing French sentences.
      * @param PricePeriod|null $period The period the stay is charged under; the arrival period when a stay spans
      *     several.
+     * @param int|null $minimumPersons The billable minimum in people in force when the quote was made, 0 for none.
+     *     Null on a quote taken before it was recorded — see `withMinimumsFrom()`.
+     * @param int|null $minimumAmountCents The same, for the minimum expressed as an amount.
      */
     public function __construct(
         public readonly array $lines,
@@ -47,7 +50,9 @@ final class PriceQuote
         public readonly ?PricePeriod $period = null,
         public readonly ?RenterCategory $category = null,
         public readonly bool $minimumApplied = false,
-        public readonly array $warnings = []
+        public readonly array $warnings = [],
+        public readonly ?int $minimumPersons = null,
+        public readonly ?int $minimumAmountCents = null
     ) {
     }
 
@@ -109,11 +114,67 @@ final class PriceQuote
     }
 
     /**
+     * The quote with the billable minimum it was made under, for a settlement
+     * that has to recompute its base line (issue #2218). A quote taken since
+     * then records it; an older one only says whether it applied, so:
+     *
+     * - applied, its value is what the quote billed;
+     * - not applied, the asset's current one stands in — never above what the
+     *   quote billed, which the minimum of the time cannot have exceeded, so
+     *   one raised since never makes fewer people cost more.
+     */
+    public function withMinimumsFrom(PricingSettings $current): self
+    {
+        if ($this->minimumPersons !== null && $this->minimumAmountCents !== null) {
+            return $this;
+        }
+
+        $personsApplied = false;
+        $amountApplied = false;
+        $baseCents = 0;
+        foreach ($this->lines as $line) {
+            if ($line->rule !== PriceLine::RULE_BASE) {
+                continue;
+            }
+            $baseCents += $line->amountCents;
+            $personsApplied = $personsApplied || !empty($line->meta['minimum_persons_applied']);
+            $amountApplied = $amountApplied || !empty($line->meta['minimum_amount_applied']);
+        }
+
+        return new self(
+            $this->lines,
+            $this->totalCents,
+            $this->nights,
+            $this->persons,
+            $this->quantity,
+            $this->billingUnit,
+            $this->period,
+            $this->category,
+            $this->minimumApplied,
+            $this->warnings,
+            $this->minimumPersons ?? ($personsApplied
+                ? $this->persons
+                : min(max(0, $current->minimumPersons ?? 0), $this->persons)),
+            $this->minimumAmountCents ?? ($amountApplied
+                ? $baseCents
+                : min(max(0, $current->minimumAmountCents ?? 0), $baseCents))
+        );
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
     {
-        return [
+        $minimums = [];
+        if ($this->minimumPersons !== null) {
+            $minimums['minimum_persons'] = $this->minimumPersons;
+        }
+        if ($this->minimumAmountCents !== null) {
+            $minimums['minimum_amount_cents'] = $this->minimumAmountCents;
+        }
+
+        return $minimums + [
             'lines' => array_map(fn(PriceLine $l) => $l->toArray(), $this->lines),
             'total_cents' => $this->totalCents,
             'nights' => $this->nights,
@@ -165,7 +226,9 @@ final class PriceQuote
                 ? new RenterCategory((int) $categoryData['id'], (string) $categoryData['label'])
                 : null,
             minimumApplied: (bool) ($data['minimum_applied'] ?? false),
-            warnings: array_values(array_map('strval', is_array($data['warnings'] ?? null) ? $data['warnings'] : []))
+            warnings: array_values(array_map('strval', is_array($data['warnings'] ?? null) ? $data['warnings'] : [])),
+            minimumPersons: isset($data['minimum_persons']) ? (int) $data['minimum_persons'] : null,
+            minimumAmountCents: isset($data['minimum_amount_cents']) ? (int) $data['minimum_amount_cents'] : null
         );
     }
 }

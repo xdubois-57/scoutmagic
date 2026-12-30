@@ -33,6 +33,11 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/pwa/icon-16.png?v={{ pwa_icon_version|default(1) }}">
     {% endif %}
     <meta name="theme-color" content="{{ pwa_theme_color|default('#0d6efd') }}">
+    {# A private link (Core\Seo\PrivateLinks, #2191 D9) is never indexed;
+       Core\Http\FrontController sets the global, and the header too. #}
+    {% if robots_noindex|default(false) %}
+    <meta name="robots" content="noindex">
+    {% endif %}
     {# The canonical address and the description of a page the site offers to
        search engines (Core\Seo\SeoMeta, #2191 lot C) — the same addresses
        as /sitemap.xml, and nothing at all for any other page. #}

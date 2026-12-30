@@ -16,7 +16,7 @@ use Modules\Fees\Value\IgnoredHousehold;
  * The households a chef d'unité set aside.
  *
  * The reason is free text about a family's arrangements — a separation, a
- * shared custody, a flatshare — so it is encrypted at rest and decrypted
+ * flatshare, two families at one address — so it is encrypted at rest and decrypted
  * only here (SECURITY.md §5), exactly like
  * `member_years.leaving_comment_encrypted`. It is never journaled and never
  * leaves this screen.

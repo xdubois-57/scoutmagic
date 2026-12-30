@@ -1305,7 +1305,7 @@ Meter readings are integers in thousandths, taken at arrival and departure; a me
 
 **A damage under assessment holds the settlement and the security deposit** (#980). While an incident is « En cours d'évaluation », a settlement version records but does not validate: « Facture » replaces « Valider » with a sentence and a link to the incident, « Finances » says « Caution retenue : dégât en cours d'évaluation », the « Décompte final réglé » and « Caution restituée » steps wait and say why, and the renter's next step is the one sentence that a damage is being assessed and, when a deposit is actually held, that it stays held until the damage is settled. Each version records a fingerprint of the incidents it was computed from (their states and charged amounts); a version whose incidents were decided differently since does not validate and is recorded again. More than a calendar month after the departure — the same day of the next month, or its last day — an attention point says « Caution retenue depuis N jours : dégât en attente de … », N counted from the departure, with the booking's reference, the asset and the insurer's reference, never the renter's name.
 
-The final settlement never modifies the agreed price — it produces new lines beside it, so the evidence for exactly the disputes it exists to settle survives. Only per-person lines re-scale to the head count that turned up; the hall still costs what renting the hall costs.
+The final settlement never modifies the agreed price — it produces new lines beside it, so the evidence for exactly the disputes it exists to settle survives. Only what is priced per person re-scales to the head count that turned up. The per-person fees do, and so does the base price of an asset billed per person and per night or day (issue #2218), up as well as down: the agreed unit price × nights or days × the real count, never below the billable minimum (« 10 pers. (minimum) × 2 nuits »), the top-up to a minimum amount appearing or disappearing with the new base. Every other billing unit keeps its agreed price — the hall still costs what renting the hall costs — and a discount or a hand-edited line never moves, except that a discount cannot take the stay below nothing. A price agreed before the minimum was recorded on it takes what it billed when the minimum applied, and otherwise the asset's current minimum, never above what was agreed. A settlement already recorded or validated is not recomputed.
 
 **A discount granted after the stay is a « Geste commercial » line of the settlement** — a label and an amount, always negative — never a new contract and never a change to the agreed price. **Validating the settlement brings the booking's receivable to the amount kept**: the agreed rental as settled, consumptions and charged damage, less the gesture. Whatever was received beyond it — the security deposit to give back, first — reads as an overpayment in Finance; a damage dearer than the deposit leaves a balance still due, on the same communication, **due thirty days after the validation** (#980) — the settings' balance date, counted before the arrival, is past by then; the latest validated version sets it, and the renter's page, the reminders, « À traiter » and the supplementary invoice all read that day. What the settlement keeps of the deposit follows from the money at validation: the refund owed comes first out of the deposit, so withheld = deposit − min(deposit, max(0, received − kept)). A version validated before #980 keeps its own figures. The insurer who pays a damage pays the unit, usually without the booking's communication: the transfer is attached to the booking from « Finances » (« Rapprocher un virement », §22.5), and the settlement that charges the damage takes it in. **An incident decided after the settlement was validated** leaves that settlement as it is: « Facture » says « Le décompte validé ne tient pas compte de la décision du … » and « Enregistrer un nouveau décompte » records a version with the validated lines — participants, consumptions, gesture — and the incidents as decided now; it validates like any other (§22.6 for what follows on an invoice already sent).
 
@@ -1783,6 +1783,15 @@ L'écran confronte la catégorie tarifaire encodée dans Desk à celle
 qu'implique le nombre de personnes au même foyer. On corrige ensuite dans
 Desk ; le site n'y écrit jamais.
 
+**Un membre est dans un seul foyer : celui de son domicile.** La fédération
+facture sur l'adresse principale, le type Desk « Domicile ». L'adresse
+secondaire ne décide que si le domicile manque ou est inexploitable ; sans
+adresse exploitable du tout, le membre est dans « Sans adresse ». L'estimation
+d'une demande d'inscription et le rapprochement des finances suivent la même
+règle. Une garde alternée ne compte donc plus un enfant deux fois : deux
+enfants domiciliés chez des parents différents forment deux foyers, même s'ils
+partagent leur adresse secondaire.
+
 **Deux onglets d'action, et c'est la correction d'une erreur de
 conception.** Un départ annoncé ne change pas l’effectif retenu aujourd’hui :
 Desk contient encore la personne. Les écarts déjà présents restent indépendants
@@ -1831,9 +1840,12 @@ Les montants exigent un barème confirmé pour la même saison ; un total incomp
 n’affiche pas la seule somme des valeurs connues. Aucune donnée historique n’est réécrite.
 
 **« Ignorer ce foyer »** le met de côté avec un motif libre : c'est la
-réponse à la garde alternée et aux colocations, sans construire de fusion ni
-de séparation de foyers. Le foyer réapparaît si sa composition change. Un
-export tableur reprend les mêmes lignes.
+réponse aux colocations et aux familles différentes à la même adresse, sans
+construire de fusion ni de séparation de foyers. Le foyer réapparaît si sa
+composition change. Un export tableur reprend les mêmes lignes ; sa colonne
+« Écart (€) » porte l'écart de chaque membre, dans le seul onglet « À corriger
+dans Desk », pour que sa somme égale le total affiché. Un écart inconnu reste
+vide, jamais 0.
 
 ### 31.7 Le barème, et ce qu'il ne fait pas
 

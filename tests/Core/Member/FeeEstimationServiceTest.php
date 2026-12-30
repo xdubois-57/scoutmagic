@@ -97,6 +97,27 @@ class FeeEstimationServiceTest extends TestCase
         $this->assertSame(HouseholdFeeCategory::FAMILY, $estimate->category);
     }
 
+    /** Issue #2211: the request's estimate counts the members domiciled at its address, and only them. */
+    public function testAMemberWithTwoAddressesCountsAtTheirDomicileOnly(): void
+    {
+        $memberYearId = $this->createMemberAtAddress('Rue de la Station', '5', null, '1000');
+        $this->pdo->prepare('UPDATE member_addresses SET address_type = ? WHERE member_year_id = ?')
+            ->execute(['Domicile', $memberYearId]);
+        $this->pdo->prepare(
+            'INSERT INTO member_addresses (member_year_id, address_type, address_normalized_blind_index)
+             VALUES (?, ?, ?)'
+        )->execute([$memberYearId, 'Adresse secondaire', $this->encryption->blindIndex(
+            AddressNormalizer::normalize('Avenue du Parc', '12', null, '1050'),
+            'address'
+        )]);
+
+        $home = $this->service->estimate('Rue de la Station', '5', null, '1000', $this->scoutYearId);
+        $other = $this->service->estimate('Avenue du Parc', '12', null, '1050', $this->scoutYearId);
+
+        $this->assertSame(1, $home->householdSize);
+        $this->assertSame(0, $other->householdSize);
+    }
+
     public function testAMemberMarkedLeavingIsExcludedFromTheCount(): void
     {
         $this->createMemberAtAddress('Rue de la Station', '5', null, '1000');

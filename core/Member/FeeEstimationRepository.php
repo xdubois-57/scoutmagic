@@ -58,8 +58,10 @@ class FeeEstimationRepository
     }
 
     /**
-     * Distinct member_years matching the normalized address blind index,
-     * for the given scout year, excluding anyone marked leaving (Core\
+     * The member_years whose household is at this normalized address blind
+     * index — the same rule as the Desk count
+     * ({@see \Core\Member\Household\HouseholdRepository::HOUSEHOLD_ADDRESS_CONDITION})
+     * — for the given scout year, excluding anyone marked leaving (Core\
      * Member\DepartureService) — a household member who won't be back
      * shouldn't inflate the suggested fee category.
      *
@@ -71,13 +73,14 @@ class FeeEstimationRepository
     public function countProjectedHouseholdMembers(string $addressBlindIndex, int $scoutYearId): int
     {
         $stmt = $this->pdo->prepare(
-            'SELECT COUNT(DISTINCT my.id)
+            'SELECT COUNT(my.id)
              FROM member_years my
              JOIN member_addresses ma ON ma.member_year_id = my.id
              WHERE ma.address_normalized_blind_index = ?
                AND my.scout_year_id = ?
                AND my.is_active = 1
-               AND my.leaving = 0'
+               AND my.leaving = 0
+               AND ' . \Core\Member\Household\HouseholdRepository::HOUSEHOLD_ADDRESS_CONDITION
         );
         $stmt->execute([$addressBlindIndex, $scoutYearId]);
 

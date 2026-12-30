@@ -2,7 +2,7 @@
   "id": "fees",
   "name": "Cotisations",
   "description": "Vérifie ce que la fédération facture, famille par famille.",
-  "version": "1.4.6",
+  "version": "1.4.7",
   "privacy": {
     "declarations": "Modules\\Fees\\Privacy\\FeesProcessingDeclarations",
     "data_provider": "Modules\\Fees\\Privacy\\FeesPersonalDataProvider"

@@ -48,6 +48,8 @@ Une ligne dont l'identifiant est absent, vide ou inconnu fait échouer le
 chargement **entier** : aucune campagne n'est créée, et l'écran nomme
 toutes les lignes fautives d'un coup. Les colonnes que vous gardez en
 plus sont libres : elles deviennent les variables de fusion des rappels.
+Un nombre sans format y arrive comme « 80,1 » ; sinon, formatez la
+cellule.
 
 ## Suivre les paiements
 
