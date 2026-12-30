@@ -670,9 +670,9 @@ final class RentalClosureServiceTest extends TestCase
     /** @return array{due: int, overpaid: int} what Finance itself reads */
     private function financeStanding(RentalBooking $booking): array
     {
-        $receivableId = (int) $this->pdo->query(
-            'SELECT rental_receivable_id FROM rental_bookings WHERE id = ' . $booking->id
-        )->fetchColumn();
+        $stmt = $this->pdo->prepare('SELECT rental_receivable_id FROM rental_bookings WHERE id = ?');
+        $stmt->execute([$booking->id]);
+        $receivableId = (int) $stmt->fetchColumn();
         $standing = FinanceTestHelper::receivableService(
             $this->pdo,
             $this->encryption,
@@ -754,6 +754,56 @@ final class RentalClosureServiceTest extends TestCase
         $this->assertSame(30000, $this->moneyOf($booking)['abandoned_debt_paid_cents']);
         $this->assertSame(1, $this->payments->collectAbandonedDebtsPaidLate());
         $this->assertSame(['due' => 111800, 'overpaid' => 0], $this->financeStanding($booking));
+    }
+
+    public function testAPaymentTakenAwayBringsTheReceivableBackDown(): void
+    {
+        $booking = $this->closedOnAnAbandonedDebt();
+        $this->pay($booking, 100.00, '2027-06-01');
+        $this->payments->collectAbandonedDebtsPaidLate();
+        $this->assertSame(91800, $this->financeStanding($booking)['due']);
+
+        // The transfer leaves the account (a statement re-imported without
+        // it): the next pass takes the receivable back to what was kept.
+        $late = (int) $this->pdo->query('SELECT MAX(id) FROM finance_transactions')->fetchColumn();
+        $this->pdo->prepare('DELETE FROM finance_receivable_allocations WHERE transaction_id = ?')->execute([$late]);
+        $this->pdo->prepare('DELETE FROM finance_transactions WHERE id = ?')->execute([$late]);
+        $this->assertSame(1, $this->payments->collectAbandonedDebtsPaidLate());
+        $this->assertSame(['due' => 81800, 'overpaid' => 0], $this->financeStanding($booking));
+        $this->assertSame(0, $this->moneyOf($booking)['remaining_cents']);
+        $this->assertContains(
+            'Versement retiré : dette abandonnée payée après la clôture ramenée à 0,00 €',
+            array_column($this->historyOf($booking), 'summary')
+        );
+        $this->assertSame(0, $this->payments->collectAbandonedDebtsPaidLate());
+    }
+
+    public function testARefundIsOfferedOnlyOnTheSurplusTheDebtLeaves(): void
+    {
+        $booking = $this->closedOnAnAbandonedDebt();
+        $this->pay($booking, 100.00, '2027-06-01');
+        $this->assertSame(10000, $this->financeStanding($booking)['overpaid']);
+
+        // Before the daily pass: looking for a refund collects the debt first.
+        $this->assertSame(
+            [],
+            $this->payments->refundCandidates($this->reload($booking->id), new \DateTimeImmutable('2027-06-01'))
+        );
+        $this->assertSame(['due' => 91800, 'overpaid' => 0], $this->financeStanding($booking));
+    }
+
+    public function testABookingThatCannotBeReadNeverStopsThePassForTheOthers(): void
+    {
+        $first = $this->closedOnAnAbandonedDebt();
+        $this->pay($first, 100.00, '2027-06-01');
+        $this->pdo->prepare(
+            "UPDATE finance_expected_receivables SET label_encrypted = 'illisible'
+             WHERE id = (SELECT rental_receivable_id FROM rental_bookings WHERE id = ?)"
+        )->execute([$first->id]);
+
+        $this->assertSame(0, $this->payments->collectAbandonedDebtsPaidLate());
+        $journal = (string) json_encode($this->pdo->query('SELECT * FROM event_log')->fetchAll(\PDO::FETCH_ASSOC));
+        $this->assertStringContainsString('rental_abandoned_debt_not_collected', $journal);
     }
 
     public function testASecurityDepositNeverPaidIsNotReceivedByAPaymentOfTheDebt(): void

@@ -61,10 +61,10 @@ ligne « Remise — libellé » et son « Montant déduit (€) », sans signe ;
 quelle au locataire. Un prix devenu inférieur à ce qui est déjà payé
 laisse un trop-perçu à rembourser.
 
-Un acompte relevé au-delà de ce qui est déjà reçu a une nouvelle
-échéance : le délai de l'acompte compté depuis l'envoi du contrat de
-remplacement, jamais après celle du solde. Le contrat l'annonce ; elle
-s'applique à la contresignature.
+Un acompte relevé au-delà de ce qui est reçu a une nouvelle échéance :
+le délai de l'acompte depuis l'envoi du contrat de remplacement, jamais
+après le solde, ni après l'arrivée si le solde est échu. Le contrat
+l'annonce ; elle s'applique à la contresignature.
 
 ## Annuler un projet
 

@@ -654,6 +654,8 @@ class RentalReminderServiceTest extends TestCase
         $payments = $this->createMock(\Modules\Rental\Service\RentalPaymentService::class);
         $payments->expects($this->once())->method('collectAbandonedDebtsPaidLate')
             ->willThrowException(new \RuntimeException('Finance down'));
+        $this->addManagerWithAccount('chef@unite.be');
+        $this->complianceService->add($this->assetId, 'Attestation incendie', '2027-07-15', null);
 
         $service = new RentalReminderService(
             $this->bookingRepository,
@@ -668,7 +670,8 @@ class RentalReminderServiceTest extends TestCase
             paymentService: $payments
         );
 
-        $this->assertSame(0, $service->run(new \DateTimeImmutable('2027-07-01')));
+        $this->assertSame(1, $service->run(new \DateTimeImmutable('2027-07-01')));
+        $this->assertContains(ReminderKind::COMPLIANCE_EXPIRING->notificationTypeId(), $this->dispatchedTypeIds());
         $journal = (string) json_encode($this->pdo->query('SELECT * FROM event_log')->fetchAll(\PDO::FETCH_ASSOC));
         $this->assertStringContainsString('rental_abandoned_debt_pass_failed', $journal);
         $this->assertStringNotContainsString('Finance down', $journal);

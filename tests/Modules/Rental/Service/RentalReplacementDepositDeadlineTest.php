@@ -312,6 +312,20 @@ class RentalReplacementDepositDeadlineTest extends TestCase
         $this->assertNull($this->newDeadline($booking, 66800));
     }
 
+    public function testWithoutFinancesAnUnchangedDepositKeepsItsFirstDeadline(): void
+    {
+        [$booking] = $this->contractedBooking();
+        // Sent while payments were off: no receivable, no deposit recorded.
+        $this->pdo->prepare(
+            'UPDATE rental_bookings SET rental_receivable_id = NULL, deposit_amount_cents = NULL WHERE id = ?'
+        )->execute([$booking->id]);
+        $booking = $this->bookingRepository->findById($booking->id);
+        $this->assertNotNull($booking);
+
+        $this->assertNull($this->newDeadline($booking, 66800));
+        $this->assertSame('2027-02-04', $this->newDeadline($booking, 90000));
+    }
+
     public function testAnAssetWithoutADepositDelayStillHasNoDeadline(): void
     {
         [$booking] = $this->contractedBooking();

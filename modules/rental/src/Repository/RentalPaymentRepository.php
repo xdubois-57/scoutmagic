@@ -486,15 +486,16 @@ class RentalPaymentRepository
      */
     public function bookingsWithAbandonedDebt(): array
     {
-        $stmt = $this->pdo->query(
+        $stmt = $this->pdo->prepare(
             "SELECT DISTINCT b.id FROM rental_bookings b
              JOIN rental_settlements s ON s.booking_id = b.id
              WHERE b.status = 'closed' AND b.rental_receivable_id IS NOT NULL
                AND s.is_validated = 1 AND s.unrecovered_cents > 0
              ORDER BY b.id"
         );
+        $stmt->execute();
 
-        return array_map('intval', $stmt !== false ? $stmt->fetchAll(\PDO::FETCH_COLUMN) : []);
+        return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
     }
 
     /**
