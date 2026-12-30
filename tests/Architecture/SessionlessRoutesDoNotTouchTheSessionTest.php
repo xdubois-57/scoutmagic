@@ -35,6 +35,7 @@ final class SessionlessRoutesDoNotTouchTheSessionTest extends TestCase
         ];
         yield 'renter feed' => [\Modules\Rental\Controller\RentalRequestController::class, ['renterFeed']];
         yield 'robots.txt' => [\Core\Http\Controller\RobotsController::class, null];
+        yield 'sitemap.xml' => [\Core\Http\Controller\SitemapController::class, null];
     }
 
     /**

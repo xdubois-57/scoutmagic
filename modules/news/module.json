@@ -2,7 +2,7 @@
   "id": "news",
   "name": "Actualités",
   "description": "Articles publics, avec formulaire d'inscription et paiement.",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "privacy": {
     "declarations": "Modules\\News\\Privacy\\NewsProcessingDeclarations",
     "data_provider": "Modules\\News\\Privacy\\NewsPersonalDataProvider"
@@ -14,6 +14,12 @@
       "prefix": "/news",
       "label": "Actualités",
       "role_min": "public"
+    }
+  ],
+  "seo": [
+    {
+      "provider": "Modules\\News\\Seo\\NewsSeoPages",
+      "prefix": "/news"
     }
   ],
   "routes": [

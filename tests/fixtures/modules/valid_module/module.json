@@ -57,6 +57,11 @@
       "role_min": "identified"
     }
   ],
+  "seo": [
+    {
+      "path": "/test-module"
+    }
+  ],
   "category": "communication",
   "help": {
     "audiences": [

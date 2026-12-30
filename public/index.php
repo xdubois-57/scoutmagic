@@ -4385,6 +4385,12 @@ $offlineWhitelist = new OfflineWhitelist();
 // from its own block, as its hooks are.
 $offlinePageProviders = new \Core\Offline\OfflinePageProviders();
 
+// The pages offered to search engines (Core\Seo, #2191) — the same pair as
+// the two above: the entries, the core's and those ModuleManager registers
+// for each enabled module, and the providers they name by class.
+$seoRegistry = new \Core\Seo\SeoRegistry();
+$seoPageProviders = new \Core\Seo\SeoPageProviders();
+
 // Contextual help (Core\Help, ARCHITECTURE.md §8.64) — same single-shared-
 // instance reasoning as $offlineWhitelist just above: core topics live in
 // docs/help/, module topics are registered by ModuleManager as each
@@ -4444,7 +4450,8 @@ $moduleManager = new ModuleManager(
     // Manifest cache (mtime-keyed): saves re-reading and re-validating
     // every module.json on every request.
     dirname(__DIR__) . '/storage/temp',
-    $emailTemplateRegistry
+    $emailTemplateRegistry,
+    $seoRegistry
 );
 
 // Usage statistics (Core\Statistics, ARCHITECTURE.md §8.47). Built here
@@ -5959,6 +5966,8 @@ $router->addRoute('GET', '/offline', \Core\Http\Controller\PwaController::class,
 
 // What search engines are asked to leave alone.
 $router->addRoute('GET', '/robots.txt', \Core\Http\Controller\RobotsController::class, 'index', 'public');
+// And what they are offered (#2191).
+$router->addRoute('GET', '/sitemap.xml', \Core\Http\Controller\SitemapController::class, 'index', 'public');
 
 // Setup routes (admin, but bypassed when not initialized)
 $router->addRoute(
@@ -8582,7 +8591,18 @@ $frontController->registerController(
 );
 $frontController->registerController(
     \Core\Http\Controller\RobotsController::class,
-    new \Core\Http\Controller\RobotsController($twig)
+    new \Core\Http\Controller\RobotsController($twig, $settingService)
+);
+// The sitemap (#2191): the core's own pages are registered here, a
+// module's from its own block below, as its offline pages are.
+$seoPageProviders->register(new \Core\Seo\CoreSeoPages($textPageRepository, $editableContentRepo));
+$frontController->registerController(
+    \Core\Http\Controller\SitemapController::class,
+    new \Core\Http\Controller\SitemapController(
+        $twig,
+        $settingService,
+        new \Core\Seo\SitemapService($seoRegistry, $seoPageProviders)
+    )
 );
 $frontController->registerController(
     JournalController::class,
@@ -11718,6 +11738,9 @@ if ($isEnabled('news')) {
     // The news held offline (#883), named by the module's `offline` entry.
     $offlinePageProviders->register(new \Modules\News\Offline\NewsOfflinePages($newsArticleService));
 
+    // The news offered to search engines (#2191), named by the module's `seo` entry.
+    $seoPageProviders->register(new \Modules\News\Seo\NewsSeoPages($newsArticleRepo));
+
     // Menu hook (Core\Module\MenuEntryProvider, §7.4): the « Scanner un
     // billet » shortcut, and only when this unit has ever run a ticketed
     // event. `visible_when` could not express that — it gates on the KIND
@@ -14567,6 +14590,8 @@ if ($isEnabled('rental')) {
     $rentalCurrentYearId = $scoutYearResolver->getAuthorizationYear()->id;
 
     $rentalAssetRepository = new \Modules\Rental\Repository\RentalAssetRepository($pdo, $encryptionService);
+    // The rentals offered to search engines (#2191), named by the module's `seo` entry.
+    $seoPageProviders->register(new \Modules\Rental\Seo\RentalSeoPages($rentalAssetRepository));
     $rentalManagerRepository = new \Modules\Rental\Repository\RentalAssetManagerRepository($pdo);
 
     // Reconcile this module's manager references after a Desk import
