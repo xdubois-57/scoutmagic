@@ -26,8 +26,9 @@
   part whoever reads, so that a treasurer is told what to check).
 #}
 {% set overpaid = payment.overpaid_cents|default(0) %}
-{% set treasurer_only = treasurer_only_refund_cents|default(0) %}
-{% set unchecked = unchecked_refund_cents|default(0) %}
+{# Never more than what is owed back (#2216): see _finance_summary. #}
+{% set treasurer_only = min(treasurer_only_refund_cents|default(0), overpaid) %}
+{% set unchecked = min(unchecked_refund_cents|default(0), overpaid) %}
 {# What this person may pick a debit for. #}
 {% set refundable = overpaid - treasurer_only %}
 <div class="card mb-3">

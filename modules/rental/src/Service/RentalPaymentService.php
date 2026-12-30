@@ -776,6 +776,7 @@ class RentalPaymentService
      *   deposit_cents: ?int, deposit_received: bool, fully_paid: bool,
      *   communication: ?string, deposit_due_date: ?string, balance_due_date: ?string,
      *   hand_ticked: array<string, int>, hand_ticked_cents: int,
+     *   abandoned_debt_cents: int, abandoned_debt_paid_cents: int,
      *   security_deposit: array{
      *     status: SecurityDepositStatus, amount_cents: ?int, received_cents: int, due_date: ?string,
      *     returned_cents: ?int, withheld_cents: ?int, returned_at: ?string, note: ?string
@@ -829,7 +830,20 @@ class RentalPaymentService
         // renter's deposit back. Only the outstanding state is derived —
         // once it was recorded held (abandonAmount(), settleAmount()) or a
         // manager moved it on, what was recorded stands.
-        if ($depositStatus === SecurityDepositStatus::TO_RECEIVE
+        // A debt written off at the closure (#2216, part B): a payment that
+        // arrives afterwards pays it first, up to the amount given up, and
+        // only what goes beyond is owed back. Read here, from the closing
+        // settlement, so that the renter's page is right before the daily
+        // pass raises the receivable (collectAbandonedDebtsPaidLate()).
+        $abandonedDebt = $standing !== null ? $this->paymentRepository->abandonedDebt($booking->id) : null;
+        $abandonedDebtPaidCents = $abandonedDebt !== null
+            ? self::abandonedDebtPaid($abandonedDebt, $receivedCents - $refundedCents)
+            : 0;
+
+        // Once the booking was closed on a written-off debt, the security
+        // deposit's fate was decided by that closure: money paid later pays
+        // the debt, and never makes a deposit that was not paid « reçue ».
+        if ($depositStatus === SecurityDepositStatus::TO_RECEIVE && $abandonedDebt === null
             && self::agreedTotalReached($rentalCents, $securityAmountCents, $receivedCents)
         ) {
             $depositStatus = SecurityDepositStatus::RECEIVED;
@@ -837,6 +851,11 @@ class RentalPaymentService
         $overpaidCents = $standing !== null
             ? $standing->amountOverpaidCents
             : ($totalCents !== null ? max(0, $receivedCents - $totalCents) : 0);
+        if ($abandonedDebt !== null) {
+            // What the receivable does not count yet of the debt paid.
+            $notYetRaised = max(0, $abandonedDebt['kept_cents'] + $abandonedDebtPaidCents - (int) $totalCents);
+            $overpaidCents = max(0, $overpaidCents - $notYetRaised);
+        }
 
         // The deposit's end is DERIVED from the account as well (§2.6),
         // once it was held and nothing is owed back any more. After a
@@ -922,6 +941,10 @@ class RentalPaymentService
             'hand_ticked_cents' => array_sum($handTicked),
             // A settlement is validated: the total is what the unit keeps.
             'settled' => $settledAt !== null,
+            // The debt written off at the closure, and what of it was paid
+            // since (#2216): never « à rembourser ».
+            'abandoned_debt_cents' => $abandonedDebt['unrecovered_cents'] ?? 0,
+            'abandoned_debt_paid_cents' => $abandonedDebtPaidCents,
             'security_deposit' => [
                 'status' => $depositStatus,
                 'amount_cents' => $securityAmountCents,
@@ -935,6 +958,82 @@ class RentalPaymentService
                 'note' => $payment['security_deposit_note'] ?? null,
             ],
         ];
+    }
+
+    /**
+     * What of a debt written off at the closure has been paid since: what
+     * came in beyond what the closing settlement kept, up to the amount
+     * given up.
+     *
+     * @param array{kept_cents: int, unrecovered_cents: int} $abandonedDebt
+     */
+    private static function abandonedDebtPaid(array $abandonedDebt, int $netReceivedCents): int
+    {
+        return min($abandonedDebt['unrecovered_cents'], max(0, $netReceivedCents - $abandonedDebt['kept_cents']));
+    }
+
+    /**
+     * The daily pass of part B of #2216: a debt written off at the closure
+     * and paid since raises the booking's receivable by what was paid of
+     * it — the same receivable, the same communication — so that Finance
+     * no longer offers it as a surplus to refund. Idempotent: a receivable
+     * already at the amount is left alone. The booking stays closed, its
+     * closing settlement and reason as they are; its history notes the
+     * late payment. Returns how many receivables moved.
+     */
+    public function collectAbandonedDebtsPaidLate(): int
+    {
+        if ($this->receivables === null) {
+            return 0;
+        }
+
+        $moved = 0;
+        foreach ($this->paymentRepository->bookingsWithAbandonedDebt() as $bookingId) {
+            $receivableId = $this->paymentRepository->loadBookingPayment($bookingId)['rental_receivable_id'] ?? null;
+            $abandonedDebt = $this->paymentRepository->abandonedDebt($bookingId);
+            if (!is_int($receivableId) || $abandonedDebt === null) {
+                continue;
+            }
+            $standing = $this->receivables->getReceivableStanding(self::SOURCE_MODULE, $receivableId);
+            if ($standing === null) {
+                continue;
+            }
+
+            $paid = self::abandonedDebtPaid(
+                $abandonedDebt,
+                $standing->amountReceivedCents - $standing->amountRefundedCents
+            );
+            $target = $abandonedDebt['kept_cents'] + $paid;
+            if ($target <= $standing->amountDueCents) {
+                continue;
+            }
+
+            try {
+                $this->moveAmount($receivableId, $target, true);
+            } catch (RentalException) {
+                // Retried by the next pass; the renter's page is right
+                // meanwhile, statusFor() counting the debt paid itself.
+                $this->journal->log(
+                    'rental',
+                    'rental_abandoned_debt_not_collected',
+                    'warning',
+                    'Dette abandonnée payée après la clôture non reportée dans les Finances',
+                    ['booking_id' => $bookingId, 'receivable_id' => $receivableId]
+                );
+                continue;
+            }
+            $this->bookingAudit->record(
+                $bookingId,
+                BookingAudit::PAYMENT_RECORDED,
+                Support::euros($standing->amountDueCents),
+                Support::euros($target),
+                'Dette abandonnée payée après la clôture : ' . Support::euros($paid),
+                null
+            );
+            $moved++;
+        }
+
+        return $moved;
     }
 
     /**

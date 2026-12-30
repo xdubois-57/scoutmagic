@@ -177,6 +177,22 @@ class RentalReminderService
      */
     public function run(\DateTimeImmutable $today): int
     {
+        // The module's daily pass also brings a debt written off at the
+        // closure and paid since into the receivable (#2216, part B), so
+        // that Finance stops offering it as a surplus. Never a reason for
+        // the reminders not to go: a failure is journaled and retried.
+        try {
+            $this->paymentService?->collectAbandonedDebtsPaidLate();
+        } catch (\Throwable $e) {
+            $this->journal->log(
+                'rental',
+                'rental_abandoned_debt_pass_failed',
+                'warning',
+                'Report des dettes abandonnées payées après la clôture interrompu',
+                ['error' => $e::class]
+            );
+        }
+
         return $this->runForBookings($today) + $this->runForCompliance($today);
     }
 

@@ -16,8 +16,7 @@ La page « Finances » d'une réservation montre, dans l'ordre, le
 « Informations de paiement ».
 
 Le prix se change sur la page « Modifications » : les lignes du tarif y
-suivent les dates et les participants, une remise s'y ajoute comme sa
-ligne. Après l'envoi d'un contrat, le nouveau prix ne s'applique qu'à la
+suivent les dates et les participants. Après l'envoi d'un contrat, le nouveau prix ne s'applique qu'à la
 contresignature du contrat de remplacement ; seul le solde change.
 
 ## Les paiements
@@ -38,11 +37,12 @@ Si les Finances ne l'ont pas pris, la réservation le dit, aussi dans
 « À traiter » : « Réessayer ».
 
 Clôturée avec « Clôturer avec un solde non recouvré », la réservation
-garde aussi sa créance, ramenée à ce qui a été reçu : les rappels
-s'arrêtent, et un paiement arrivé ensuite apparaît en trop-perçu.
+garde sa créance, ramenée au reçu, et les rappels s'arrêtent. Un paiement arrivé ensuite **paie d'abord la dette
+abandonnée** (« Dette abandonnée payée après la clôture ») ; seul ce qui
+la dépasse est à rembourser.
 
 « Mouvements du compte » liste les virements rapprochés de cette
-réservation, après l'import d'un extrait bancaire. Un paiement arrivé
+réservation, après l'import d'un extrait. Un paiement arrivé
 sans la communication s'y ajoute avec « Rapprocher un virement ».
 
 « Informations de paiement » reprend le bénéficiaire, l'IBAN, la
@@ -59,8 +59,8 @@ réservation** : il est rapproché tout seul à l'import de l'extrait, et
 l'étape « Caution restituée » se coche quand plus rien n'est dû au
 locataire.
 
-Un dégât en cours d'évaluation retient la caution : tranchez l'incident,
-puis validez le décompte.
+Un dégât en cours d'évaluation retient la caution : tranchez-le, puis
+validez le décompte.
 
 Parti sans la communication, le virement se retrouve avec « Rapprocher
 le remboursement » : choisissez le débit dans la liste, puis

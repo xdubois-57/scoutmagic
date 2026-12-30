@@ -645,6 +645,36 @@ class RentalReminderServiceTest extends TestCase
     }
 
     /**
+     * The daily pass brings a debt written off and paid since into the
+     * receivable (#2216, part B) — and a failure there never stops the
+     * reminders.
+     */
+    public function testTheDailyPassCollectsAbandonedDebtsPaidLateWhateverHappens(): void
+    {
+        $payments = $this->createMock(\Modules\Rental\Service\RentalPaymentService::class);
+        $payments->expects($this->once())->method('collectAbandonedDebtsPaidLate')
+            ->willThrowException(new \RuntimeException('Finance down'));
+
+        $service = new RentalReminderService(
+            $this->bookingRepository,
+            $this->assetRepository,
+            $this->managerRepository,
+            $this->complianceService,
+            $this->reminderRepository,
+            new ReminderPlanner(),
+            $this->memberAccounts(),
+            new JournalService(new JournalRepository($this->pdo)),
+            $this->notificationService(),
+            paymentService: $payments
+        );
+
+        $this->assertSame(0, $service->run(new \DateTimeImmutable('2027-07-01')));
+        $journal = (string) json_encode($this->pdo->query('SELECT * FROM event_log')->fetchAll(\PDO::FETCH_ASSOC));
+        $this->assertStringContainsString('rental_abandoned_debt_pass_failed', $journal);
+        $this->assertStringNotContainsString('Finance down', $journal);
+    }
+
+    /**
      * The renter's own reminder before the hold ends (#708, IT-16) goes out
      * while their copy is awaited — and no longer once the manager ticked
      * « Contrat signé reçu » by hand: a copy handed over in person.

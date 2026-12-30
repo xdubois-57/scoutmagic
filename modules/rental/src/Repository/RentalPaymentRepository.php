@@ -444,6 +444,50 @@ class RentalPaymentRepository
     }
 
     /**
+     * The debt written off when the booking was closed with « Clôturer avec
+     * un solde non recouvré » (#980): what that closing settlement kept —
+     * what had come in — and the amount it gave up. Null unless the latest
+     * validated settlement is that closure.
+     *
+     * @return array{kept_cents: int, unrecovered_cents: int}|null
+     */
+    public function abandonedDebt(int $bookingId): ?array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT total_cents, unrecovered_cents FROM rental_settlements
+             WHERE booking_id = ? AND is_validated = 1 AND validated_at IS NOT NULL
+             ORDER BY version DESC LIMIT 1'
+        );
+        $stmt->execute([$bookingId]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if ($row === false || $row['unrecovered_cents'] === null || (int) $row['unrecovered_cents'] <= 0) {
+            return null;
+        }
+
+        return ['kept_cents' => (int) $row['total_cents'], 'unrecovered_cents' => (int) $row['unrecovered_cents']];
+    }
+
+    /**
+     * The bookings closed with a debt written off and followed in Finance —
+     * what the daily pass walks to bring a debt paid late into the
+     * receivable (RentalPaymentService::collectAbandonedDebtsPaidLate()).
+     *
+     * @return list<int>
+     */
+    public function bookingsWithAbandonedDebt(): array
+    {
+        $stmt = $this->pdo->query(
+            "SELECT DISTINCT b.id FROM rental_bookings b
+             JOIN rental_settlements s ON s.booking_id = b.id
+             WHERE b.status = 'closed' AND b.rental_receivable_id IS NOT NULL
+               AND s.is_validated = 1 AND s.unrecovered_cents > 0
+             ORDER BY b.id"
+        );
+
+        return array_map('intval', $stmt !== false ? $stmt->fetchAll(\PDO::FETCH_COLUMN) : []);
+    }
+
+    /**
      * When the booking's latest validated settlement — the highest version
      * validated — was validated (`Y-m-d H:i:s`), or null while none is.
      * What the balance falls due from once the stay is settled (#980,
