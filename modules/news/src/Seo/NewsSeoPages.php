@@ -10,6 +10,7 @@ namespace Modules\News\Seo;
 
 use Core\Seo\SeoPage;
 use Core\Seo\SeoPageProvider;
+use Core\Service\DateInput;
 use Modules\News\Repository\Article;
 use Modules\News\Repository\ArticleRepository;
 
@@ -35,17 +36,10 @@ final class NewsSeoPages implements SeoPageProvider
         $pages = [new SeoPage('/news')];
         foreach ($this->articles->findByVisibilities([Article::VISIBILITY_PUBLIC], $now) as $article) {
             if ($article->isEffectivelyIndexed($now)) {
-                $pages[] = new SeoPage('/news/' . $article->id, self::date($article->updatedAt));
+                $pages[] = new SeoPage('/news/' . $article->id, DateInput::fromStorage($article->updatedAt));
             }
         }
 
         return $pages;
-    }
-
-    private static function date(string $value): ?\DateTimeImmutable
-    {
-        $date = \DateTimeImmutable::createFromFormat('Y-m-d H:i:s', $value);
-
-        return $date === false ? null : $date;
     }
 }

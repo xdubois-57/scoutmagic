@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Seo;
 
 use Core\Page\TextPageRepository;
+use Core\Service\DateInput;
 use Core\View\EditableContentRepository;
 
 /**
@@ -37,19 +38,9 @@ final class CoreSeoPages implements SeoPageProvider
                 continue;
             }
             $content = $this->contents->findByKey($page->contentKey());
-            $pages[] = new SeoPage($page->path(), self::date($content['modified_at'] ?? null));
+            $pages[] = new SeoPage($page->path(), DateInput::fromStorage($content['modified_at'] ?? null));
         }
 
         return $pages;
-    }
-
-    private static function date(?string $value): ?\DateTimeImmutable
-    {
-        if ($value === null || $value === '') {
-            return null;
-        }
-        $date = \DateTimeImmutable::createFromFormat('Y-m-d H:i:s', $value);
-
-        return $date === false ? null : $date;
     }
 }
