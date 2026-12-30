@@ -44,8 +44,14 @@ final class TaskCapabilities
     /** @var array<class-string, array{moduleId: string, factory: callable(): object}> */
     private array $factories = [];
 
+    /** @var array<class-string, array<string, callable(): object>> */
+    private array $perModule = [];
+
     /** @var array<class-string, object> */
     private array $resolved = [];
+
+    /** @var array<string, object> keyed by interface and module id */
+    private array $resolvedPerModule = [];
 
     public function __construct(private readonly ModuleManager $moduleManager)
     {
@@ -61,7 +67,7 @@ final class TaskCapabilities
      */
     public function register(string $interface, string $providerModuleId, callable $factory): void
     {
-        if (isset($this->factories[$interface])) {
+        if (isset($this->factories[$interface]) || isset($this->perModule[$interface])) {
             // Two providers for one interface would make resolution depend
             // on registration order — the same trap FileAccessGuard's
             // owner_type registry refuses (ARCHITECTURE.md §8.3).
@@ -69,6 +75,61 @@ final class TaskCapabilities
         }
 
         $this->factories[$interface] = ['moduleId' => $providerModuleId, 'factory' => $factory];
+    }
+
+    /**
+     * Declare that $moduleId answers $interface for what it sent itself —
+     * a core hook several modules implement side by side, each for its
+     * own share (issue #2188: the fate of a deferred message goes back to
+     * the module whose name opens its origin).
+     *
+     * **One answer per module, never two.** A second registration of the
+     * same module for the same hook is refused, for the reason
+     * {@see register()} refuses a second provider: which one answered would
+     * depend on registration order. A hook registered here is never also
+     * registered with {@see register()}, and the reverse.
+     *
+     * @param class-string $interface a core hook (`Core\Module\…`, §7.4)
+     * @param callable(): object $factory
+     */
+    public function registerPerModule(string $interface, string $moduleId, callable $factory): void
+    {
+        if (isset($this->perModule[$interface][$moduleId]) || isset($this->factories[$interface])) {
+            throw new \LogicException("A capability is already registered for {$interface} and {$moduleId}");
+        }
+
+        $this->perModule[$interface][$moduleId] = $factory;
+    }
+
+    /**
+     * $moduleId's answer to $interface, or null when that module registered
+     * none or is not enabled right now — re-read on every call, as
+     * {@see resolve()} does.
+     *
+     * @template T of object
+     * @param class-string<T> $interface
+     * @return T|null
+     */
+    public function resolveForModule(string $interface, string $moduleId): ?object
+    {
+        $factory = $this->perModule[$interface][$moduleId] ?? null;
+        if ($factory === null || !$this->isModuleEnabled($moduleId)) {
+            return null;
+        }
+
+        $key = $interface . '@' . $moduleId;
+        if (!isset($this->resolvedPerModule[$key])) {
+            $instance = $factory();
+            if (!$instance instanceof $interface) {
+                throw new \LogicException(
+                    "The capability factory for {$interface} and {$moduleId} returned " . get_class($instance)
+                );
+            }
+            $this->resolvedPerModule[$key] = $instance;
+        }
+
+        /** @var T */
+        return $this->resolvedPerModule[$key];
     }
 
     /**

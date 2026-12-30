@@ -59,6 +59,18 @@ class DrainDeferredMailHandler implements TaskHandlerInterface
     private const INTERVAL_SECONDS = 300;
 
     /**
+     * The reasons the « E-mails jamais partis » alert and the pass's warning
+     * count (issue #2188): the message itself never left. A suspended
+     * address, a refusal by the recipient's server, an unsubscribe or a
+     * withdrawal by its sender are each somebody's answer, not the site
+     * failing to send.
+     */
+    private const NEVER_LEFT = [
+        DeferredMailAbandonment::Expired,
+        DeferredMailAbandonment::Unreadable,
+    ];
+
+    /**
      * What the Relance screen reads on a message kept back because its
      * sender could not be asked whether it still wanted it sent.
      */
@@ -115,16 +127,26 @@ class DrainDeferredMailHandler implements TaskHandlerInterface
     ): void {
         $sent = 0;
         $abandoned = 0;
+        /** @var array<string, int> reason => how many, for the ones that never left (#2188) */
+        $neverLeft = [];
 
-        $unreadable = function (?string $origin) use ($context, &$abandoned): void {
+        $unreadable = function (?string $origin, int $id) use ($context, $repository, &$abandoned, &$neverLeft): void {
             $abandoned++;
-            $this->tellAbandoned($context, $origin, DeferredMailAbandonment::Unreadable);
+            $why = DeferredMailAbandonment::Unreadable;
+            $this->settleAbandoned($context, $repository, $id, $origin, $why, $neverLeft);
         };
 
         foreach ($repository->due(self::BATCH, null, $unreadable) as $message) {
             if ($message->hasExpired()) {
                 $repository->abandon($message->id, $message->attempts, 'délai de vie dépassé');
-                $this->tellAbandoned($context, $message->origin, DeferredMailAbandonment::Expired);
+                $this->settleAbandoned(
+                    $context,
+                    $repository,
+                    $message->id,
+                    $message->origin,
+                    DeferredMailAbandonment::Expired,
+                    $neverLeft
+                );
                 $abandoned++;
                 continue;
             }
@@ -176,7 +198,7 @@ class DrainDeferredMailHandler implements TaskHandlerInterface
             } else {
                 $why = $this->settleFailure($message, $repository, $queue, $reason);
                 if ($why !== null) {
-                    $this->tellAbandoned($context, $message->origin, $why);
+                    $this->settleAbandoned($context, $repository, $message->id, $message->origin, $why, $neverLeft);
                     $abandoned++;
                 }
             }
@@ -191,6 +213,83 @@ class DrainDeferredMailHandler implements TaskHandlerInterface
                 ['sent' => $sent, 'abandoned' => $abandoned]
             );
         }
+
+        // **A message that never left is a warning, not a statistic** (issue
+        // #2188): the info line above is the queue doing its work, and a
+        // message given up on because no relay took it in time, or because
+        // it could not be read back, is somebody who was told « envoyé »
+        // and will never receive it. Counts and reasons only — never an
+        // address, a subject or an origin.
+        if ($neverLeft !== []) {
+            ksort($neverLeft);
+            $context->journal->log(
+                'core',
+                'mail_deferred_never_sent',
+                'warning',
+                'Messages différés abandonnés sans être partis',
+                ['abandoned' => array_sum($neverLeft), 'reasons' => $neverLeft]
+            );
+        }
+    }
+
+    /**
+     * Tell the sender, and — when the message never left and nobody shows
+     * its sender that it did not — mark it for the alert (issue #2188).
+     *
+     * @param array<string, int> $neverLeft reason => count, for this pass's warning
+     */
+    private function settleAbandoned(
+        TaskContext $context,
+        DeferredMailRepository $repository,
+        int $id,
+        ?string $origin,
+        DeferredMailAbandonment $reason,
+        array &$neverLeft
+    ): void {
+        $shown = $this->tellAbandoned($context, $origin, $reason);
+
+        if (!in_array($reason, self::NEVER_LEFT, true)) {
+            return;
+        }
+
+        $neverLeft[$reason->value] = ($neverLeft[$reason->value] ?? 0) + 1;
+
+        if (!$shown) {
+            try {
+                $repository->markUnseen($id);
+            } catch (\Throwable) {
+                // The warning line above still says it happened.
+            }
+        }
+    }
+
+    /**
+     * The module that sent a message, read from its origin (issue #2188):
+     * the part before its first dot — `mass_mail` for
+     * `mass_mail.delivery:42`. Core names no module; it only reads the name
+     * the sender wrote, the way `SendTracking` asks every sender to begin
+     * its origin.
+     */
+    public static function senderOf(string $origin): ?string
+    {
+        return preg_match('/^([a-z0-9_]+)\./', $origin, $match) === 1 ? $match[1] : null;
+    }
+
+    /**
+     * The listener of the module that sent a message — null for a message
+     * without an origin, for an origin no module claims, and for a module
+     * that registered none or is disabled right now. Only that module is
+     * ever asked: a message goes back to its own sender, and a module in
+     * trouble touches nobody else's (issue #2188).
+     */
+    private function listenerFor(TaskContext $context, ?string $origin): ?DeferredMailOutcomeListener
+    {
+        $sender = $origin === null ? null : self::senderOf($origin);
+        if ($sender === null) {
+            return null;
+        }
+
+        return $context->getOptionalFor(DeferredMailOutcomeListener::class, $sender);
     }
 
     /**
@@ -337,7 +436,7 @@ class DrainDeferredMailHandler implements TaskHandlerInterface
         }
 
         try {
-            $listener = $context->getOptional(DeferredMailOutcomeListener::class);
+            $listener = $this->listenerFor($context, $message->origin);
             // A message that names its sender is that sender's to vouch for
             // (#1561 review): with nobody listening — the module disabled
             // since the message was queued — there is nobody to say the
@@ -384,24 +483,34 @@ class DrainDeferredMailHandler implements TaskHandlerInterface
         }
 
         try {
-            $context->getOptional(DeferredMailOutcomeListener::class)?->deferredMailSent($origin, $context);
+            $this->listenerFor($context, $origin)?->deferredMailSent($origin, $context);
         } catch (\Throwable $e) {
             $this->journalUnreported($context, $e, $origin);
         }
     }
 
-    /** {@see tellSent()}, for a message given up on. */
-    private function tellAbandoned(TaskContext $context, ?string $origin, DeferredMailAbandonment $reason): void
+    /**
+     * {@see tellSent()}, for a message given up on — true when its sender's
+     * module heard it, and so shows the failure itself (issue #2188).
+     */
+    private function tellAbandoned(TaskContext $context, ?string $origin, DeferredMailAbandonment $reason): bool
     {
         if ($origin === null) {
-            return;
+            return false;
         }
 
         try {
-            $context->getOptional(DeferredMailOutcomeListener::class)
-                ?->deferredMailAbandoned($origin, $reason, $context);
+            $listener = $this->listenerFor($context, $origin);
+            if ($listener === null) {
+                return false;
+            }
+            $listener->deferredMailAbandoned($origin, $reason, $context);
+
+            return true;
         } catch (\Throwable $e) {
             $this->journalUnreported($context, $e, $origin);
+
+            return false;
         }
     }
 

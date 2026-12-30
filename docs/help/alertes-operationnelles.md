@@ -65,6 +65,13 @@ si vous avez manqué un message, ou si vous venez d'arriver dans l'unité.
   un lien de connexion. La plus grave : plus personne n'entre, vous compris.
 - **Messages différés** — quand la file des messages mis de côté cesse de
   se vider. Leurs expéditeurs, eux, ont vu un envoi réussi.
+- **E-mails jamais partis** — dès qu'un e-mail du site a été abandonné sans
+  être parti (aucun fournisseur ne l'a accepté à temps) alors que rien ne
+  le signale à la personne qui l'a envoyé. L'alerte donne le nombre des
+  dernières 24 heures et mène au courrier sortant, d'où on peut le
+  relancer ; elle se réarme d'elle-même après une journée sans nouveau cas.
+  Un envoi groupé ou un e-mail de location affichent leur échec eux-mêmes et
+  n'y comptent pas, pas plus qu'une adresse suspendue ou une désinscription.
 - **Enregistrements DNS de l'e-mail** — quand le SPF, le DKIM
   ou le DMARC du domaine manque : le courrier finit plus souvent en indésirables.
 - **Mode développement** — s'il a été laissé activé, le site se réinstalle

@@ -14,6 +14,7 @@ use Core\Alert\Check\DevelopmentModeCheck;
 use Core\Alert\Check\DiskUsageCheck;
 use Core\Alert\Check\AuthenticationLaneCheck;
 use Core\Alert\Check\DeferredMailBacklogCheck;
+use Core\Alert\Check\UnsentMailCheck;
 use Core\Alert\Check\MailDnsRecordsCheck;
 use Core\Alert\Check\MailDeliveryCheck;
 use Core\Alert\Check\PortableBackupLingerCheck;
@@ -127,6 +128,8 @@ class RunOperationalChecksHandler implements TaskHandlerInterface
                 new SendCounterRepository($pdo)
             ),
             new DeferredMailBacklogCheck(new DeferredMailRepository($pdo, $context->encryption)),
+            // What the queue gave up on without anybody seeing it (#2188).
+            new UnsentMailCheck(new DeferredMailRepository($pdo, $context->encryption)),
             // The DNS records outgoing mail depends on (#718 § C point 15):
             // the second network read of this pass, and the reason the
             // check probes the resolver before believing an empty answer.

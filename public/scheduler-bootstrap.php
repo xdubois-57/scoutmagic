@@ -246,7 +246,9 @@ function scoutmagicBootstrapScheduler(
     // a mailing's message the deferred queue kept — sent by the drain, or
     // abandoned — told back to the message's row. Built from the context
     // like a task handler, so the factory names nothing but the class.
-    $capabilities->register(
+    // Registered per module (issue #2188): the drain hands each message to
+    // the module its origin names, and to no other.
+    $capabilities->registerPerModule(
         \Core\Module\DeferredMailOutcomeListener::class,
         'mass_mail',
         static fn (): object => new \Modules\MassMail\Task\DeferredDeliveryListener()

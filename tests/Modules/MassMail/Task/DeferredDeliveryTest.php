@@ -948,7 +948,7 @@ final class DeferredDeliveryTest extends TestCase
         $modules = $this->createStub(\Core\Module\ModuleManager::class);
         $modules->method('getEnabledModuleIds')->willReturn(['mass_mail']);
         $capabilities = new TaskCapabilities($modules);
-        $capabilities->register(
+        $capabilities->registerPerModule(
             DeferredMailOutcomeListener::class,
             'mass_mail',
             static fn (): object => new DeferredDeliveryListener()

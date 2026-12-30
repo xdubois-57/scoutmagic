@@ -26,7 +26,9 @@ namespace Core\Mail;
  * it (`mass_mail.delivery:42`), stored beside the queued message so that
  * whatever later becomes of it — sent by the drain, or abandoned — can be
  * reported to whoever registered to hear it
- * (`Core\Module\DeferredMailOutcomeListener`). Core never parses it.
+ * (`Core\Module\DeferredMailOutcomeListener`). Core reads one thing in
+ * it: the module id before the first dot, which says whose listener hears
+ * it (issue #2188) — so a sender begins its origins with its own id.
  *
  * One object per send: it records one outcome, and reusing it across
  * messages would make the second read the first one's answer.
