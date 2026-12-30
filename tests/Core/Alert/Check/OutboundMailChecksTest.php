@@ -271,7 +271,7 @@ class OutboundMailChecksTest extends TestCase
 
         $this->assertTrue($reading->overTrigger);
         $this->assertFalse($reading->underRearm);
-        $this->assertSame('1 en 24 h', $reading->value);
+        $this->assertSame('1 depuis la veille', $reading->value);
         $this->assertSame('Un e-mail du site n\'est jamais parti.', $reading->title);
         $this->assertSame('/config/courrier-sortant', $reading->actionUrl);
     }
@@ -306,16 +306,28 @@ class OutboundMailChecksTest extends TestCase
         $this->assertTrue($reading->underRearm);
     }
 
-    /** The last 24 hours only: a day without a new one re-arms the alert on its own. */
+    /** About a day only: a day without a new one re-arms the alert on its own. */
     public function testItReArmsOnceADayPassesWithoutANewOne(): void
     {
-        $this->abandonUnseen('2026-09-14 09:00:00');
+        $this->abandonUnseen('2026-09-14 07:00:00');
 
         $reading = $this->unsentCheck('2026-09-15 10:00:00')->read();
 
         $this->assertFalse($reading->overTrigger);
         $this->assertTrue($reading->underRearm);
-        $this->assertSame('0 en 24 h', $reading->value);
+        $this->assertSame('0 depuis la veille', $reading->value);
+    }
+
+    /**
+     * Two daily passes can stand 25 hours apart (04:00 plus up to an hour
+     * of jitter): a message abandoned right after the first is still
+     * counted by the second.
+     */
+    public function testAMessageAbandonedJustAfterOnePassIsCountedByTheNext(): void
+    {
+        $this->abandonUnseen('2026-09-14 04:01:00');
+
+        $this->assertTrue($this->unsentCheck('2026-09-15 04:59:00')->read()->overTrigger);
     }
 
     /** A relaunched message is back in the queue, and out of the count. */

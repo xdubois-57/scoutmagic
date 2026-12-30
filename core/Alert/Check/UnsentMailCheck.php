@@ -19,10 +19,10 @@ use Core\Mail\Transport\DeferredMailRepository;
  *
  * {@see DeferredMailBacklogCheck} watches the queue while it holds the
  * messages; once one is abandoned it no longer counts there, and its
- * sender had been told « envoyé ». A mailing and a rental booking show
- * their own failure (`Core\Module\DeferredMailOutcomeListener`); every
- * other e-mail of the site — a registration decision, a reminder — has no
- * page that would, so the superadmin is told here. **One is enough**: each
+ * sender had been told « envoyé ». A module that registers
+ * `Core\Module\DeferredMailOutcomeListener` — a mailing today — shows the
+ * failure itself; every other e-mail of the site has no page that would, so
+ * the superadmin is told here. **One is enough**: each
  * is somebody who will never receive what the site said it sent.
  *
  * Counted from `mail_deferred_messages.unseen`, which the drain sets only
@@ -31,8 +31,8 @@ use Core\Mail\Transport\DeferredMailRepository;
  * address, a refusal by the recipient's server, an unsubscribe and a
  * withdrawal are not the site failing to send, and stay out.
  *
- * **The last 24 hours only**, so the alert re-arms on its own once a day
- * passes without a new one — the Relance screen keeps the older ones for
+ * **The last day only** ({@see self::WINDOW_HOURS}), so the alert re-arms
+ * on its own once a day passes without a new one — the Relance screen keeps the older ones for
  * as long as their retention runs. A count, a link, nothing else: never a
  * recipient, never a subject.
  */
@@ -40,7 +40,14 @@ final class UnsentMailCheck implements OperationalCheck
 {
     public const KEY = 'mail_never_sent';
 
-    public const WINDOW_HOURS = 24;
+    /**
+     * « The last 24 hours » as a daily pass can keep it: the pass runs at
+     * 04:00 plus up to an hour of jitter, so two passes stand 23 to 25 hours
+     * apart, and a window of exactly 24 would let a message abandoned just
+     * after one pass fall out before the next. Two hours over the day closes
+     * that gap and still re-arms the alert the day after the last case.
+     */
+    public const WINDOW_HOURS = 26;
 
     /** Where both surfaces send the reader: the Relance screen is there. */
     public const ACTION_PATH = '/config/courrier-sortant';
@@ -82,7 +89,7 @@ final class UnsentMailCheck implements OperationalCheck
         return new AlertReading(
             overTrigger: $unsent >= 1,
             underRearm: $unsent === 0,
-            value: $unsent . ' en 24 h',
+            value: $unsent . ' depuis la veille',
             title: $unsent === 1
                 ? 'Un e-mail du site n\'est jamais parti.'
                 : sprintf('%d e-mails du site ne sont jamais partis.', $unsent),

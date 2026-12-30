@@ -112,7 +112,11 @@ final class EncryptedCoreColumnsAreAccountedForTest extends TestCase
         // the message. An id, never an address (Core\Mail\SendTracking
         // refuses one), so what section 2.6 says the queue keeps — the whole
         // message, encrypted — is unchanged and the prose did not have to move.
-        'mail_deferred_messages' => [12, 'section 2.6 « Messages en attente d\'envoi »'],
+        // Thirteen since issue #2188 added `unseen`, a flag on an abandoned
+        // message that no module shows its sender, for the « E-mails jamais
+        // partis » alert: a state of the row, about nobody, so section 2.6
+        // is unchanged again.
+        'mail_deferred_messages' => [13, 'section 2.6 « Messages en attente d\'envoi »'],
         // Twelve since issue #419 added the traced bounce: the category, the
         // enhanced status code and the moment. Section 2.9 already carries
         // all three, and says in the same breath that the server's diagnostic
