@@ -617,6 +617,25 @@ class EmailTemplateRendererTest extends TestCase
         );
     }
 
+    /**
+     * An address is decoded once, with the rest of the text: decoding it
+     * twice rewrote « &amp;copy; » to « © », and a label that is its own
+     * address was printed twice (#2189).
+     */
+    public function testALinkAddressIsDecodedOnceAndNotWrittenTwice(): void
+    {
+        self::assertSame(
+            'Voir : https://u.example/a?x=1&copy;',
+            EmailTemplateRenderer::toPlainText('<p><a href="https://u.example/a?x=1&amp;copy;">Voir</a></p>')
+        );
+        self::assertSame(
+            'https://u.example/a?a=1&b=2',
+            EmailTemplateRenderer::toPlainText(
+                '<p><a href="https://u.example/a?a=1&amp;b=2">https://u.example/a?a=1&amp;b=2</a></p>'
+            )
+        );
+    }
+
     public function testAnEmptySubjectIsRefused(): void
     {
         $this->expectException(EmailTemplateException::class);

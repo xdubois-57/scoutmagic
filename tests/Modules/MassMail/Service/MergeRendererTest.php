@@ -109,6 +109,17 @@ class MergeRendererTest extends TestCase
         );
     }
 
+    public function testABlockPairsItsMarkersWhicheverSpaceTheyCarry(): void
+    {
+        $this->assertSame(
+            '<p>a</p>',
+            $this->renderer->renderHtml(
+                '<p>a{{#Montant &nbsp;dû}}PAY{{/Montant  dû}}</p>',
+                ['Montant  dû' => '']
+            )
+        );
+    }
+
     public function testTokensMatchCaseInsensitivelyWithWhitespace(): void
     {
         $result = $this->renderer->renderHtml('<p>{{ prenom }} et {{PRENOM}}</p>', ['Prenom' => 'Louis']);

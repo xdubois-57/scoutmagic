@@ -326,13 +326,19 @@ class AudienceImportService
             return null;
         }
 
-        $magnitude = $value == 0 ? 0 : (int) floor(log10(abs($value)));
-        $text = number_format($value, max(0, 14 - $magnitude), ',', '');
-        if (str_contains($text, ',')) {
-            $text = rtrim(rtrim($text, '0'), ',');
+        // Laid out from the fifteen digits themselves: number_format() on a
+        // large number writes the float's binary tail (« …344995840 »).
+        [$mantissa, $exponent] = explode('e', sprintf('%.14e', abs($value)));
+        $digits = (string) preg_replace('/\D/', '', $mantissa);
+        $point = (int) $exponent + 1;
+        if ($point <= 0) {
+            $digits = str_repeat('0', 1 - $point) . $digits;
+            $point = 1;
         }
+        $digits = str_pad($digits, $point, '0');
+        $fraction = rtrim(substr($digits, $point), '0');
 
-        return $text === '-0' ? '0' : $text;
+        return ($value < 0 ? '-' : '') . substr($digits, 0, $point) . ($fraction === '' ? '' : ',' . $fraction);
     }
 
     /**

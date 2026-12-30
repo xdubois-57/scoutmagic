@@ -275,7 +275,7 @@ class AudienceImportServiceTest extends TestCase
     {
         $this->createMember('456789');
         $header = [
-            'Tiers', 'A', 'B', 'C', 'D', 'Formule', 'Prix', 'Part', 'Jour', 'Texte', 'Zero', 'Grand', 'Petit',
+            'Tiers', 'A', 'B', 'C', 'D', 'Formule', 'Prix', 'Part', 'Jour', 'Texte', 'Zero', 'Grand', 'Petit', 'Long',
         ];
         // Excel stores all seventeen digits of a float (« 80.099999999999994 »);
         // PHP writes the short form unless told otherwise, which would hide the defect.
@@ -297,6 +297,8 @@ class AudienceImportServiceTest extends TestCase
             $sheet->setCellValueExplicit('K2', 0, DataType::TYPE_NUMERIC);
             $sheet->setCellValueExplicit('L2', 1.0E+20, DataType::TYPE_NUMERIC);
             $sheet->setCellValueExplicit('M2', -0.0000005, DataType::TYPE_NUMERIC);
+            // Not a power of ten: its float has a binary tail past fifteen digits.
+            $sheet->setCellValueExplicit('N2', 1.23456789012345E+20, DataType::TYPE_NUMERIC);
         });
         ini_set('serialize_precision', (string) $precision);
         ini_set('precision', (string) $written);
@@ -319,6 +321,7 @@ class AudienceImportServiceTest extends TestCase
                 'Zero' => '0',
                 'Grand' => '100000000000000000000',
                 'Petit' => '-0,0000005',
+                'Long' => '123456789012345000000',
             ],
             $data
         );

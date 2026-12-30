@@ -198,7 +198,8 @@ class MergeRenderer
             if ($marker !== '#' && $marker !== '/') {
                 continue;
             }
-            $name = self::storedName(substr($rawName, 1), $isHtml);
+            // A no-break space pairs with a plain one, as it matches its column.
+            $name = trim(str_replace("\u{00A0}", ' ', self::storedName(substr($rawName, 1), $isHtml)));
             if (str_contains($name, '#') || str_contains($name, '/')) {
                 continue;
             }
