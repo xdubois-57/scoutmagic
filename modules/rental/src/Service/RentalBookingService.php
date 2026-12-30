@@ -172,7 +172,8 @@ class RentalBookingService implements OccupancyProvider
         ?callable $availableUnderLock = null,
         ?int $requesterAccountId = null,
         ?string $sourceAddress = null,
-        ?array $billing = null
+        ?array $billing = null,
+        ?callable $onCreated = null
     ): array {
         $name = trim($renter['name']);
         $email = trim($renter['email']);
@@ -279,10 +280,13 @@ class RentalBookingService implements OccupancyProvider
         // either fails — a request is never recorded without the address it
         // was sent with.
         /** @return array{id: int, tracking_token: string} */
-        $write = function (string $reference) use ($create, $billing): array {
+        $write = function (string $reference) use ($create, $billing, $onCreated): array {
             $created = $create($reference);
             if ($billing !== null) {
                 $this->bookingRepository->saveBillingIdentity($created['id'], $billing);
+            }
+            if ($onCreated !== null) {
+                $onCreated($created['id']);
             }
 
             return $created;
@@ -530,8 +534,18 @@ class RentalBookingService implements OccupancyProvider
     }
 
     /**
-     * A booking's tracking token, for putting into an email to the renter
-     * and nowhere else.
+     * A booking by its id alone, for code that already knows whose it is —
+     * never for an id taken from a request: that is findByTrackingToken().
+     */
+    public function findById(int $bookingId): ?RentalBooking
+    {
+        return $this->bookingRepository->findById($bookingId);
+    }
+
+    /**
+     * A booking's tracking token, for the renter and nobody else: in an
+     * e-mail to them, or in the redirect that answers their own signed-in
+     * request (RentalRequestController::answerRequest()).
      *
      * Null when there is none to read. The caller decides what that means:
      * a decision email skips its link rather than failing the decision —

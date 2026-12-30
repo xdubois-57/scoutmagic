@@ -1646,6 +1646,9 @@ final class UxConventionsTest extends TestCase
      * submit the file exists to close; holding it would strand a button
      * on a page that never goes away.
      *
+     * One rental form is posted by the browser alone, with no script on
+     * its page: the public request, which takes the lock (issue #2217).
+     *
      * So: every form under `[data-rental-booking]` is sent by
      * `rental-booking.js`, and none of them may carry the attribute.
      * `api.withDisabled` already holds the submit button for the life of
@@ -1663,13 +1666,15 @@ final class UxConventionsTest extends TestCase
             'modules/social/views/communications/edit.html.twig',
         ];
 
+        $postedByTheBrowser = ['modules/rental/views/public/request.html.twig'];
+
         $offenders = [];
         foreach (self::templates() as $rel) {
             $covered = false;
             foreach ($intercepted as $prefix) {
                 $covered = $covered || str_starts_with($rel, $prefix);
             }
-            if (!$covered) {
+            if (!$covered || in_array($rel, $postedByTheBrowser, true)) {
                 continue;
             }
             $source = self::templateSource($rel);

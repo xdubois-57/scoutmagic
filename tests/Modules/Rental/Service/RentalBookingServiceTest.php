@@ -124,7 +124,8 @@ class RentalBookingServiceTest extends TestCase
             null,
             $overrides['account'] ?? null,
             $overrides['source'] ?? null,
-            $overrides['billing'] ?? null
+            $overrides['billing'] ?? null,
+            $overrides['on_created'] ?? null
         );
     }
 
@@ -189,6 +190,22 @@ class RentalBookingServiceTest extends TestCase
 
         $this->assertSame(0, $this->bookingCount());
         $this->assertSame([], $this->journalEntries);
+    }
+
+    /**
+     * The creation's claim is written with the booking (#2217): a failure
+     * after the commit leaves a second send something to be led to, and a
+     * rollback leaves neither.
+     */
+    public function testTheNewBookingIsAnnouncedInsideItsOwnTransaction(): void
+    {
+        $announced = [];
+
+        $created = $this->submit(['on_created' => function (int $id) use (&$announced): void {
+            $announced[] = [$id, $this->pdo->inTransaction()];
+        }]);
+
+        $this->assertSame([[$created['booking']->id, true]], $announced);
     }
 
     // ── Reference allocation ────────────────────────────────────────────

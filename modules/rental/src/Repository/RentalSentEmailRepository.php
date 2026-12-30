@@ -133,6 +133,34 @@ class RentalSentEmailRepository
     }
 
     /**
+     * Whether an e-mail carrying the booking's tracking link has left for this
+     * address. One sent to an address since corrected does not count.
+     */
+    public function trackingLinkSentTo(int $bookingId, string $recipient): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT recipient_encrypted FROM rental_booking_sent_emails
+             WHERE booking_id = ? AND kind IN (?, ?) AND status = ?'
+        );
+        $stmt->execute([
+            $bookingId,
+            SentEmail::KIND_ACKNOWLEDGEMENT,
+            SentEmail::KIND_TRACKING_LINK,
+            SentEmail::STATUS_SENT,
+        ]);
+
+        $wanted = RentalBookingRepository::normalizeEmail($recipient);
+        foreach ($stmt->fetchAll(\PDO::FETCH_COLUMN) as $encrypted) {
+            $sentTo = $this->encryption->decrypt((string) $encrypted, self::CTX_RECIPIENT);
+            if (RentalBookingRepository::normalizeEmail($sentTo) === $wanted) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * How many e-mails of this kind were logged for the booking since
      * `$since`, sent or not — the ceiling of « Écrire au locataire ».
      */

@@ -10,6 +10,10 @@ namespace Modules\Rental\Controller;
 
 use Core\Config\ScoutYearService;
 use Core\Config\SettingService;
+use Core\Creation\CreationClaim;
+use Core\Creation\CreationGuard;
+use Core\Creation\CreationOwner;
+use Core\Creation\CreationToken;
 use Core\Http\Controller\AbstractController;
 use Core\Http\FlashMessage;
 use Core\Http\Request;
@@ -153,7 +157,17 @@ class RentalRequestController extends AbstractController
          * « Envoyer un message » from the tracking page, and the exchange
          * the page shows (#1966, lot C, D10). Null offers neither.
          */
-        private ?\Modules\Rental\Service\RentalThreadService $threadService = null
+        private ?\Modules\Rental\Service\RentalThreadService $threadService = null,
+        /**
+         * One send, one request (issue #2217). A guard without storage, the
+         * default, protects nothing.
+         */
+        private CreationGuard $creations = new CreationGuard(),
+        /**
+         * Whether the first send's acknowledgement left, asked when a second
+         * send is answered with its request. Null takes it for granted.
+         */
+        private ?\Modules\Rental\Repository\RentalSentEmailRepository $sentEmails = null
     ) {
         parent::__construct($twig);
     }
@@ -412,6 +426,24 @@ class RentalRequestController extends AbstractController
             return $guard;
         }
 
+        // A double tap is one request, one acknowledgement and one alert
+        // (issue #2217). Around every check, not after them: by the time the
+        // second send is judged, the first holds the dates and has used up
+        // the human check. The session's token, signed in or not: the form is
+        // open to everybody.
+        return $this->creations->once(
+            'rental.request',
+            CreationOwner::session(),
+            $request->getBody(CreationToken::FIELD),
+            fn (CreationClaim $claim): Response => $this->fileRequest($asset, $request, $claim),
+            fn (int $bookingId): Response => $this->answerFiledRequest($asset, $bookingId),
+            fn (): Response => $this->creationStillRunning('/locations/' . $asset->slug . '/demande')
+        );
+    }
+
+    /** The submission itself: every check, the booking and its e-mails. */
+    private function fileRequest(RentalAsset $asset, Request $request, CreationClaim $claim): Response
+    {
         // HumanCheck before anything else. An identified visitor skips its
         // three barriers, but not a ceiling per account (issue #1536): each
         // request sends an acknowledgement to an address it typed and
@@ -598,7 +630,10 @@ class RentalRequestController extends AbstractController
                 $validate,
                 AuthSession::getUserAccountId(),
                 $sourceAddress,
-                $billing
+                $billing,
+                // Recorded in the booking's own transaction: whatever fails
+                // afterwards, a second send leads to this request.
+                $claim->created(...)
             );
         } catch (RentalException $e) {
             return $this->renderForm($asset, $request, [$e->getMessage()]);
@@ -607,12 +642,52 @@ class RentalRequestController extends AbstractController
         $booking = $result['booking'];
         $acknowledged = $this->sendSubmissionEmails($booking, $asset, $result['tracking_token']);
 
-        // The address was typed, not proven, and the tracking page shows the
-        // e-mails exchanged with it: the link therefore reaches whoever
-        // reads that mailbox, by the acknowledgement and by nothing else
-        // (issue #2024). One exception — a visitor signed in with that very
-        // address has already proven it.
-        if (AuthSession::isOwnAddress($booking->renterEmail)) {
+        return $this->answerRequest($asset, $booking, $acknowledged, $result['tracking_token']);
+    }
+
+    /**
+     * The second send of a page already sent: the answer the first one gave,
+     * rebuilt, since its redirect and its session write never reached this
+     * request.
+     */
+    private function answerFiledRequest(RentalAsset $asset, int $bookingId): Response
+    {
+        // The token BEFORE the booking: should a manager correct the address
+        // in between (#2076), the address read afterwards is the new one, and
+        // the new link is not handed to whoever held the old address.
+        $token = AuthSession::isAuthenticated() ? $this->bookingService->trackingTokenFor($bookingId) : null;
+
+        $booking = $this->bookingService->findById($bookingId);
+        if ($booking === null || $booking->assetId !== $asset->id) {
+            return $this->redirect('/locations/' . $asset->slug);
+        }
+
+        return $this->answerRequest(
+            $asset,
+            $booking,
+            $this->sentEmails?->trackingLinkSentTo($bookingId, $booking->renterEmail) ?? true,
+            // Used for the address already proven only; null when it cannot be
+            // read back, and « Demande envoyée » answers instead.
+            $token
+        );
+    }
+
+    /**
+     * Where a recorded request leads.
+     *
+     * The address was typed, not proven, and the tracking page shows the
+     * e-mails exchanged with it: the link therefore reaches whoever reads
+     * that mailbox, by the acknowledgement and by nothing else (issue #2024).
+     * One exception — a visitor signed in with that very address has already
+     * proven it.
+     */
+    private function answerRequest(
+        RentalAsset $asset,
+        RentalBooking $booking,
+        bool $acknowledged,
+        ?string $trackingToken
+    ): Response {
+        if ($trackingToken !== null && AuthSession::isOwnAddress($booking->renterEmail)) {
             if (!$acknowledged) {
                 FlashMessage::set(
                     'warning',
@@ -621,7 +696,7 @@ class RentalRequestController extends AbstractController
                 );
             }
 
-            return $this->redirect('/locations/suivi/' . $booking->id . '/' . $result['tracking_token']);
+            return $this->redirect('/locations/suivi/' . $booking->id . '/' . $trackingToken);
         }
 
         RequestReceipt::remember($booking, $acknowledged);

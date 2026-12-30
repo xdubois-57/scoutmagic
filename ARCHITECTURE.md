@@ -8042,7 +8042,7 @@ Why, the thresholds and the limits are SECURITY.md §42. This is how it is wired
 
 ### 8.134 One send, one object (`Core\Creation`, issue #2144)
 
-A double tap on a creation form sends two requests; each used to create its object. **Every new form that creates something uses this mechanism** — today the payment campaign, the article, the public registration request, the retro board, the mass e-mail, the album and the calendar event.
+A double tap on a creation form sends two requests; each used to create its object. **Every new form that creates something uses this mechanism** — today the payment campaign, the article, the public registration request, the retro board, the mass e-mail, the album, the calendar event and the rental request.
 
 **Three things to write.** The page carries `{{ creation_field()|raw }}` beside its CSRF field and `data-submit-lock` on the form (`form-submit-lock.js`; a creation sent with `fetch` draws the token itself and holds its button with `api.withDisabled`, see `calendar-chief.js`). The controller takes a `CreationGuard` — optional, and a guard without storage protects nothing, so `public/index.php` always passes `$creationGuard` — and wraps the whole gesture, checks included, after the CSRF token and the role:
 
