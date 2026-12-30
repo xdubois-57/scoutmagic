@@ -118,4 +118,22 @@ class MemberNameDirectoryTest extends TestCase
         // Both spellings, one member.
         $this->assertSame(2, $directory->size());
     }
+
+    /** A name inside a longer one is not a second person; two names sharing a word are. */
+    public function testEverybodyATextNamesIsFoundOnce(): void
+    {
+        $directory = new MemberNameDirectory();
+        $directory->add(1, 'Jean', 'Dupont');
+        $directory->add(2, 'Jean', 'Dupont Martin');
+        $directory->add(3, 'Martin', 'Leroy');
+        $directory->add(11, 'Zoé', 'Herremans');
+        $directory->add(12, 'Zoé', 'Herremans');
+
+        $this->assertSame([[1]], $directory->namedIn('Payé pour Jean Dupont en 2025.'));
+        $this->assertSame([[2]], $directory->namedIn('Payé pour Jean Dupont Martin en 2025.'));
+        $this->assertSame([[2], [3]], $directory->namedIn('Jean Dupont Martin Leroy'));
+        $this->assertSame([[11, 12], [1]], $directory->namedIn('Zoé Herremans et Dupont Jean'));
+        $this->assertSame([], $directory->namedIn('Personne, rue Jean 12'));
+        $this->assertSame([], (new MemberNameDirectory())->namedIn('Jean Dupont'));
+    }
 }
