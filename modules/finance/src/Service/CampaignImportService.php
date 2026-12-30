@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Finance\Service;
 
 use Core\Money\TypedAmount;
+use Core\Service\SpreadsheetRows;
 use Core\Service\TextNormalizerService;
 use Modules\Finance\Repository\MemberLookupRepository;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx as XlsxReader;
@@ -369,10 +370,10 @@ class CampaignImportService
         }
 
         try {
-            // Formatted values, not raw floats: an identifier displayed as
-            // 4821 has to arrive as "4821" and not as "4821.0".
-            /** @var array<int, array<int, mixed>> $rows */
-            $rows = $spreadsheet->getSheet(0)->toArray(null, true, true, false);
+            // Displayed values, not raw floats: an identifier shown as 4821
+            // has to arrive as "4821", and a free column reaches the
+            // families as the treasurer sees it (issue #2228).
+            $rows = SpreadsheetRows::asDisplayed($spreadsheet->getSheet(0));
             // Stored values, for the amount only: a number displayed as
             // "31,875" or "1.500" has to arrive as that number, not as a
             // text the thousands rule would read (issue #1472).
