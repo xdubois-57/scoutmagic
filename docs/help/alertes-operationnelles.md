@@ -25,11 +25,10 @@ ne va visiter le site pour voir une pastille. L'alerte doit sortir du
 site pour servir à quelque chose. C'est le seul type de notification du
 site dont l'e-mail est activé par défaut.
 
-Trois exceptions : les alertes qui parlent du courrier lui-même — les
-envois qui échouent, la voie d'authentification vide, la file des
-messages différés qui ne se vide plus — ne partent pas par e-mail, pour
-une raison qui se passe d'explication. Vous les trouverez dans la cloche
-et dans les points d'attention.
+Exception : les quatre alertes qui parlent du courrier lui-même — envois,
+voie d'authentification, messages différés, e-mails jamais partis — ne
+partent pas par e-mail, pour une raison évidente. Elles sont dans la
+cloche et les points d'attention.
 
 ## Vous ne recevrez le message qu'une fois
 
@@ -46,9 +45,9 @@ Le retour à la normale n'est pas annoncé.
 
 ## Où voir ce qui ne va pas en ce moment
 
-Le message part une fois, mais la page **Points d'attention** montre tout
-ce qui est encore vrai, tant que ça l'est. C'est là qu'il faut regarder
-si vous avez manqué un message, ou si vous venez d'arriver dans l'unité.
+La page **Points d'attention** montre tout ce qui est encore vrai, tant
+que ça l'est : regardez-la si vous avez manqué un message ou venez
+d'arriver dans l'unité.
 
 > Une alerte disparaît de cette page parce que le problème a cessé, jamais
 > parce que quelqu'un l'a lue. Rien ne se coche et rien ne s'archive.
@@ -65,13 +64,9 @@ si vous avez manqué un message, ou si vous venez d'arriver dans l'unité.
   un lien de connexion. La plus grave : plus personne n'entre, vous compris.
 - **Messages différés** — quand la file des messages mis de côté cesse de
   se vider. Leurs expéditeurs, eux, ont vu un envoi réussi.
-- **E-mails jamais partis** — dès qu'un e-mail du site a été abandonné sans
-  être parti (aucun fournisseur ne l'a accepté à temps) alors que rien ne
-  le signale à la personne qui l'a envoyé. L'alerte donne le nombre des
-  dernières 24 heures et mène au courrier sortant, d'où on peut le
-  relancer ; elle se réarme d'elle-même après une journée sans nouveau cas.
-  Un envoi groupé ou un e-mail de location affichent leur échec eux-mêmes et
-  n'y comptent pas, pas plus qu'une adresse suspendue ou une désinscription.
+- **E-mails jamais partis** — un e-mail abandonné faute de fournisseur,
+  sans que rien ne le dise à son expéditeur. À relancer depuis le
+  courrier sortant.
 - **Enregistrements DNS de l'e-mail** — quand le SPF, le DKIM
   ou le DMARC du domaine manque : le courrier finit plus souvent en indésirables.
 - **Mode développement** — s'il a été laissé activé, le site se réinstalle
