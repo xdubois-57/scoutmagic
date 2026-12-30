@@ -12,6 +12,8 @@ use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\Page\TextPageRepository;
 use Core\Page\TextPageService;
+use Core\Photo\UnitLogoProcessor;
+use Core\Photo\UnitLogoService;
 use Core\Seo\CoreSeoPages;
 use Core\Seo\HomeDescription;
 use Core\Seo\SeoPage;
@@ -35,6 +37,7 @@ final class CoreSeoPagesTest extends TestCase
     private EditableContentRepository $contents;
     private TextPageService $service;
     private SettingService $settings;
+    private string $logoStorage;
 
     protected function setUp(): void
     {
@@ -44,12 +47,54 @@ final class CoreSeoPagesTest extends TestCase
         $this->service = new TextPageService($this->pages, $this->contents);
         $this->settings = new SettingService(new SettingRepository($pdo));
         $this->settings->register('site_name', '', 'text', 'Nom de l\'unité', '');
+        $this->settings->register('contact_email', '', 'email', 'Email de contact', '');
         HomeDescription::register($this->settings);
+        $this->logoStorage = sys_get_temp_dir() . '/scoutmagic_seo_logo_' . uniqid();
+        mkdir($this->logoStorage);
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (glob($this->logoStorage . '/*') ?: [] as $file) {
+            unlink($file);
+        }
+        rmdir($this->logoStorage);
     }
 
     private function provider(): CoreSeoPages
     {
-        return new CoreSeoPages($this->pages, $this->contents, $this->settings);
+        $logo = new UnitLogoService(new UnitLogoProcessor(), $this->settings, $this->logoStorage, $this->logoStorage);
+
+        return new CoreSeoPages($this->pages, $this->contents, $this->settings, $logo);
+    }
+
+    public function testTheHomePageDescribesTheUnitWithWhatIsAlreadyPublic(): void
+    {
+        $this->assertSame(
+            ['@type' => 'Organization', 'name' => '', 'url' => '/', 'logo' => null, 'email' => ''],
+            $this->provider()->seoPage('/')?->structuredData,
+            'nothing known, nothing said: StructuredData drops the empty fields'
+        );
+
+        $this->settings->set('site_name', 'Unité Saint-Exemple');
+        $this->settings->set('contact_email', 'contact@unite.example');
+        file_put_contents($this->logoStorage . '/source.png', 'png');
+
+        $this->assertSame(
+            [
+                '@type' => 'Organization',
+                'name' => 'Unité Saint-Exemple',
+                'url' => '/',
+                'logo' => '/pwa/icon-512.png',
+                'email' => 'contact@unite.example',
+            ],
+            $this->provider()->seoPage('/')?->structuredData
+        );
+        $this->assertEquals(
+            $this->provider()->seoPage('/'),
+            $this->provider()->seoPages()[0],
+            'the list carries it too'
+        );
     }
 
     public function testTheHomePageAndThePublicTextPages(): void

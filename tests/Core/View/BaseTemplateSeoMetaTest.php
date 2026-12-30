@@ -18,17 +18,17 @@ use Tests\TestTwig;
  */
 final class BaseTemplateSeoMetaTest extends TestCase
 {
-    /** @param array{canonical: string, description: ?string}|null $answer */
+    /** @param array{canonical: string, description: ?string, json_ld?: ?string}|null $answer */
     private static function render(?array $answer): string
     {
         $twig = TestTwig::create();
         $twig->addGlobal('seo_meta', new class ($answer) {
-            /** @param array{canonical: string, description: ?string}|null $answer */
+            /** @param array{canonical: string, description: ?string, json_ld?: ?string}|null $answer */
             public function __construct(private readonly ?array $answer)
             {
             }
 
-            /** @return array{canonical: string, description: ?string}|null */
+            /** @return array{canonical: string, description: ?string, json_ld?: ?string}|null */
             public function current(): ?array
             {
                 return $this->answer;
@@ -54,6 +54,32 @@ final class BaseTemplateSeoMetaTest extends TestCase
         );
     }
 
+    public function testTheStructuredDataIsPrintedAsGivenWithTheNonce(): void
+    {
+        $twig = TestTwig::create();
+        $twig->addGlobal('csp_nonce', 'abc123');
+        $json = '{"@context":"https://schema.org","headline":"\\u003C/script\\u003E"}';
+        $twig->addGlobal('seo_meta', new class ($json) {
+            public function __construct(private readonly string $json)
+            {
+            }
+
+            /** @return array{canonical: string, description: null, json_ld: string} */
+            public function current(): array
+            {
+                return ['canonical' => 'https://u.example/news/1', 'description' => null, 'json_ld' => $this->json];
+            }
+        });
+
+        $html = $twig->render('base.html.twig');
+
+        $this->assertStringContainsString(
+            '<script type="application/ld+json" nonce="abc123">' . $json . '</script>',
+            $html
+        );
+        $this->assertSame(1, substr_count($html, 'application/ld+json'));
+    }
+
     public function testAPageWithoutDescriptionKeepsItsCanonicalOnly(): void
     {
         $html = self::render(['canonical' => 'https://unite.example/news/3', 'description' => null]);
@@ -67,6 +93,7 @@ final class BaseTemplateSeoMetaTest extends TestCase
         foreach ([self::render(null), TestTwig::create()->render('base.html.twig')] as $html) {
             $this->assertStringNotContainsString('rel="canonical"', $html);
             $this->assertStringNotContainsString('<meta name="description"', $html);
+            $this->assertStringNotContainsString('application/ld+json', $html);
         }
     }
 }

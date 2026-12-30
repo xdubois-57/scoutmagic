@@ -23,6 +23,10 @@ namespace Core\Seo;
  * `description` is the page's `<meta name="description">`, rendered by
  * `base.html.twig` with the canonical address (#2191, lot C) — null when
  * the page has none to give, or renders its own (an article's summary).
+ *
+ * `structuredData` is its schema.org object, without `@context`, its
+ * addresses given as paths (#2191, lot D): Core\Seo\StructuredData makes
+ * them absolute and renders the JSON-LD block.
  */
 final class SeoPage
 {
@@ -30,6 +34,8 @@ final class SeoPage
         public readonly string $path,
         public readonly ?\DateTimeImmutable $lastModified = null,
         public readonly ?string $description = null,
+        /** @var array<string, mixed>|null */
+        public readonly ?array $structuredData = null,
     ) {
     }
 }

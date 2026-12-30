@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\News\Seo;
 
+use Core\File\FilePublicIds;
 use Core\Seo\SeoPage;
 use Core\Seo\SeoPageProvider;
 use Core\Service\DateInput;
@@ -62,6 +63,10 @@ final class NewsSeoPages implements SeoPageProvider
      * The one rule, for the list and for the page alike. No description:
      * the article's page already renders its summary as one
      * (views/detail.html.twig), and a second tag would say it twice.
+     *
+     * Described as a schema.org `Article` (#2191, lot D): its title, when
+     * it went online and last changed, and its cover — the image its social
+     * preview already shows.
      */
     private function pageOf(Article $article, ?\DateTimeImmutable $now): ?SeoPage
     {
@@ -69,6 +74,15 @@ final class NewsSeoPages implements SeoPageProvider
             return null;
         }
 
-        return new SeoPage('/news/' . $article->id, DateInput::fromStorage($article->updatedAt));
+        $path = '/news/' . $article->id;
+
+        return new SeoPage($path, DateInput::fromStorage($article->updatedAt), null, [
+            '@type' => 'Article',
+            'headline' => $article->title,
+            'url' => $path,
+            'datePublished' => DateInput::fromStorage($article->publishedAt)?->format(\DateTimeInterface::ATOM),
+            'dateModified' => DateInput::fromStorage($article->updatedAt)?->format(\DateTimeInterface::ATOM),
+            'image' => $article->imageFileId !== null ? FilePublicIds::urlFor($article->imageFileId) : null,
+        ]);
     }
 }

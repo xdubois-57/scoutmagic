@@ -36,7 +36,10 @@ final class RentalSeoPagesTest extends TestCase
     {
         $pdo = DatabaseTestHelper::createTestDatabase();
         RentalTestHelper::createTables($pdo);
-        $this->assets = new RentalAssetRepository($pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
+        $this->assets = new RentalAssetRepository(
+            $pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
         $this->contents = new EditableContentService(new EditableContentRepository($pdo));
         $this->provider = new RentalSeoPages($this->assets, $this->contents);
     }
