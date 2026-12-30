@@ -22,6 +22,8 @@ tranchés, caution. **Il ne modifie jamais le prix convenu** : celui-ci
 reste le témoin de ce qui a été négocié.
 
 Saisissez le nombre réel de participants, puis enregistrez un décompte.
+Un bien facturé par personne voit son prix de base le suivre, sans passer
+sous le minimum facturable.
 Une remise accordée après le séjour se note en « Geste commercial » : un
 libellé et le montant déduit, sans nouveau contrat. Chaque enregistrement
 crée une version ; validez la bonne, elle ne se modifie plus. Avec

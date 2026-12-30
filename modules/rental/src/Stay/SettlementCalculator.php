@@ -11,6 +11,7 @@ namespace Modules\Rental\Stay;
 use Modules\Rental\Pricing\PriceLine;
 use Modules\Rental\Pricing\PriceQuote;
 use Modules\Rental\Pricing\RentalFee;
+use Modules\Rental\Pricing\RentalPricingEngine;
 use Modules\Rental\Support;
 
 /**
@@ -27,12 +28,12 @@ use Modules\Rental\Support;
  * overwrite the first would destroy the evidence for exactly the disputes
  * this exists to settle.
  *
- * **Per-person lines are recomputed on the head count that actually turned
- * up**, everything else is carried across unchanged. A group that announced
- * forty and brought twenty-eight pays a tourist tax on twenty-eight; the
- * hall itself still costs what renting the hall costs. That asymmetry is
- * the same one §6.10 already draws for the billable minimum, for the same
- * reason.
+ * **What is priced per person is recomputed on the head count that actually
+ * turned up**, everything else is carried across unchanged. A group that
+ * announced forty and brought twenty-eight pays a tourist tax on
+ * twenty-eight. Its base price follows the same count only where the asset is
+ * billed per person, never below the billable minimum (issue #2218); a hall
+ * billed per stay, night or day still costs what renting the hall costs.
  *
  * **Nothing here decides anything about a damage.** An incident enters the
  * total only if a human already decided it should (`IncidentDecision`).
@@ -181,12 +182,12 @@ final class SettlementCalculator
      * The agreed quote's lines, with the per-person ones re-scaled to the
      * head count that actually turned up.
      *
-     * A quote line records its own quantity, so re-scaling is a ratio rather
-     * than a re-derivation: it does not need to know which grid cell or
-     * which fee produced the line, and it cannot disagree with the engine
-     * about anything except the head count it was told to use.
+     * A quote line records its own quantity and unit price, so re-scaling
+     * does not need to know which grid cell or which fee produced the line,
+     * and it cannot disagree with the engine about anything except the head
+     * count it was told to use.
      *
-     * **The denominator is the line's own quantity, never `$quote->persons`.**
+     * **A per-person fee's denominator is the line's own quantity, never `$quote->persons`.**
      * A per-person fee is billed on the head count the renter announced
      * (Pricing\RentalFee::amountForCents), while `$quote->persons` is that
      * count already raised to the billable minimum. The two differ exactly
@@ -204,7 +205,10 @@ final class SettlementCalculator
             return [];
         }
 
+        $base = $finalPersons === null ? null : $this->rescaledBase($agreedPrice, $finalPersons);
+
         $lines = [];
+        $total = 0;
         foreach ($agreedPrice->lines as $line) {
             // A meter fee was never in the quote's total — it is settled
             // from a real reading below, and carrying its zero across would
@@ -213,30 +217,135 @@ final class SettlementCalculator
                 continue;
             }
 
-            $billedFor = $line->quantity;
-
-            if ($finalPersons === null || !$this->isPerPerson($line) || $billedFor <= 0) {
-                $lines[] = new SettlementLine($line->label, $line->amountCents, SettlementLine::ORIGIN_AGREED);
+            if ($base !== null && self::isTopUp($line)) {
+                // Recomputed with the base line it completes.
                 continue;
             }
 
-            if ($finalPersons === $billedFor) {
-                // Nobody dropped out and nobody extra came: the line stands
-                // as agreed, with no "au lieu de" note implying otherwise.
-                $lines[] = new SettlementLine($line->label, $line->amountCents, SettlementLine::ORIGIN_AGREED);
+            if ($base !== null && self::isPersonBaseLine($line)) {
+                foreach ($base as $recomputed) {
+                    $lines[] = $recomputed;
+                    $total += $recomputed->amountCents;
+                }
                 continue;
             }
 
-            $rescaled = (int) round($line->amountCents * $finalPersons / $billedFor);
+            $settled = $this->agreedLine($line, $finalPersons);
+
+            // The discount stays what was granted, except where fewer people
+            // left less than it to take off: like a gesture, it never takes
+            // the stay below nothing.
+            if ($line->rule === PriceLine::RULE_DISCOUNT && $total + $settled->amountCents < 0) {
+                $settled = new SettlementLine($settled->label, -max(0, $total), $settled->origin);
+            }
+
+            $lines[] = $settled;
+            $total += $settled->amountCents;
+        }
+
+        return $lines;
+    }
+
+    private function agreedLine(PriceLine $line, ?int $finalPersons): SettlementLine
+    {
+        $billedFor = $line->quantity;
+
+        // Nobody dropped out and nobody extra came: the line stands as
+        // agreed, with no "au lieu de" note implying otherwise.
+        if (
+            $finalPersons === null
+            || !$this->isPerPerson($line)
+            || $billedFor <= 0
+            || $finalPersons === $billedFor
+        ) {
+            return new SettlementLine($line->label, $line->amountCents, SettlementLine::ORIGIN_AGREED);
+        }
+
+        return new SettlementLine(
+            $line->label,
+            (int) round($line->amountCents * $finalPersons / $billedFor),
+            SettlementLine::ORIGIN_PER_PERSON,
+            self::headCountChange($finalPersons, $billedFor)
+        );
+    }
+
+    /**
+     * The base line of an asset billed per person, recomputed for the people
+     * who turned up: the unit price the quote recorded × nights or days ×
+     * that count, raised to the billable minimum — and the top-up to the
+     * minimum amount that this new base calls for. Null when the agreed lines
+     * stand: another billing unit, a hand-edited base line, or the same count
+     * billed as agreed.
+     *
+     * The line's quantity is person-nights, never people, so this is not the
+     * fees' rule of three.
+     *
+     * @return SettlementLine[]|null
+     */
+    private function rescaledBase(PriceQuote $quote, int $finalPersons): ?array
+    {
+        $unit = $quote->billingUnit;
+        $timeUnits = $unit->timeUnitsFor($quote->nights);
+        if (!$unit->isPersonBased() || $timeUnits <= 0) {
+            return null;
+        }
+
+        $base = null;
+        $handEditedTopUp = false;
+        foreach ($quote->lines as $line) {
+            if (self::isPersonBaseLine($line)) {
+                $base = $line;
+            }
+            $handEditedTopUp = $handEditedTopUp
+                || ($line->isManual && !empty($line->meta['minimum_amount_applied']));
+        }
+        if ($base === null) {
+            return null;
+        }
+
+        $agreedPersons = intdiv($base->quantity, $timeUnits);
+        $minimum = max(0, $quote->minimumPersons ?? 0);
+        $persons = max($finalPersons, $minimum);
+        if ($persons === $agreedPersons) {
+            return null;
+        }
+
+        $amount = (int) $base->unitPriceCents * $persons * $timeUnits;
+        $lines = [new SettlementLine(
+            $unit->personLineLabel($persons, $quote->nights, $finalPersons < $minimum),
+            $amount,
+            SettlementLine::ORIGIN_PER_PERSON,
+            self::headCountChange($finalPersons, $agreedPersons)
+        )];
+
+        $floor = max(0, $quote->minimumAmountCents ?? 0);
+        if ($amount < $floor && !$handEditedTopUp) {
             $lines[] = new SettlementLine(
-                $line->label,
-                $rescaled,
-                SettlementLine::ORIGIN_PER_PERSON,
-                $finalPersons . ' participants au lieu de ' . $billedFor
+                RentalPricingEngine::topUpLabel($floor),
+                $floor - $amount,
+                SettlementLine::ORIGIN_PER_PERSON
             );
         }
 
         return $lines;
+    }
+
+    /** The price per person × the time, not the line topping it up. */
+    private static function isPersonBaseLine(PriceLine $line): bool
+    {
+        return !$line->isManual && $line->rule === PriceLine::RULE_BASE && $line->unitPriceCents !== null;
+    }
+
+    private static function isTopUp(PriceLine $line): bool
+    {
+        return !$line->isManual
+            && $line->rule === PriceLine::RULE_BASE
+            && !empty($line->meta['minimum_amount_applied']);
+    }
+
+    private static function headCountChange(int $finalPersons, int $billedFor): string
+    {
+        return Support::plural($finalPersons, 'participant', 'participants') . ' au lieu de ' . $billedFor;
     }
 
     /**

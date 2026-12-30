@@ -91,7 +91,9 @@ final class QuoteEditor
             period: $quote->period,
             category: $quote->category,
             minimumApplied: $quote->minimumApplied,
-            warnings: $quote->warnings
+            warnings: $quote->warnings,
+            minimumPersons: $quote->minimumPersons,
+            minimumAmountCents: $quote->minimumAmountCents
         );
     }
 }

@@ -7,7 +7,11 @@ namespace Tests\Modules\Rental\Stay;
 use Modules\Rental\Pricing\BillingUnit;
 use Modules\Rental\Pricing\PriceLine;
 use Modules\Rental\Pricing\PriceQuote;
+use Modules\Rental\Pricing\PricingRequest;
+use Modules\Rental\Pricing\PricingSettings;
+use Modules\Rental\Pricing\QuoteEditor;
 use Modules\Rental\Pricing\RentalFee;
+use Modules\Rental\Pricing\RentalPricingEngine;
 use Modules\Rental\Stay\Incident;
 use Modules\Rental\Stay\IncidentDecision;
 use Modules\Rental\Stay\MeterConsumption;
@@ -623,5 +627,272 @@ class SettlementCalculatorTest extends TestCase
         $this->assertSame(8563, $restored->amountCents);
         $this->assertSame(SettlementLine::ORIGIN_METER, $restored->origin);
         $this->assertSame('342,500 kWh', $restored->detail);
+    }
+
+    // ── The base line of an asset billed per person (issue #2218) ───────
+
+    /**
+     * 12 people, 2 nights at 5,00 € each — the ticket's own booking, priced
+     * by the engine so the quote is the one a real booking records.
+     */
+    private function personSettings(
+        ?int $minimumPersons = null,
+        ?int $minimumAmountCents = null,
+        BillingUnit $unit = BillingUnit::PER_PERSON_NIGHT
+    ): PricingSettings {
+        return new PricingSettings(
+            $unit,
+            defaultUnitPriceCents: 500,
+            minimumAmountCents: $minimumAmountCents,
+            minimumPersons: $minimumPersons
+        );
+    }
+
+    private function quoteFor(PricingSettings $settings, int $persons = 12): PriceQuote
+    {
+        return (new RentalPricingEngine())->quote(
+            $settings,
+            new PricingRequest('2027-07-01', '2027-07-03', $persons)
+        );
+    }
+
+    /**
+     * @return array{0: array<int, array{0: string, 1: int, 2: ?string}>, 1: int} Lines as [label, cents, detail], then
+     *     the total.
+     */
+    private function settledLines(PriceQuote $quote, ?int $finalPersons): array
+    {
+        $settlement = $this->calculator->compute($quote, $finalPersons, [], [], [], 0, null);
+
+        return [
+            array_map(
+                static fn(SettlementLine $l): array => [$l->label, $l->amountCents, $l->detail],
+                $settlement['lines']
+            ),
+            $settlement['total_cents'],
+        ];
+    }
+
+    public function testThePerPersonBaseFollowsMorePeople(): void
+    {
+        [$lines, $total] = $this->settledLines($this->quoteFor($this->personSettings()), 15);
+
+        $this->assertSame([['15 pers. × 2 nuits', 15000, '15 participants au lieu de 12']], $lines);
+        $this->assertSame(15000, $total);
+    }
+
+    public function testThePerPersonBaseFollowsFewerPeople(): void
+    {
+        [$lines] = $this->settledLines($this->quoteFor($this->personSettings()), 8);
+
+        $this->assertSame([['8 pers. × 2 nuits', 8000, '8 participants au lieu de 12']], $lines);
+    }
+
+    public function testTheSameOrAnEmptyHeadCountLeavesTheBaseAsAgreed(): void
+    {
+        foreach ([12, null] as $finalPersons) {
+            [$lines] = $this->settledLines($this->quoteFor($this->personSettings()), $finalPersons);
+
+            $this->assertSame([['12 pers. × 2 nuits', 12000, null]], $lines);
+        }
+    }
+
+    public function testNobodyTurningUpBillsNothingWithoutAMinimum(): void
+    {
+        [$lines] = $this->settledLines($this->quoteFor($this->personSettings()), 0);
+
+        $this->assertSame([['0 pers. × 2 nuits', 0, '0 participant au lieu de 12']], $lines);
+    }
+
+    public function testThePerPersonBaseNeverGoesBelowTheMinimumInPeople(): void
+    {
+        [$lines] = $this->settledLines($this->quoteFor($this->personSettings(minimumPersons: 10)), 8);
+
+        $this->assertSame(
+            [['10 pers. (minimum) × 2 nuits', 10000, '8 participants au lieu de 12']],
+            $lines
+        );
+    }
+
+    public function testAQuoteAlreadyRaisedToTheMinimumStandsBelowItAndRisesAboveIt(): void
+    {
+        $quote = $this->quoteFor($this->personSettings(minimumPersons: 10), 8);
+
+        [$lines] = $this->settledLines($quote, 9);
+        $this->assertSame([['10 pers. (minimum) × 2 nuits', 10000, null]], $lines);
+
+        [$lines] = $this->settledLines($quote, 15);
+        $this->assertSame([['15 pers. × 2 nuits', 15000, '15 participants au lieu de 10']], $lines);
+    }
+
+    public function testTheTopUpToTheMinimumAmountAppearsWhenTheNewBaseFallsShort(): void
+    {
+        $quote = $this->quoteFor($this->personSettings(minimumAmountCents: 10000));
+
+        [$lines, $total] = $this->settledLines($quote, 8);
+
+        $this->assertSame(
+            [
+                ['8 pers. × 2 nuits', 8000, '8 participants au lieu de 12'],
+                ['Complément jusqu\'au minimum de 100,00 €', 2000, null],
+            ],
+            $lines
+        );
+        $this->assertSame(10000, $total);
+    }
+
+    public function testTheTopUpDisappearsWhenTheNewBaseReachesTheMinimumAmount(): void
+    {
+        $quote = $this->quoteFor($this->personSettings(minimumAmountCents: 15000));
+        $this->assertSame(15000, $quote->totalCents);
+
+        [$lines, $total] = $this->settledLines($quote, 15);
+
+        $this->assertSame([['15 pers. × 2 nuits', 15000, '15 participants au lieu de 12']], $lines);
+        $this->assertSame(15000, $total);
+    }
+
+    public function testAPerDayPriceCountsDays(): void
+    {
+        $quote = $this->quoteFor($this->personSettings(unit: BillingUnit::PER_PERSON_DAY));
+
+        [$lines] = $this->settledLines($quote, 15);
+
+        $this->assertSame([['15 pers. × 3 jours', 22500, '15 participants au lieu de 12']], $lines);
+    }
+
+    public function testEveryOtherBillingUnitKeepsItsAgreedPrice(): void
+    {
+        foreach ([
+            BillingUnit::FLAT_STAY,
+            BillingUnit::PER_NIGHT,
+            BillingUnit::PER_DAY,
+            BillingUnit::PER_ITEM_DAY,
+        ] as $unit) {
+            $quote = $this->quoteFor($this->personSettings(unit: $unit));
+
+            [$lines, $total] = $this->settledLines($quote, 100);
+
+            $this->assertSame($quote->totalCents, $total, $unit->value);
+            $this->assertNull($lines[0][2], $unit->value);
+        }
+    }
+
+    public function testTheAgreedUnitPriceAndDiscountStand(): void
+    {
+        $quote = (new QuoteEditor())->withDiscount(
+            $this->quoteFor($this->personSettings()),
+            'Remise',
+            -2000
+        );
+
+        [$lines, $total] = $this->settledLines($quote, 15);
+
+        // The settlement is given the quote, never the asset's tariff: a rate
+        // changed since cannot reach it.
+        $this->assertSame(
+            [
+                ['15 pers. × 2 nuits', 15000, '15 participants au lieu de 12'],
+                ['Remise', -2000, null],
+            ],
+            $lines
+        );
+        $this->assertSame(13000, $total);
+    }
+
+    public function testADiscountNeverTakesTheStayBelowNothing(): void
+    {
+        $quote = (new QuoteEditor())->withDiscount($this->quoteFor($this->personSettings()), 'Remise', -2000);
+
+        [$lines, $total] = $this->settledLines($quote, 1);
+
+        $this->assertSame(['Remise', -1000, null], $lines[1]);
+        $this->assertSame(0, $total);
+    }
+
+    public function testAHandEditedBaseLineIsLeftAlone(): void
+    {
+        $quote = new PriceQuote(
+            lines: [new PriceLine('Prix négocié', 24, 500, 9000, PriceLine::RULE_BASE, isManual: true)],
+            totalCents: 9000,
+            nights: 2,
+            persons: 12,
+            quantity: 24,
+            billingUnit: BillingUnit::PER_PERSON_NIGHT
+        );
+
+        [$lines] = $this->settledLines($quote, 15);
+
+        $this->assertSame([['Prix négocié', 9000, null]], $lines);
+    }
+
+    // ── Quotes taken before the minimum was recorded ────────────────────
+
+    private function asRecordedBefore(PriceQuote $quote): PriceQuote
+    {
+        $data = $quote->toArray();
+        unset($data['minimum_persons'], $data['minimum_amount_cents']);
+
+        return PriceQuote::fromArray($data);
+    }
+
+    public function testTheMinimumSurvivesTheSnapshot(): void
+    {
+        $restored = PriceQuote::fromArray(
+            $this->quoteFor($this->personSettings(minimumPersons: 10))->toArray()
+        );
+
+        $this->assertSame(10, $restored->minimumPersons);
+        $this->assertSame(0, $restored->minimumAmountCents);
+
+        $old = $this->asRecordedBefore($restored);
+        $this->assertNull($old->minimumPersons);
+        $this->assertNull($old->minimumAmountCents);
+    }
+
+    public function testAnOldQuoteRaisedToTheMinimumKeepsWhatItBilled(): void
+    {
+        $old = $this->asRecordedBefore($this->quoteFor($this->personSettings(minimumPersons: 10), 8));
+
+        // The asset's minimum has moved since: the quote's own figure wins.
+        $quote = $old->withMinimumsFrom($this->personSettings(minimumPersons: 30));
+
+        $this->assertSame(10, $quote->minimumPersons);
+    }
+
+    public function testAnOldQuoteNotRaisedTakesTheAssetsCurrentMinimumNeverAboveWhatItBilled(): void
+    {
+        $old = $this->asRecordedBefore($this->quoteFor($this->personSettings()));
+
+        $this->assertSame(10, $old->withMinimumsFrom($this->personSettings(minimumPersons: 10))->minimumPersons);
+        // Raised above the 12 agreed since: it cannot have been the minimum
+        // then, and fewer people never cost more.
+        $this->assertSame(12, $old->withMinimumsFrom($this->personSettings(minimumPersons: 20))->minimumPersons);
+        $this->assertSame(0, $old->withMinimumsFrom($this->personSettings())->minimumPersons);
+    }
+
+    public function testAnOldQuoteToppedUpKeepsItsMinimumAmount(): void
+    {
+        $old = $this->asRecordedBefore($this->quoteFor($this->personSettings(minimumAmountCents: 15000)));
+
+        $quote = $old->withMinimumsFrom($this->personSettings(minimumAmountCents: 50000));
+        $this->assertSame(15000, $quote->minimumAmountCents);
+
+        [$lines] = $this->settledLines($quote, 8);
+        $this->assertSame(['Complément jusqu\'au minimum de 150,00 €', 7000, null], $lines[1]);
+    }
+
+    public function testAnOldQuoteNotToppedUpTakesTheCurrentMinimumAmountNeverAboveItsBase(): void
+    {
+        $old = $this->asRecordedBefore($this->quoteFor($this->personSettings()));
+
+        $this->assertSame(
+            10000,
+            $old->withMinimumsFrom($this->personSettings(minimumAmountCents: 10000))->minimumAmountCents
+        );
+        $this->assertSame(
+            12000,
+            $old->withMinimumsFrom($this->personSettings(minimumAmountCents: 50000))->minimumAmountCents
+        );
     }
 }
