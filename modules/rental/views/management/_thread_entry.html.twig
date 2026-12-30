@@ -134,7 +134,16 @@
     {% if sent and sent.failed %}
         <div class="rental-thread-failure">
             <i class="bi bi-x-circle me-1" aria-hidden="true"></i>Échec d'envoi ·
+            {# Why the outgoing queue gave up, a suspended address included (#2188). #}
+            {% if sent.undeliveredReasonLabel %}<span data-undelivered-reason>{{ sent.undeliveredReasonLabel }}</span> ·{% endif %}
             {% include '@rental/management/_thread_resend.html.twig' %}
+        </div>
+    {% elseif sent and sent.pending %}
+        {# Kept by the outgoing queue (#2188): no « Renvoyer » while it waits,
+           the queue still holds the message. #}
+        <div class="rental-thread-pending" data-thread-pending>
+            <i class="bi bi-hourglass-split me-1" aria-hidden="true"></i>En attente ·
+            {{ constant('Modules\\Rental\\Mail\\SentEmail::PENDING_LABEL') }}
         </div>
     {% endif %}
     {% if message and (message.hasAttachments or message.hasOmittedAttachments) %}

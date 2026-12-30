@@ -1680,6 +1680,10 @@
     font-size: 12px;
     color: var(--bs-danger-text-emphasis);
 }
+.rental-thread-pending {
+    font-size: 12px;
+    color: var(--bs-secondary-color);
+}
 .rental-thread-msg .rental-thread-bubble.is-failed {
     background: var(--bs-danger-bg-subtle);
     border-color: var(--bs-danger-border-subtle);

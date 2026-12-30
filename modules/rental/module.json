@@ -1798,6 +1798,18 @@
       }
     },
     {
+      "id": "rental.email_not_sent",
+      "label": "E-mail au locataire non parti",
+      "description": "Un e-mail au locataire d'une réservation d'un bien que vous gérez n'a jamais pu partir : aucun fournisseur d'envoi ne l'a accepté à temps. La notification mène à la page Messages de la réservation, d'où vous pouvez le renvoyer.",
+      "group": "Locations",
+      "role_min": "identified",
+      "channels": {
+        "in_app": "default_on",
+        "push": "default_on",
+        "email": "off"
+      }
+    },
+    {
       "id": "rental.signed_contract_received",
       "label": "Contrat signé reçu",
       "description": "Le locataire a déposé sa copie signée du contrat sur sa page de suivi : elle attend votre vérification et votre contresignature.",

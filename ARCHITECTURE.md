@@ -3244,6 +3244,35 @@ on what the resend would do (a voided contract above) compose with it. The page 
 text, never the stored HTML, in its own dialog — so the sent half needs
 nothing of `inbound_mail` and is there without it.
 
+**An e-mail no provider took reads « En attente », never « Envoyé »**
+(issue #2188). `deliver()` now writes the row FIRST, as `sending`, and sends
+under its origin `rental.sent_email:<id>` (`Mail\DeferredSentEmailListener::
+originFor()`, a `Core\Mail\SendTracking`); a row that cannot be written
+does not hold the e-mail back, which then goes without an origin as before.
+When the outgoing queue keeps the message, the row becomes `pending`
+(`SentEmail::STATUS_PENDING`, « Pas encore parti : le site réessaie
+automatiquement. »): no « Renvoyer » while it waits, since the queue still
+holds it (`failed()` is false), and neither the renter's page nor the
+acknowledgement warning counts it as delivered or as lost. `rental`
+registers `Mail\DeferredSentEmailListener` per module in
+`public/scheduler-bootstrap.php` (§8.96ter), which settles that row: asked
+before the replay, it withdraws an e-mail whose row is gone — its booking
+was deleted meanwhile, the log cascading with it — or no longer waiting
+(`statusIfBookingExists()`, a join rather than trust in the cascade); sent,
+the row becomes `sent` dated when it really left (`settlePendingAsSent()`);
+abandoned, it becomes `failed` with the abandonment's value in
+`undelivered_reason`, shown beside « Échec d'envoi » (a suspended address
+says so), and « Renvoyer » is offered — a resend clears the reason. The
+conditional write (`settlePendingAsFailed()`, pending → failed) is what
+makes the managers' notification `rental.email_not_sent` (in-app and push,
+e-mail off: it is about mail not leaving) go once per e-mail, to the
+asset's reachable managers or the Staff d'U (`ManagerRecipientResolver`),
+naming the asset and the reference and linking to the booking's
+« Messages » — never the renter's address nor the e-mail's text. A
+notification that cannot go is journaled (`rental_email_not_sent_unannounced`)
+and never unsettles the row. Since the module shows the failure itself, the
+core's « E-mails jamais partis » alert does not count it.
+
 **A filed message is announced, and counted until read — by the unit**
 (#720, #1966 D7). `RentalMessageConsumer::onLinked()` tells the asset's
 managers (`Mail\NewMessageNotifier`, `rental.new_message`, through

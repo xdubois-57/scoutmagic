@@ -1636,6 +1636,10 @@ class RentalManagementController extends AbstractController
             if ($sent === null || $sent->bookingId !== $booking->id || $this->mailService === null) {
                 throw new RentalException("Cet e-mail n'appartient pas à cette réservation.");
             }
+            // Still in the outgoing queue (#2188): nothing to resend yet.
+            if ($sent->isPending()) {
+                throw new RentalException(SentEmail::PENDING_RESEND_REFUSAL);
+            }
             // The button is only on a failure; a request naming an e-mail
             // that went out is refused here too, not merely not offered.
             if (!$sent->failed()) {

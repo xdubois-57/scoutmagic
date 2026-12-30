@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Rental\Mail;
 
+use Core\Mail\Transport\DeferredMailAbandonment;
 use Modules\Rental\Booking\TrackingPage;
 
 /**
@@ -43,6 +44,23 @@ final class SentEmail
     public const STALE_CLAIM_MINUTES = 15;
 
     /**
+     * Kept by the site's outgoing queue rather than sent (issue #2188): no
+     * provider took it when it was sent, and the site tries again on its
+     * own. It becomes `sent`, with the date it really left, or `failed`
+     * once the queue gives up (`DeferredSentEmailListener`). Never
+     * « Renvoyer » while it waits: the queue still holds the message, and
+     * a second copy would follow it.
+     */
+    public const STATUS_PENDING = 'pending';
+
+    /** What the booking's page says of a pending e-mail. */
+    public const PENDING_LABEL = 'Pas encore parti : le site réessaie automatiquement.';
+
+    /** « Renvoyer » refused on a pending e-mail: the queue still holds it. */
+    public const PENDING_RESEND_REFUSAL = 'Cet e-mail n\'est pas encore parti : le site réessaie automatiquement. '
+        . 'Il ne peut être renvoyé qu\'en cas d\'échec.';
+
+    /**
      * Where the tracking link stood in the stored text: a credential is
      * never kept, and « Renvoyer » puts the booking's current link back.
      * Chosen to appear in no e-mail anybody writes.
@@ -75,8 +93,34 @@ final class SentEmail
          */
         public readonly ?int $authorMemberId = null,
         public readonly ?int $authorAccountId = null,
-        public readonly ?string $writtenText = null
+        public readonly ?string $writtenText = null,
+        /**
+         * Why the outgoing queue gave up on it (issue #2188), as a
+         * `DeferredMailAbandonment` value — null for every other failure,
+         * which the page reads as a plain « Échec d'envoi ».
+         */
+        public readonly ?string $undeliveredReason = null
     ) {
+    }
+
+    /** Waiting in the site's outgoing queue: not sent, not failed (issue #2188). */
+    public function isPending(): bool
+    {
+        return $this->status === self::STATUS_PENDING;
+    }
+
+    /**
+     * Why the queue gave up on it, as a sentence the page can show —
+     * « adresse suspendue » rather than a bare failure (issue #2188) — or
+     * null when it did not fail that way.
+     */
+    public function undeliveredReasonLabel(): ?string
+    {
+        if ($this->status !== self::STATUS_FAILED || $this->undeliveredReason === null) {
+            return null;
+        }
+
+        return DeferredMailAbandonment::tryFrom($this->undeliveredReason)?->label();
     }
 
     /** Somebody of the unit wrote it (« Écrire au locataire »), rather than the site. */
