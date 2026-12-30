@@ -166,7 +166,7 @@ final class MemberAccessFollowsCurrentAddressesTest extends TestCase
      */
     public function testTheStrictQuestionIgnoresATemporaryMember(): void
     {
-        $this->record($this->lastYear, 'ancien@example.be');
+        $old = $this->record($this->lastYear, 'ancien@example.be');
         $new = $this->record($this->thisYear, 'famille@example.be');
         $admin = 'admin@example.be';
 
@@ -190,6 +190,14 @@ final class MemberAccessFollowsCurrentAddressesTest extends TestCase
         $this->assertTrue($service->canAccess($admin, $new, 'identified'), 'the override opens the page, as designed');
         $this->assertFalse($service->isOwnAddressOfMemberYear($admin, $new), 'but it is not the family');
         $this->assertTrue($service->isOwnAddressOfMemberYear('famille@example.be', $new));
+
+        // The family page (issue #2207): the temporary member's one record
+        // for the admin, every year's for the family, none for the address
+        // Desk replaced.
+        $this->assertTrue($service->canOpenFamilyPage($admin, $new));
+        $this->assertFalse($service->canOpenFamilyPage($admin, $old));
+        $this->assertTrue($service->canOpenFamilyPage('famille@example.be', $old));
+        $this->assertFalse($service->canOpenFamilyPage('ancien@example.be', $old));
     }
 
     /** Past years' record and a replaced Desk address follow the same rule as canAccess(). */

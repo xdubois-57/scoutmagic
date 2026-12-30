@@ -49,17 +49,16 @@ class MemberController extends AbstractController
     {
         $memberYearId = (int) $params['id'];
         $userEmail = AuthSession::getEmail() ?? '';
-        $userRole = AuthSession::getRole();
 
         // Fine-grained access check — role_min:identified alone only
         // proves the visitor is logged in; canOpenFamilyPage() is what
-        // actually scopes this page to "the family, or the unit leader"
-        // (issue #1266). A chief outside the family gets the very refusal
-        // a parent gets on another family's child, whether the member
-        // exists or not.
-        if (!$this->memberService->canOpenFamilyPage($userEmail, $memberYearId, $userRole)) {
+        // actually scopes this page to the members linked to the account,
+        // whatever its role (issue #2207). Everybody else gets the same
+        // refusal, whether the member exists or not.
+        $isSelf = $this->memberService->canOpenFamilyPage($userEmail, $memberYearId);
+        if (!$isSelf) {
             return $this->forbidden(
-                "Cette fiche n'est consultable que par la famille de la personne concernée et par le Chef d'Unité.",
+                "Cette fiche n'est consultable que par la famille de la personne concernée.",
                 $request
             );
         }
@@ -71,15 +70,12 @@ class MemberController extends AbstractController
         }
 
         $scoutYearId = $this->memberService->getScoutYearIdForMemberYear($memberYearId) ?? 0;
-        $isSelf = $this->memberService->canAccess($userEmail, $memberYearId, 'identified');
-        $isChiefOrAbove = Role::fromString($userRole)->hasAccess(Role::CHIEF);
 
         $pageData = $this->memberPageService->buildPageData(
             $profile,
             $scoutYearId,
             $isSelf,
-            $isChiefOrAbove,
-            Role::fromString($userRole),
+            Role::fromString(AuthSession::getRole()),
             $this->memberService->isOwnAddressOfMemberYear($userEmail, $memberYearId)
         );
 
@@ -90,8 +86,6 @@ class MemberController extends AbstractController
                 [
                     'member' => $profile,
                     'is_self' => $isSelf,
-                    'show_contact' => $isSelf || $isChiefOrAbove,
-                    'show_addresses' => $isSelf || $isChiefOrAbove,
                     // Replaces the route's static breadcrumb label ("Membre") with
                     // this member's own display name (partials/breadcrumb_bar.html.twig).
                     'breadcrumb_current' => $profile->getDisplayName(),

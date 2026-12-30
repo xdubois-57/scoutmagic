@@ -1809,6 +1809,9 @@ class RegistrationRequestControllerTest extends TestCase
         )->getBody();
 
         $this->assertSame($warned, str_contains($body, 'data-resembling-members'));
+        // Never the family page, which refuses the staff (issue #2207).
+        $this->assertSame($warned, str_contains($body, 'href="/admin/members/'));
+        $this->assertStringNotContainsString('href="/members/', $body);
     }
 
     /** @return array<string, array{string, string, string, bool}> the request is « Léa Dupont », 1 June 2020 */

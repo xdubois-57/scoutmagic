@@ -73,13 +73,13 @@ class MemberControllerMassMailTest extends TestCase
         $this->memberId = (int) $this->pdo->lastInsertId();
 
         $stmt = $this->pdo->prepare(
-            'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted)
-             VALUES (?, ?, ?, ?)'
+            'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, email_blind_index)
+             VALUES (?, ?, ?, ?, ?)'
         );
-        $stmt->execute([$this->memberId, $scoutYearId, $this->encryption->encrypt('John', 'member_years.first_name'), $this->encryption->encrypt('Doe', 'member_years.last_name')]);
+        $stmt->execute([$this->memberId, $scoutYearId, $this->encryption->encrypt('John', 'member_years.first_name'), $this->encryption->encrypt('Doe', 'member_years.last_name'), $this->encryption->blindIndex('parent@test.example', 'email')]);
         $this->memberYearId = (int) $this->pdo->lastInsertId();
 
-        AuthSession::login(1, 'admin@test.example', 'admin');
+        AuthSession::login(1, 'parent@test.example', 'identified');
     }
 
     protected function tearDown(): void

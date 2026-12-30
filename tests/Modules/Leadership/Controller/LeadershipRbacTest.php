@@ -511,7 +511,9 @@ class LeadershipRbacTest extends TestCase
     /**
      * These pages answer « à qui dois-je parler », and answered it with a
      * list of names and no way to reach any of them: a chef d'unité read
-     * sixteen names here and then looked each one up in Desk.
+     * sixteen names here and then looked each one up in Desk. The link is
+     * to the administration page: the family page refuses whoever is not
+     * linked to the member (issue #2207).
      */
     public function testEveryNameLinksToThatPersonsFiche(): void
     {
@@ -523,7 +525,7 @@ class LeadershipRbacTest extends TestCase
             ->getBody();
 
         $this->assertMatchesRegularExpression(
-            '#<a href="/members/\d+">Prénom1 Nom1</a>#',
+            '#<a href="/admin/members/\d+">Prénom1 Nom1</a>#',
             (string) preg_replace('/\s+/', ' ', $body)
         );
     }

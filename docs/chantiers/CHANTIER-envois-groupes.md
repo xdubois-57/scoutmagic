@@ -291,6 +291,8 @@ Comportement existant, inchangé ici.
   n'est nommé. Le lien d'une cible passe par son `member_years`
   (`member_id`, `scout_year_id`) ; sans cette ligne, l'animé est nommé sans
   lien. En publipostage, une ligne n'a qu'une cible : le bloc n'apparaît pas.
+  **Retiré depuis (#2207)** : le détail ne nomme plus aucun autre animé, et il ne
+  s'ouvre qu'à un compte lié à l'animé, quel que soit son rôle.
 - Accès des adresses ajoutées plus tard : inchangé (déjà conforme).
 
 ### 2.6 Notification « Nouvel email »
