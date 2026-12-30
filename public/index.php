@@ -8610,7 +8610,12 @@ $frontController->registerController(
 );
 // The sitemap (#2191): the core's own pages are registered here, a
 // module's from its own block below, as its offline pages are.
-$seoPageProviders->register(new \Core\Seo\CoreSeoPages($textPageRepository, $editableContentRepo, $settingService));
+$seoPageProviders->register(new \Core\Seo\CoreSeoPages(
+    $textPageRepository,
+    $editableContentRepo,
+    $settingService,
+    $unitLogoService
+));
 $frontController->registerController(
     \Core\Http\Controller\SitemapController::class,
     new \Core\Http\Controller\SitemapController(

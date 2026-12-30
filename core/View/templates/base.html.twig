@@ -45,6 +45,8 @@
     {% if seo %}
     <link rel="canonical" href="{{ seo.canonical }}">
     {% if seo.description %}<meta name="description" content="{{ seo.description }}">{% endif %}
+    {# Already escaped for a <script> element: Core\Seo\StructuredData. #}
+    {% if seo.json_ld %}<script type="application/ld+json" nonce="{{ csp_nonce }}">{{ seo.json_ld|raw }}</script>{% endif %}
     {% endif %}
     {% block head_meta %}{% endblock %}
     {# Color scheme (design.md §7.8) — deliberately inline AND before the

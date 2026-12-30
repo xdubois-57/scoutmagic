@@ -1376,7 +1376,11 @@ final class UxConventionsTest extends TestCase
             $count = 0;
             preg_match_all('~<script\b([^>]*)>(.*?)</script~s', self::templateSource($rel), $blocks, PREG_SET_ORDER);
             foreach ($blocks as $block) {
-                if (str_contains($block[1], 'src=') || str_contains($block[1], 'application/json')) {
+                // A data block is no behaviour: a JSON island, or the
+                // schema.org JSON-LD of a page (Core\Seo\StructuredData, #2191).
+                if (str_contains($block[1], 'src=') || str_contains($block[1], 'application/json')
+                    || str_contains($block[1], 'application/ld+json')
+                ) {
                     continue;
                 }
                 if (trim($block[2]) === '') {
