@@ -282,9 +282,18 @@ class RentalSentEmailRepository
     public function settlePendingAsSent(int $id, \DateTimeImmutable $sentAt): bool
     {
         $stmt = $this->pdo->prepare(
-            'UPDATE rental_booking_sent_emails SET status = ?, sent_at = ? WHERE id = ? AND status = ?'
+            'UPDATE rental_booking_sent_emails SET status = ?, sent_at = ?, undelivered_reason = NULL'
+            . ' WHERE id = ? AND status IN (?, ?)'
         );
-        $stmt->execute([SentEmail::STATUS_SENT, $sentAt->format('Y-m-d H:i:s'), $id, SentEmail::STATUS_PENDING]);
+        // `failed` too: a message the superadmin relaunched after it was
+        // abandoned leaves from a row that already reads « Échec d'envoi ».
+        $stmt->execute([
+            SentEmail::STATUS_SENT,
+            $sentAt->format('Y-m-d H:i:s'),
+            $id,
+            SentEmail::STATUS_PENDING,
+            SentEmail::STATUS_FAILED,
+        ]);
 
         return $stmt->rowCount() === 1;
     }

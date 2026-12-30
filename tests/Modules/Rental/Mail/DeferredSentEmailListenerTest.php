@@ -179,6 +179,41 @@ final class DeferredSentEmailListenerTest extends TestCase
         }
     }
 
+    /**
+     * « Relancer » on the outgoing mail revives an abandoned message: the
+     * row already reads « Échec d'envoi », and the message is still sent —
+     * then settles as sent, reason cleared, nobody told a second time.
+     */
+    public function testARelaunchedEmailIsSentAndSettlesTheFailedRow(): void
+    {
+        $id = $this->sendAcknowledgement();
+        $origin = DeferredSentEmailListener::originFor($id);
+        $this->listener()->deferredMailAbandoned($origin, DeferredMailAbandonment::Expired, $this->context());
+
+        $this->assertNull($this->listener()->deferredMailWithdrawn($origin, $this->context()));
+        $this->listener()->deferredMailSent($origin, $this->context());
+
+        $sent = $this->log->findById($id);
+        $this->assertSame(SentEmail::STATUS_SENT, $sent?->status);
+        $this->assertNull($sent->undeliveredReasonLabel());
+        $this->assertCount(1, $this->notified);
+    }
+
+    /** Resent from the booking since it failed: the relaunched copy would be a double. */
+    public function testARelaunchAfterRenvoyerIsWithdrawn(): void
+    {
+        $id = $this->sendAcknowledgement();
+        $origin = DeferredSentEmailListener::originFor($id);
+        $this->listener()->deferredMailAbandoned($origin, DeferredMailAbandonment::Expired, $this->context());
+        $this->pdo->prepare('UPDATE rental_booking_sent_emails SET status = ? WHERE id = ?')
+            ->execute([SentEmail::STATUS_SENT, $id]);
+
+        $this->assertSame(
+            DeferredMailAbandonment::Withdrawn,
+            $this->listener()->deferredMailWithdrawn($origin, $this->context())
+        );
+    }
+
     // ── after ─────────────────────────────────────────────────────────
 
     /** Sent, with the date it really left rather than the date it was first tried. */

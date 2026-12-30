@@ -82,7 +82,13 @@ final class DeferredSentEmailListener implements DeferredMailOutcomeListener
 
         $status = $this->log($context)->statusIfBookingExists($id);
 
-        return $status === SentEmail::STATUS_PENDING ? null : DeferredMailAbandonment::Withdrawn;
+        // `failed` is still ours to send: the superadmin's « Relancer » on
+        // the outgoing mail revives an abandoned message, and the row it
+        // abandoned reads `failed`. Sent, or resent from the booking since
+        // (`sending`), it goes no further: a second copy would be a double.
+        return in_array($status, [SentEmail::STATUS_PENDING, SentEmail::STATUS_FAILED], true)
+            ? null
+            : DeferredMailAbandonment::Withdrawn;
     }
 
     public function deferredMailSent(string $origin, TaskContext $context): void

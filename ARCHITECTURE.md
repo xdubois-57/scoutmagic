@@ -3257,8 +3257,10 @@ acknowledgement warning counts it as delivered or as lost. `rental`
 registers `Mail\DeferredSentEmailListener` per module in
 `public/scheduler-bootstrap.php` (§8.96ter), which settles that row: asked
 before the replay, it withdraws an e-mail whose row is gone — its booking
-was deleted meanwhile, the log cascading with it — or no longer waiting
-(`statusIfBookingExists()`, a join rather than trust in the cascade); sent,
+was deleted meanwhile, the log cascading with it — or sent or resent since
+(`statusIfBookingExists()`, a join rather than trust in the cascade). A
+`failed` row still lets its message go: that is the superadmin's
+« Relancer » on an abandoned one, as `mass_mail` lets its `error` go; sent,
 the row becomes `sent` dated when it really left (`settlePendingAsSent()`);
 abandoned, it becomes `failed` with the abandonment's value in
 `undelivered_reason`, shown beside « Échec d'envoi » (a suspended address
