@@ -119,10 +119,24 @@ class RentalStayServiceTest extends TestCase
         return $id;
     }
 
+    /** 12 people, 3 nights at 5,00 € a head, quoted without a recorded minimum. */
+    private function createPerPersonBooking(): RentalBooking
+    {
+        return $this->createBooking(persons: 12, quote: new PriceQuote(
+            lines: [new PriceLine('12 pers. × 3 nuits', 36, 500, 18000, PriceLine::RULE_BASE)],
+            totalCents: 18000,
+            nights: 3,
+            persons: 12,
+            quantity: 36,
+            billingUnit: BillingUnit::PER_PERSON_NIGHT
+        ));
+    }
+
     private function createBooking(
         string $reference = 'LOC-A2B3C4',
         ?int $assetId = null,
-        int $persons = 40
+        int $persons = 40,
+        ?PriceQuote $quote = null
     ): RentalBooking {
         $created = $this->bookingRepository->create(
             $assetId ?? $this->assetId,
@@ -140,7 +154,7 @@ class RentalStayServiceTest extends TestCase
                 'purpose' => null,
                 'comment' => null,
             ],
-            new PriceQuote(
+            $quote ?? new PriceQuote(
                 lines: [
                     new PriceLine('3 nuits', 3, 12000, 36000, PriceLine::RULE_BASE),
                     new PriceLine('Taxe de séjour', $persons, 100, $persons * 100, PriceLine::RULE_FEE_PER_PERSON),
@@ -1374,6 +1388,28 @@ class RentalStayServiceTest extends TestCase
 
         $this->assertSame(36000 + 2800, $settlement->totalCents);
         $this->assertSame(28, $settlement->finalPersons);
+    }
+
+    public function testAPerPersonBookingIsSettledOnTheRealHeadCountAndAValidatedVersionStaysPut(): void
+    {
+        // A booking priced before the minimum was recorded on the quote: the
+        // asset's own stands in for it (issue #2218).
+        $this->pricingService->saveAssetPricing($this->assetId, 'per_person_night', 500, null, 10);
+        $booking = $this->createPerPersonBooking();
+
+        $settlement = $this->service->recordSettlement($booking, $this->assetId, 8, [], 1);
+        $this->assertSame(10 * 3 * 500, $settlement->totalCents);
+        $this->assertSame('10 pers. (minimum) × 3 nuits', $settlement->lines[0]->label);
+        $this->service->validateSettlement($booking, $settlement->id, 1);
+
+        // Announced 12, billed for the minimum of 10: the line names the 12.
+        $this->assertSame('8 participants au lieu de 12', $settlement->lines[0]->detail);
+
+        // A minimum changed afterwards moves nothing already validated.
+        $this->pricingService->saveAssetPricing($this->assetId, 'per_person_night', 500, null, 12);
+
+        $reloaded = $this->service->latestSettlement($booking->id);
+        $this->assertSame(10 * 3 * 500, $reloaded?->totalCents);
     }
 
     public function testEachSettlementIsANewVersion(): void

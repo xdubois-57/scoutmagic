@@ -182,6 +182,24 @@ enum BillingUnit: string
     }
 
     /**
+     * The base line of a per-person price: « 25 pers. (minimum) × 3 nuits ».
+     * Written by the quote and by the settlement that recomputes it, so both
+     * say it the same way.
+     */
+    public function personLineLabel(int $persons, int $nights, bool $minimumApplied): string
+    {
+        $timeUnits = $this->timeUnitsFor($nights);
+
+        return sprintf(
+            '%d pers.%s × %d %s',
+            $persons,
+            $minimumApplied ? ' (minimum)' : '',
+            $timeUnits,
+            $this->timeUnitNoun($timeUnits)
+        );
+    }
+
+    /**
      * @return self[] In the order the spec lists them, which is also the order the selector shows.
      */
     public static function all(): array

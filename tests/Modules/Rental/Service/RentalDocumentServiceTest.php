@@ -2830,6 +2830,35 @@ class RentalDocumentServiceTest extends TestCase
         $this->assertStringContainsString('+++123/4567/89012+++', $conclusion);
     }
 
+    public function testAnInvoiceBillsTheRecomputedPerPersonLineAndItsTotal(): void
+    {
+        $quote = (new \Modules\Rental\Pricing\RentalPricingEngine())->quote(
+            new \Modules\Rental\Pricing\PricingSettings(
+                \Modules\Rental\Pricing\BillingUnit::PER_PERSON_NIGHT,
+                defaultUnitPriceCents: 500
+            ),
+            new \Modules\Rental\Pricing\PricingRequest('2027-07-01', '2027-07-03', 12)
+        );
+        $computed = (new \Modules\Rental\Stay\SettlementCalculator())
+            ->compute($quote, 15, [], [], [], 0, null);
+        $booking = $this->createBooking();
+        $settlement = $this->settlement(
+            1,
+            1,
+            array_map(
+                static fn(\Modules\Rental\Stay\SettlementLine $l): array => [$l->label, $l->amountCents, $l->origin],
+                $computed['lines']
+            ),
+            balanceCents: $computed['total_cents'],
+            bookingId: $booking->id
+        );
+
+        $values = $this->invoiceValues($booking, $settlement);
+
+        $this->assertStringContainsString('15 pers. × 2 nuits : 150,00 €', (string) $values['detail_facture']);
+        $this->assertSame('150,00 €', $values['prix_total']);
+    }
+
     public function testAnInvoiceOwingTheRenterSaysSoAndAsksNothing(): void
     {
         $booking = $this->createBooking();

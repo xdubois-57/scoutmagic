@@ -101,7 +101,7 @@ class RentalPricingEngine
             $topUpCents = $settings->minimumAmountCents - $baseCents;
             $minimumAmountApplied = true;
             $lines[] = new PriceLine(
-                label: sprintf('Complément jusqu\'au minimum de %s', self::formatCents($settings->minimumAmountCents)),
+                label: self::topUpLabel($settings->minimumAmountCents),
                 quantity: 1,
                 unitPriceCents: null,
                 amountCents: $topUpCents,
@@ -164,7 +164,10 @@ class RentalPricingEngine
             period: $period,
             category: $category,
             minimumApplied: $minimumPersonsApplied || $minimumAmountApplied,
-            warnings: $warnings
+            warnings: $warnings,
+            // 0 says « none »: null is left to the quotes taken before this.
+            minimumPersons: $settings->minimumPersons ?? 0,
+            minimumAmountCents: $settings->minimumAmountCents ?? 0
         );
     }
 
@@ -185,11 +188,7 @@ class RentalPricingEngine
         $timeNoun = $unit->timeUnitNoun($timeUnits);
 
         if ($unit->isPersonBased()) {
-            $personPart = $minimumApplied
-                ? sprintf('%d pers. (minimum)', $persons)
-                : sprintf('%d pers.', $persons);
-
-            return sprintf('%s × %d %s', $personPart, $timeUnits, $timeNoun);
+            return $unit->personLineLabel($persons, $nights, $minimumApplied);
         }
 
         if ($unit === BillingUnit::PER_ITEM_DAY) {
@@ -211,6 +210,12 @@ class RentalPricingEngine
         return $request->units > 1
             ? sprintf('%d × %d %s', $request->units, $timeUnits, $timeNoun)
             : sprintf('%d %s', $timeUnits, $timeNoun);
+    }
+
+    /** The label of the line topping the base up to the minimum amount. */
+    public static function topUpLabel(int $minimumAmountCents): string
+    {
+        return sprintf('Complément jusqu\'au minimum de %s', self::formatCents($minimumAmountCents));
     }
 
     /**

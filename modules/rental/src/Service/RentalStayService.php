@@ -953,7 +953,9 @@ class RentalStayService
         $onReceivable = ($paymentStatus['communication'] ?? null) !== null;
 
         $computed = $this->calculator->compute(
-            $booking->effectivePrice(),
+            // Carrying the minimum it was made under, which a per-person
+            // base line recomputed on the real head count never goes below.
+            $booking->effectivePrice()?->withMinimumsFrom($this->pricingService->loadSettings($assetId)),
             $finalPersons,
             $this->consumptionsFor($booking, $assetId),
             $this->stayRepository->findIncidents($booking->id),
@@ -962,7 +964,8 @@ class RentalStayService
             $onReceivable
                 ? ($paymentStatus['security_deposit']['amount_cents'] ?? null)
                 : $paymentSettings->securityDepositAmount(),
-            $onReceivable
+            $onReceivable,
+            $booking->estimatedPersons
         );
 
         // What of the security deposit the unit actually holds — all of it
