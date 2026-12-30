@@ -33,6 +33,20 @@ class SpreadsheetRowsTest extends TestCase
         $this->assertSame([[$expected]], SpreadsheetRows::asDisplayed($spreadsheet->getActiveSheet()));
     }
 
+    /** A corrupted file can hold « 1e999 »: it is left as read, never turned into « 0 ». */
+    public function testANumberWithNoDigitsToWriteKeepsItsDisplayedText(): void
+    {
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setCellValueExplicit('A1', INF, DataType::TYPE_NUMERIC);
+        $sheet->setCellValueExplicit('B1', -INF, DataType::TYPE_NUMERIC);
+
+        $this->assertSame(
+            $sheet->toArray(null, true, true, false),
+            SpreadsheetRows::asDisplayed($sheet)
+        );
+    }
+
     /** A text and a formatted number keep what the file displays; a formula is computed first. */
     public function testEveryOtherCellKeepsItsDisplayedText(): void
     {

@@ -50,8 +50,9 @@ final class SpreadsheetRows
      * « 80.099999999999994 ». Fifteen significant digits, a decimal comma,
      * no added zero, no thousands separator and never an exponent.
      *
-     * Null for every other cell — a text, or a number the file formats
-     * (currency, percentage, date) — which keeps the text already read.
+     * Null for every other cell — a text, a number the file formats
+     * (currency, percentage, date), or an infinite one — which keeps the
+     * text already read.
      */
     private static function unformattedNumber(Cell $cell): ?string
     {
@@ -62,6 +63,7 @@ final class SpreadsheetRows
         $value = $type === DataType::TYPE_FORMULA ? $cell->getCalculatedValue() : $cell->getValue();
         if (
             (!is_int($value) && !is_float($value))
+            || !is_finite($value) // « 1e999 » in a corrupted file: no digits to lay out
             || $cell->getStyle()->getNumberFormat()->getFormatCode() !== NumberFormat::FORMAT_GENERAL
         ) {
             return null;
