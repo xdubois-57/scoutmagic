@@ -28,12 +28,11 @@ use Core\Member\HouseholdFeeCategory;
  * {@see leavingMemberYearIds()} says who goes, $incomingRegistrations says
  * how many arrive. A caller never has to re-derive the difference.
  *
- * A member_year with two distinct addresses (a Domicile and an Adresse
- * secondaire that normalize differently) belongs to two households — the
- * same behaviour FeeEstimationService has always had, since it counts
- * every address row matching the blind index. A screen that lists
- * households therefore shows such a member twice, on purpose: which of the
- * two addresses the federation bills on is not something the site knows.
+ * A member_year is in one household only, the one at its main address
+ * (the Desk type « Domicile », which the federation bills on — issue
+ * #2211); the secondary address counts only when there is no usable
+ * « Domicile »
+ * ({@see HouseholdRepository::householdAddressCondition()}).
  */
 final class Household
 {

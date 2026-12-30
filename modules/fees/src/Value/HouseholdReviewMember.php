@@ -28,8 +28,28 @@ final class HouseholdReviewMember
         public readonly GuestEligibility $guest,
         public readonly array $expectedDeskCodes,
         public readonly bool $leaving,
-        public readonly ?string $leavingMarkedAt
+        public readonly ?string $leavingMarkedAt,
+        private readonly ?int $expectedAmountCents = null,
+        private readonly ?int $encodedAmountCents = null
     ) {
+    }
+
+    /**
+     * This person's own share of their household's gap: zero when nothing
+     * has to be corrected, null when that or one of the two amounts cannot
+     * be told — never zero in place of an unknown.
+     */
+    public function differenceCents(): ?int
+    {
+        if ($this->isIndeterminate()) {
+            return null;
+        }
+        if (!$this->needsCorrection()) {
+            return 0;
+        }
+
+        return $this->expectedAmountCents === null || $this->encodedAmountCents === null
+            ? null : $this->expectedAmountCents - $this->encodedAmountCents;
     }
 
     public function isIndeterminate(): bool

@@ -138,14 +138,14 @@ class FeeAccuracyService
         $projectedCount = self::count($household, $guests, true);
         $expected = $retained->category();
         $projected = $projectedCount->category();
-        $members = $this->reviewMembers($household, $rows, $categories, $guests, $expected);
+        $members = $this->reviewMembers($household, $rows, $categories, $guests, $amounts, $expected);
         $mismatches = array_values(array_filter(
             $members,
             static fn(HouseholdReviewMember $m): bool => $m->needsCorrection()
         ));
         $unknownMembers = array_filter($members, static fn(HouseholdReviewMember $m): bool => $m->isIndeterminate());
         $difference = $mismatches === [] || $unknownMembers !== []
-            ? null : self::correctionDifference($mismatches, $amounts);
+            ? null : self::correctionDifference($mismatches);
         $remainingCandidates = array_filter(
             $members,
             static fn(HouseholdReviewMember $m): bool => !$m->leaving && $m->guest->qualifies === false
@@ -188,6 +188,7 @@ class FeeAccuracyService
      *     fee_category_id: ?int, leaving: bool, leaving_marked_at: ?string}> $rows
      * @param array<int, array{desk_code: string, label: string}> $categories
      * @param array<int, GuestEligibility> $guests
+     * @param array<string, ?int> $amounts
      * @return list<HouseholdReviewMember>
      */
     private function reviewMembers(
@@ -195,6 +196,7 @@ class FeeAccuracyService
         array $rows,
         array $categories,
         array $guests,
+        array $amounts,
         ?HouseholdFeeCategory $expected
     ): array {
         $members = [];
@@ -226,7 +228,9 @@ class FeeAccuracyService
                 $guest,
                 $applicable === null ? [] : $this->tariffs->deskCodesFor($applicable),
                 $person->leaving,
-                $row['leaving_marked_at']
+                $row['leaving_marked_at'],
+                $amounts[$applicable->value ?? ''] ?? null,
+                $amounts[$encoded->value ?? ''] ?? null
             );
         }
 
@@ -285,18 +289,12 @@ class FeeAccuracyService
         return $perPerson * $count;
     }
 
-    /** @param list<HouseholdReviewMember> $members
-     *  @param array<string, ?int> $amounts
-     */
-    private static function correctionDifference(array $members, array $amounts): ?int
+    /** @param list<HouseholdReviewMember> $members */
+    private static function correctionDifference(array $members): ?int
     {
         $total = 0;
         foreach ($members as $member) {
-            $difference = self::difference(
-                $amounts,
-                $member->expectedCategory?->value,
-                $member->encodedCategory?->value
-            );
+            $difference = $member->differenceCents();
             if ($difference === null) {
                 return null;
             }

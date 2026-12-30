@@ -1783,6 +1783,15 @@ L'écran confronte la catégorie tarifaire encodée dans Desk à celle
 qu'implique le nombre de personnes au même foyer. On corrige ensuite dans
 Desk ; le site n'y écrit jamais.
 
+**Un membre est dans un seul foyer : celui de son domicile.** La fédération
+facture sur l'adresse principale, le type Desk « Domicile ». L'adresse
+secondaire ne décide que si le domicile manque ou est inexploitable ; sans
+adresse exploitable du tout, le membre est dans « Sans adresse ». L'estimation
+d'une demande d'inscription et le rapprochement des finances suivent la même
+règle. Une garde alternée ne compte donc plus un enfant deux fois : deux
+enfants domiciliés chez des parents différents forment deux foyers, même s'ils
+partagent leur adresse secondaire.
+
 **Deux onglets d'action, et c'est la correction d'une erreur de
 conception.** Un départ annoncé ne change pas l’effectif retenu aujourd’hui :
 Desk contient encore la personne. Les écarts déjà présents restent indépendants
@@ -1831,9 +1840,12 @@ Les montants exigent un barème confirmé pour la même saison ; un total incomp
 n’affiche pas la seule somme des valeurs connues. Aucune donnée historique n’est réécrite.
 
 **« Ignorer ce foyer »** le met de côté avec un motif libre : c'est la
-réponse à la garde alternée et aux colocations, sans construire de fusion ni
-de séparation de foyers. Le foyer réapparaît si sa composition change. Un
-export tableur reprend les mêmes lignes.
+réponse aux colocations et aux familles différentes à la même adresse, sans
+construire de fusion ni de séparation de foyers. Le foyer réapparaît si sa
+composition change. Un export tableur reprend les mêmes lignes ; sa colonne
+« Écart (€) » porte l'écart de chaque membre, dans le seul onglet « À corriger
+dans Desk », pour que sa somme égale le total affiché. Un écart inconnu reste
+vide, jamais 0.
 
 ### 31.7 Le barème, et ce qu'il ne fait pas
 

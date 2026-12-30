@@ -108,6 +108,37 @@ class ReconciliationServiceTest extends TestCase
         $this->assertSame(0, $proposal['unassigned_cents']);
     }
 
+    /** Issue #2211: the split follows each « Domicile »; a second address joins nobody and removes nobody. */
+    public function testTheSplitFollowsTheDomicileAndNotASecondAddress(): void
+    {
+        $this->memberIds['Noé'] = $this->createMember('Noé', 'Vandenbrande', 'Rue du Bois', '12');
+        $this->addSecondaryAddress($this->memberIds['Noé'], 'Rue des Écoles', '7');
+        $this->memberIds['Zoé'] = $this->createMember('Zoé', 'Lambert', 'Rue des Écoles', '7');
+        $this->addSecondaryAddress($this->memberIds['Zoé'], 'Rue du Bois', '12');
+        $this->receivable('Lucie', 4500, '+++123/4567/89012+++');
+        $this->receivable('Noé', 4500, '+++123/4567/89025+++');
+        $this->receivable('Zoé', 3825, '+++123/4567/89038+++');
+
+        $this->credit('VANDENBRANDE M +++123/4567/89012+++', 128.25);
+
+        $proposal = $this->build()['split'][0];
+
+        $this->assertSame([4500], array_map(static fn(array $l): int => $l['amount_cents'], $proposal['lines']));
+        $this->assertSame(3825, $proposal['unassigned_cents']);
+    }
+
+    private function addSecondaryAddress(int $memberId, string $street, string $number): void
+    {
+        $this->pdo->prepare(
+            'INSERT INTO member_addresses (member_year_id, address_type, address_normalized_blind_index)
+             SELECT id, ?, ? FROM member_years WHERE member_id = ?'
+        )->execute([
+            'Adresse secondaire',
+            $this->encryption->blindIndex(AddressNormalizer::normalize($street, $number, null, '1348'), 'address'),
+            $memberId,
+        ]);
+    }
+
     public function testASurplusWithNoHouseholdSiblingIsNotASplitButATropPercu(): void
     {
         $this->receivable('Solo', 3825, '+++123/4567/89012+++');
