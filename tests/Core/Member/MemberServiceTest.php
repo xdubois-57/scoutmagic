@@ -220,46 +220,47 @@ class MemberServiceTest extends TestCase
     }
 
     /**
-     * Issue #1266: the family page opens for the family and for the unit
-     * leader (admin and above) — not for a chief or an intendant who is not
-     * of the family, whatever canAccess() says for the other surfaces.
+     * Issue #2207: the family page opens for the family alone. The rule takes
+     * no role, so an admin or a superadmin outside the family is a stranger
+     * like any other — with members of their own, or with none at all —
+     * while canAccess(), shared by the other surfaces, is unchanged.
      */
-    public function testCanOpenFamilyPageIsOpenToAdminAndAbove(): void
+    public function testCanOpenFamilyPageIsClosedToWhoeverIsNotLinked(): void
     {
         $memberYearId = $this->createTestMember('different@example.com');
+        $this->createTestMember($this->testEmail, 'Akela');
 
-        $this->assertTrue($this->service->canOpenFamilyPage('any@example.com', $memberYearId, 'admin'));
-        $this->assertTrue($this->service->canOpenFamilyPage('any@example.com', $memberYearId, 'superadmin'));
+        $this->assertFalse($this->service->canOpenFamilyPage($this->testEmail, $memberYearId));
+        $this->assertFalse($this->service->canOpenFamilyPage('no-member-at-all@example.com', $memberYearId));
+        $this->assertFalse($this->service->canOpenFamilyPage('', $memberYearId));
+        foreach (['chief', 'admin', 'superadmin'] as $role) {
+            $this->assertTrue($this->service->canAccess($this->testEmail, $memberYearId, $role));
+        }
     }
 
-    public function testCanOpenFamilyPageIsClosedToAChiefOrIntendantOutsideTheFamily(): void
+    /** One address shared by two siblings opens both pages, and no third one. */
+    public function testCanOpenFamilyPageIsOpenToEveryMemberSharingTheAddress(): void
     {
-        $memberYearId = $this->createTestMember('different@example.com');
+        $first = $this->createTestMember($this->testEmail, 'Baloo');
+        $second = $this->createTestMember($this->testEmail, 'Bagheera');
+        $stranger = $this->createTestMember('someone.else@example.com', 'Kaa');
 
-        $this->assertFalse($this->service->canOpenFamilyPage('any@example.com', $memberYearId, 'chief'));
-        $this->assertFalse($this->service->canOpenFamilyPage('any@example.com', $memberYearId, 'intendant'));
-        $this->assertFalse($this->service->canOpenFamilyPage('any@example.com', $memberYearId, 'identified'));
-        // canAccess() is shared and unchanged: it still opens every page to a chief.
-        $this->assertTrue($this->service->canAccess('any@example.com', $memberYearId, 'chief'));
+        $this->assertTrue($this->service->canOpenFamilyPage($this->testEmail, $first));
+        $this->assertTrue($this->service->canOpenFamilyPage($this->testEmail, $second));
+        $this->assertFalse($this->service->canOpenFamilyPage($this->testEmail, $stranger));
     }
 
-    public function testCanOpenFamilyPageIsOpenToAChiefWhoIsAlsoTheParent(): void
-    {
-        $memberYearId = $this->createTestMember($this->testEmail);
-
-        $this->assertTrue($this->service->canOpenFamilyPage($this->testEmail, $memberYearId, 'chief'));
-        $this->assertTrue($this->service->canOpenFamilyPage($this->testEmail, $memberYearId, 'identified'));
-    }
-
-    public function testCanOpenFamilyPageAcceptsAValidSecondaryAddressOfTheFamily(): void
+    public function testCanOpenFamilyPageAcceptsOnlyAConfirmedSecondaryAddress(): void
     {
         $service = $this->serviceWithSecondaryEmails();
         $memberYearId = $this->createTestMember($this->testEmail, 'Baloo');
         $otherMemberYearId = $this->createTestMember('someone.else@example.com', 'Kaa');
         $this->addSecondaryEmail($this->memberIdOf($memberYearId), 'alias@example.com', 'valid');
+        $this->addSecondaryEmail($this->memberIdOf($memberYearId), 'waiting@example.com', 'pending');
 
-        $this->assertTrue($service->canOpenFamilyPage('alias@example.com', $memberYearId, 'chief'));
-        $this->assertFalse($service->canOpenFamilyPage('alias@example.com', $otherMemberYearId, 'chief'));
+        $this->assertTrue($service->canOpenFamilyPage('alias@example.com', $memberYearId));
+        $this->assertFalse($service->canOpenFamilyPage('alias@example.com', $otherMemberYearId));
+        $this->assertFalse($service->canOpenFamilyPage('waiting@example.com', $memberYearId));
     }
 
     public function testCanAccessReturnsFalseForDifferentEmailWithIdentifiedRole(): void

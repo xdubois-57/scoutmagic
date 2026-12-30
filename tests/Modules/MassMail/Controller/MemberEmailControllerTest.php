@@ -115,7 +115,7 @@ class MemberEmailControllerTest extends TestCase
         $massMailQuery = $this->createMock(MassMailQueryInterface::class);
         $massMailQuery->expects($this->once())->method('findEmailDetailForMember')
             ->with($this->memberId, 5)
-            ->willReturn(['subject' => 'Sujet', 'body_html' => '<p>Corps</p>', 'sent_at' => '2026-01-01 10:00:00', 'section_name' => 'Meute A', 'merge_purged' => false, 'not_sent' => false, 'other_targets' => []]);
+            ->willReturn(['subject' => 'Sujet', 'body_html' => '<p>Corps</p>', 'sent_at' => '2026-01-01 10:00:00', 'section_name' => 'Meute A', 'merge_purged' => false, 'not_sent' => false]);
 
         $controller = $this->buildController($massMailQuery);
         $response = $controller->show(
@@ -127,38 +127,55 @@ class MemberEmailControllerTest extends TestCase
         $this->assertStringContainsString('Sujet', $response->getBody());
     }
 
-    public function testAllowedForTheUnitLeaderViewingAnyMember(): void
-    {
-        AuthSession::login(1, 'admin@test.example', 'admin');
-        $massMailQuery = $this->createStub(MassMailQueryInterface::class);
-        $massMailQuery->method('findEmailDetailForMember')
-            ->willReturn(['subject' => 'Sujet', 'body_html' => '<p>Corps</p>', 'sent_at' => '2026-01-01 10:00:00', 'section_name' => 'Meute A', 'merge_purged' => false, 'not_sent' => false, 'other_targets' => []]);
-
-        $controller = $this->buildController($massMailQuery);
-        $response = $controller->show(
-            new Request('GET', "/members/{$this->memberYearId}/emails/5", [], [], [], []),
-            ['id' => (string) $this->memberYearId, 'target_id' => '5']
-        );
-
-        $this->assertSame(200, $response->getStatusCode());
-    }
-
     /**
-     * Issue #1266: the entry hangs from the family page, closed to a chief
-     * outside the family — the same refusal, with no read of the entry.
+     * Issue #2207: no role reads the e-mails of a family it is not of — an
+     * old link included. The entry is never even asked for.
      */
-    public function testDeniedToAChiefOutsideTheFamily(): void
+    #[\PHPUnit\Framework\Attributes\DataProvider('rolesOutsideTheFamily')]
+    public function testDeniedToEveryRoleOutsideTheFamily(string $role, bool $hasAMember): void
     {
-        AuthSession::login(1, 'chief@test.example', 'chief');
+        if ($hasAMember) {
+            $this->createMember('Akela', 'Staff', 'staff@test.example');
+        }
+        AuthSession::login(1, 'staff@test.example', $role);
         $massMailQuery = $this->createMock(MassMailQueryInterface::class);
         $massMailQuery->expects($this->never())->method('findEmailDetailForMember');
 
-        $controller = $this->buildController($massMailQuery);
-        $response = $controller->show(
-            new Request('GET', "/members/{$this->memberYearId}/emails/5", [], [], [], []),
-            ['id' => (string) $this->memberYearId, 'target_id' => '5']
-        );
+        $response = $this->show($massMailQuery, 5);
 
+        $this->assertSame(403, $response->getStatusCode());
+        $this->assertStringContainsString('par la famille de la personne concernée.', html_entity_decode($response->getBody(), ENT_QUOTES));
+        $this->assertStringNotContainsString('John', $response->getBody());
+    }
+
+    /** @return array<string, array{string, bool}> */
+    public static function rolesOutsideTheFamily(): array
+    {
+        return [
+            'chief' => ['chief', true],
+            'admin' => ['admin', true],
+            'superadmin' => ['superadmin', true],
+            'superadmin without any member' => ['superadmin', false],
+        ];
+    }
+
+    /**
+     * A superadmin linked to one member reads that member's e-mail, and gets
+     * nothing by putting another member's id in front of the same entry.
+     */
+    public function testAnAdminLinkedToOneMemberReadsThatOneOnly(): void
+    {
+        $other = $this->createMember('Zelda', 'Martin', 'zelda@test.example');
+        AuthSession::login(1, 'member@test.example', 'superadmin');
+        $massMailQuery = $this->createStub(MassMailQueryInterface::class);
+        $massMailQuery->method('findEmailDetailForMember')->willReturn($this->detail([]));
+
+        $this->assertSame(200, $this->show($massMailQuery, 5)->getStatusCode());
+
+        $response = $this->buildController($massMailQuery)->show(
+            new Request('GET', "/members/{$other['member_year_id']}/emails/5", [], [], [], []),
+            ['id' => (string) $other['member_year_id'], 'target_id' => '5']
+        );
         $this->assertSame(403, $response->getStatusCode());
     }
 
@@ -190,7 +207,6 @@ class MemberEmailControllerTest extends TestCase
             'section_name' => 'Meute A',
             'merge_purged' => true,
             'not_sent' => false,
-            'other_targets' => [],
         ]);
 
         $controller = $this->buildController($massMailQuery);
@@ -219,7 +235,6 @@ class MemberEmailControllerTest extends TestCase
             'section_name' => 'Meute A',
             'merge_purged' => false,
             'not_sent' => false,
-            'other_targets' => [],
         ]);
 
         $controller = $this->buildController($massMailQuery);
@@ -247,7 +262,6 @@ class MemberEmailControllerTest extends TestCase
             'section_name' => 'Meute A',
             'merge_purged' => false,
             'not_sent' => true,
-            'other_targets' => [],
         ]);
 
         $body = $this->buildController($massMailQuery)->show(
@@ -310,98 +324,25 @@ class MemberEmailControllerTest extends TestCase
     }
 
     /**
-     * « Concerne aussi » (issue #999, §2.5): a parent who may open Bob's page
-     * (his Desk address is theirs) sees him named, with a link to HIS entry
-     * through his own member_years row; Zelda, whom they may not see, is never
-     * named, though the same communication was meant for her.
+     * Issue #2207: the page says nothing of the other members a
+     * communication was meant for — neither name, link nor number — even
+     * when the account is linked to them as well.
      */
-    public function testConcerneAussiNamesOnlyTheMembersTheReaderCanAlreadySee(): void
+    public function testNoOtherRecipientIsNamedEvenWhenLinkedToTheAccount(): void
     {
         $bob = $this->createMember('Bob', 'Dupont', 'member@test.example');
-        $eve = $this->createMember('Zelda', 'Martin', 'zelda@test.example');
 
         AuthSession::login(1, 'member@test.example', 'identified');
         $massMailQuery = $this->createStub(MassMailQueryInterface::class);
-        $massMailQuery->method('findEmailDetailForMember')->willReturn($this->detail(['other_targets' => [
-            ['target_id' => 41, 'member_id' => $bob['member_id'], 'scout_year_id' => $this->scoutYearId],
-            ['target_id' => 42, 'member_id' => $eve['member_id'], 'scout_year_id' => $this->scoutYearId],
-        ]]));
+        $massMailQuery->method('findEmailDetailForMember')->willReturn($this->detail([]));
 
         $body = $this->show($massMailQuery, 5)->getBody();
 
-        $this->assertStringContainsString('Cette communication concerne aussi', $body);
-        $this->assertStringContainsString('href="/members/' . $bob['member_year_id'] . '/emails/41"', $body);
-        $this->assertStringContainsString('Bob', $body);
-        $this->assertStringNotContainsString('Zelda', $body);
-        $this->assertStringNotContainsString('/emails/42', $body);
-    }
-
-    /** Nobody accessible beside: no sentence at all. */
-    public function testConcerneAussiIsAbsentWhenNoOtherTargetIsVisible(): void
-    {
-        $eve = $this->createMember('Zelda', 'Martin', 'zelda@test.example');
-
-        AuthSession::login(1, 'member@test.example', 'identified');
-        $massMailQuery = $this->createStub(MassMailQueryInterface::class);
-        $massMailQuery->method('findEmailDetailForMember')->willReturn($this->detail(['other_targets' => [
-            ['target_id' => 42, 'member_id' => $eve['member_id'], 'scout_year_id' => $this->scoutYearId],
-        ]]));
-
-        $this->assertStringNotContainsString('concerne aussi', $this->show($massMailQuery, 5)->getBody());
-    }
-
-    /**
-     * A target with no member_years row for its year has no entry to link
-     * to: the unit leader, who may open every page, reads the name without a link;
-     * an identified reader, for whom there is no page to check, reads
-     * nothing.
-     */
-    public function testATargetWithoutAMemberYearIsNamedWithoutALinkOnlyToWhomMaySeeEveryone(): void
-    {
-        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2024-2025', '2024-09-01', '2025-08-31', 0)");
-        $oldYear = (int) $this->pdo->lastInsertId();
-        $carl = $this->createMember('Carl', 'Leroy', 'carl@test.example');
-        $others = ['other_targets' => [
-            ['target_id' => 43, 'member_id' => $carl['member_id'], 'scout_year_id' => $oldYear],
-        ]];
-
-        AuthSession::login(1, 'admin@test.example', 'admin');
-        $massMailQuery = $this->createStub(MassMailQueryInterface::class);
-        $massMailQuery->method('findEmailDetailForMember')->willReturn($this->detail($others));
-        $body = $this->show($massMailQuery, 5)->getBody();
-        $this->assertStringContainsString('Cette communication concerne aussi', $body);
-        $this->assertStringContainsString('Carl', $body);
-        $this->assertStringNotContainsString('/emails/43', $body);
-
-        AuthSession::login(1, 'member@test.example', 'identified');
-        $identified = $this->show($massMailQuery, 5);
-        $this->assertSame(200, $identified->getStatusCode(), 'A reader of this page, so the filter is what hides Carl');
-        $this->assertStringNotContainsString('Carl', $identified->getBody());
-    }
-
-    /**
-     * The unit leader opening one entry of a whole-unit communication may see
-     * every other member: the first ten, by name, are named and the rest
-     * counted.
-     */
-    public function testConcerneAussiNamesTenMembersAndCountsTheRest(): void
-    {
-        $firstNames = ['Anna', 'Basile', 'Chloe', 'Denis', 'Emma', 'Felix', 'Gaspard', 'Hugo', 'Ines', 'Jules', 'Kevin', 'Louise'];
-        $others = [];
-        foreach ($firstNames as $index => $firstName) {
-            $member = $this->createMember($firstName, 'Famille', strtolower($firstName) . '@test.example');
-            $others[] = ['target_id' => 100 + $index, 'member_id' => $member['member_id'], 'scout_year_id' => $this->scoutYearId];
-        }
-
-        AuthSession::login(1, 'admin@test.example', 'admin');
-        $massMailQuery = $this->createStub(MassMailQueryInterface::class);
-        $massMailQuery->method('findEmailDetailForMember')->willReturn($this->detail(['other_targets' => $others]));
-        $body = $this->show($massMailQuery, 5)->getBody();
-
-        $this->assertStringContainsString('Jules', $body);
-        $this->assertStringNotContainsString('Kevin', $body);
-        $this->assertStringNotContainsString('Louise', $body);
-        $this->assertStringContainsString('et 2 autres animés', $body);
+        $this->assertStringContainsString('Sujet', $body);
+        $this->assertStringContainsString('Corps', $body);
+        $this->assertStringNotContainsString('concerne aussi', $body);
+        $this->assertStringNotContainsString('Bob', $body);
+        $this->assertStringNotContainsString('/members/' . $bob['member_year_id'], $body);
     }
 
     /**
@@ -419,7 +360,6 @@ class MemberEmailControllerTest extends TestCase
             'not_sent' => false,
             'imported' => false,
             'failed' => false,
-            'other_targets' => [],
         ];
     }
 
@@ -467,7 +407,7 @@ class MemberEmailControllerTest extends TestCase
         $this->assertSame(404, $response->getStatusCode());
     }
 
-    public function testReturns404ForANonExistentMemberYear(): void
+    public function testAMemberThatDoesNotExistIsRefusedLikeOneThatDoes(): void
     {
         AuthSession::login(1, 'stranger@test.example', 'admin');
         $massMailQuery = $this->createStub(MassMailQueryInterface::class);
@@ -478,6 +418,6 @@ class MemberEmailControllerTest extends TestCase
             ['id' => '999999', 'target_id' => '1']
         );
 
-        $this->assertSame(404, $response->getStatusCode());
+        $this->assertSame(403, $response->getStatusCode());
     }
 }

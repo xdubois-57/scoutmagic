@@ -40,8 +40,7 @@ ouvre le guide des insignes de la fédération.
   destinés à cet animé, une ligne par e-mail même s'il est parti à
   plusieurs de ses adresses ; touchez un objet pour le relire tel qu'il
   a été envoyé. « Non envoyée » signale un e-mail qui n'a pu partir vers
-  aucune de ses adresses. Le détail nomme aussi les autres animés
-  concernés que vous pouvez déjà voir.
+  aucune de ses adresses.
 - **Documents privés** : des documents qui ne concernent que cet animé,
   comme une attestation fiscale. Vous y trouvez ceux des trois dernières
   années scoutes, du plus récent au plus ancien, chacun avec son année,
@@ -64,10 +63,9 @@ mise à jour suivante.
 
 ## Qui voit quoi ?
 
-Vous voyez tout. Seuls le Chef d'Unité et les membres de la famille
-(l'adresse e-mail de l'animé ou une adresse confirmée de ses parents)
-peuvent ouvrir cette page. Le Chef d'Unité la consulte pour son travail,
-mais ne voit ni vos documents privés ni vos adresses e-mail, et ne peut
-pas changer la photo. Un animateur de section ne peut pas l'ouvrir pour
-un animé qui n'est pas de sa famille : s'il est aussi parent, il voit la
-page de ses propres enfants comme tout parent.
+Vous voyez tout. Seule la famille (l'adresse e-mail de l'animé ou une
+adresse confirmée de ses parents) peut ouvrir cette page et relire les
+e-mails reçus. Ni un animateur, ni le Chef d'Unité ne peuvent l'ouvrir
+pour un animé qui n'est pas de leur famille ; s'ils sont aussi parents,
+ils voient la page de leurs propres enfants comme tout parent. Pour son
+travail, le Chef d'Unité dispose d'une fiche administrative séparée.

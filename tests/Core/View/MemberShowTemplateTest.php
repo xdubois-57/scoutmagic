@@ -47,8 +47,6 @@ class MemberShowTemplateTest extends TestCase
         return $twig->render('members/show.html.twig', $extraContext + [
             'member' => $member,
             'is_self' => $isSelf,
-            'show_contact' => true,
-            'show_addresses' => true,
             'branch_card' => null,
             'section_info' => null,
             'recent_mass_mail_emails' => [],
