@@ -3246,7 +3246,7 @@ nothing of `inbound_mail` and is there without it.
 
 **An e-mail no provider took reads « En attente », never « Envoyé »**
 (issue #2188). `deliver()` now writes the row FIRST, as `sending`, and sends
-under its origin `rental.sent_email:<id>` (`Mail\DeferredSentEmailListener::
+under its origin `rental.sent_email:<id>:<key>` (`Mail\DeferredSentEmailListener::
 originFor()`, a `Core\Mail\SendTracking`); a row that cannot be written
 does not hold the e-mail back, which then goes without an origin as before.
 When the outgoing queue keeps the message, the row becomes `pending`
@@ -3258,7 +3258,8 @@ registers `Mail\DeferredSentEmailListener` per module in
 `public/scheduler-bootstrap.php` (§8.96ter), which settles that row: asked
 before the replay, it withdraws an e-mail whose row is gone — its booking
 was deleted meanwhile, the log cascading with it — or sent or resent since
-(`statusIfBookingExists()`, a join rather than trust in the cascade). A
+(`attemptIfBookingExists()`, a join rather than trust in the cascade); an
+origin outside its own prefix is let go, as the interface says. A
 `failed` row still lets its message go: that is the superadmin's
 « Relancer » on an abandoned one, as `mass_mail` lets its `error` go. **The
 origin names the attempt as well as the row** (`rental.sent_email:<id>:<key>`,

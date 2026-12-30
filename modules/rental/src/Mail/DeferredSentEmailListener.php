@@ -115,8 +115,14 @@ final class DeferredSentEmailListener implements DeferredMailOutcomeListener
 
     public function deferredMailWithdrawn(string $origin, TaskContext $context): ?DeferredMailAbandonment
     {
-        // An origin that names no row of ours, a row that is gone, or an
-        // older attempt than the row's: never sent blind, never a double.
+        // Another rental feature's origin is not this listener's to judge:
+        // the interface lets it go (`DeferredMailOutcomeListener`), as
+        // `mass_mail` does. Under our own prefix, though, an origin naming
+        // no row, a row that is gone, or an older attempt than the row's is
+        // never sent blind, never a double.
+        if (!str_starts_with($origin, self::ORIGIN_PREFIX)) {
+            return null;
+        }
         $current = $this->currentAttempt($origin, $context);
         if ($current === null) {
             return DeferredMailAbandonment::Withdrawn;

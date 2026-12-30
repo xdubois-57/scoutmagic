@@ -167,16 +167,25 @@ final class DeferredSentEmailListenerTest extends TestCase
         );
     }
 
-    /** An origin under the module's name that names no row is never sent blind. */
+    /** An origin under this listener's prefix that names no row is never sent blind. */
     public function testAnOriginNamingNoRowIsWithdrawn(): void
     {
-        foreach (['rental.sent_email:0', 'rental.sent_email:x', 'rental.other:3'] as $origin) {
+        foreach (['rental.sent_email:0', 'rental.sent_email:x', 'rental.sent_email:42'] as $origin) {
             $this->assertSame(
                 DeferredMailAbandonment::Withdrawn,
                 $this->listener()->deferredMailWithdrawn($origin, $this->context()),
                 $origin
             );
         }
+    }
+
+    /**
+     * Another rental feature's origin is not this listener's: let go, as
+     * the interface says, rather than silently discarded.
+     */
+    public function testAnOriginThisListenerDidNotWriteIsLetGo(): void
+    {
+        $this->assertNull($this->listener()->deferredMailWithdrawn('rental.other:3', $this->context()));
     }
 
     /**
