@@ -57,6 +57,9 @@ final class SettlementCalculator
      *   it (no Finance) the deposit is held by hand beside the rental: the
      *   balance is the total less what was paid, and the deposit is given
      *   back whole, a charged damage being on the balance already.
+     * @param int|null $announcedPersons the head count the renter gave, which
+     *   a recomputed base line names in « au lieu de »: the quote only holds
+     *   the billed one, raised to the minimum.
      * @return array{
      *     lines: SettlementLine[],
      *     total_cents: int,
@@ -75,10 +78,11 @@ final class SettlementCalculator
         array $manualLines,
         int $alreadyPaidCents,
         ?int $securityDepositCents,
-        bool $paidIncludesSecurityDeposit = false
+        bool $paidIncludesSecurityDeposit = false,
+        ?int $announcedPersons = null
     ): array {
         $lines = array_merge(
-            $this->agreedLines($agreedPrice, $finalPersons),
+            $this->agreedLines($agreedPrice, $finalPersons, $announcedPersons),
             $this->meterLines($consumptions),
             $this->incidentLines($incidents),
             array_values($manualLines)
@@ -199,13 +203,13 @@ final class SettlementCalculator
      *
      * @return SettlementLine[]
      */
-    private function agreedLines(?PriceQuote $agreedPrice, ?int $finalPersons): array
+    private function agreedLines(?PriceQuote $agreedPrice, ?int $finalPersons, ?int $announcedPersons): array
     {
         if ($agreedPrice === null) {
             return [];
         }
 
-        $base = $finalPersons === null ? null : $this->rescaledBase($agreedPrice, $finalPersons);
+        $base = $finalPersons === null ? null : $this->rescaledBase($agreedPrice, $finalPersons, $announcedPersons);
 
         $lines = [];
         $total = 0;
@@ -282,7 +286,7 @@ final class SettlementCalculator
      *
      * @return SettlementLine[]|null
      */
-    private function rescaledBase(PriceQuote $quote, int $finalPersons): ?array
+    private function rescaledBase(PriceQuote $quote, int $finalPersons, ?int $announcedPersons): ?array
     {
         $unit = $quote->billingUnit;
         $timeUnits = $unit->timeUnitsFor($quote->nights);
@@ -315,7 +319,14 @@ final class SettlementCalculator
             $unit->personLineLabel($persons, $quote->nights, $finalPersons < $minimum),
             $amount,
             SettlementLine::ORIGIN_PER_PERSON,
-            self::headCountChange($finalPersons, $agreedPersons)
+            // What the renter announced, as the fees' line says it; never
+            // more than what was billed, which would not be this quote's.
+            self::headCountChange(
+                $finalPersons,
+                $announcedPersons !== null && $announcedPersons > 0 && $announcedPersons <= $agreedPersons
+                    ? $announcedPersons
+                    : $agreedPersons
+            )
         )];
 
         $floor = max(0, $quote->minimumAmountCents ?? 0);

@@ -660,9 +660,9 @@ class SettlementCalculatorTest extends TestCase
      * @return array{0: array<int, array{0: string, 1: int, 2: ?string}>, 1: int} Lines as [label, cents, detail], then
      *     the total.
      */
-    private function settledLines(PriceQuote $quote, ?int $finalPersons): array
+    private function settledLines(PriceQuote $quote, ?int $finalPersons, ?int $announced = null): array
     {
-        $settlement = $this->calculator->compute($quote, $finalPersons, [], [], [], 0, null);
+        $settlement = $this->calculator->compute($quote, $finalPersons, [], [], [], 0, null, false, $announced);
 
         return [
             array_map(
@@ -723,6 +723,18 @@ class SettlementCalculatorTest extends TestCase
 
         [$lines] = $this->settledLines($quote, 15);
         $this->assertSame([['15 pers. × 2 nuits', 15000, '15 participants au lieu de 10']], $lines);
+
+        // Told how many were announced, it says that figure, as a per-person
+        // fee does.
+        [$lines] = $this->settledLines($quote, 15, 8);
+        $this->assertSame([['15 pers. × 2 nuits', 15000, '15 participants au lieu de 8']], $lines);
+    }
+
+    public function testAnAnnouncedCountAboveWhatWasBilledIsNotQuoted(): void
+    {
+        [$lines] = $this->settledLines($this->quoteFor($this->personSettings()), 15, 40);
+
+        $this->assertSame('15 participants au lieu de 12', $lines[0][2]);
     }
 
     public function testTheTopUpToTheMinimumAmountAppearsWhenTheNewBaseFallsShort(): void

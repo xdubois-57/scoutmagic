@@ -1402,6 +1402,9 @@ class RentalStayServiceTest extends TestCase
         $this->assertSame('10 pers. (minimum) × 3 nuits', $settlement->lines[0]->label);
         $this->service->validateSettlement($booking, $settlement->id, 1);
 
+        // Announced 12, billed for the minimum of 10: the line names the 12.
+        $this->assertSame('8 participants au lieu de 12', $settlement->lines[0]->detail);
+
         // A minimum changed afterwards moves nothing already validated.
         $this->pricingService->saveAssetPricing($this->assetId, 'per_person_night', 500, null, 12);
 

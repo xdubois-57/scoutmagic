@@ -964,7 +964,8 @@ class RentalStayService
             $onReceivable
                 ? ($paymentStatus['security_deposit']['amount_cents'] ?? null)
                 : $paymentSettings->securityDepositAmount(),
-            $onReceivable
+            $onReceivable,
+            $booking->estimatedPersons
         );
 
         // What of the security deposit the unit actually holds — all of it
