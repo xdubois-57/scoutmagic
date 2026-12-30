@@ -553,7 +553,15 @@ echo "DAST: starting the application server on 127.0.0.1:${BACKEND_PORT} (${DAST
 #
 # auto_prepend_file: the replayed suite is the same one, so a scenario that
 # comes from an outside address needs the same seam as in scripts/e2e.sh.
+#
+# expose_php=0: without it every response carries `X-Powered-By: PHP/x.y.z`
+# of the CI runner, and ZAP's « PHP Version with Known Vulnerabilities »
+# then judges the PHP the runner happens to have installed, not this
+# application — it turned the gate red on main with nothing in the code
+# having changed. The header is the host's php.ini to set, not the
+# application's; a production host should switch it off as well.
 PHP_CLI_SERVER_WORKERS="${DAST_WORKERS}" php \
+    -d expose_php=0 \
     -d display_errors=0 \
     -d log_errors=1 \
     -d error_log="${INSTANCE_DIR}/php-error.log" \
