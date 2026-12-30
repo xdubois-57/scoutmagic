@@ -1,14 +1,12 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Connexion renforcée</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<style>/*BOOTSTRAP*/:root{--mk-new:#1f8a4c;--mk-new-bg:#e6f5ec;--mk-old-bg:#eef0f4;--mk-old-fg:#4a5160}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--mk-new:#5fd08e;--mk-new-bg:#13301f;--mk-old-bg:#22262e;--mk-old-fg:#b5bcc8}}
-:root[data-theme="dark"]{--mk-new:#5fd08e;--mk-new-bg:#13301f;--mk-old-bg:#22262e;--mk-old-fg:#b5bcc8}
-.mk-tag{font-size:12px;font-weight:600;border-radius:6px;padding:3px 8px;display:inline-flex;gap:6px;align-items:center;align-self:flex-start;max-width:100%}
-.mk-tag-new{background:var(--mk-new-bg);color:var(--mk-new);border:1px solid var(--mk-new)}
-.mk-tag-old{background:var(--mk-old-bg);color:var(--mk-old-fg);border:1px dashed var(--mk-line)}
-.mk-marks .mk-new{outline:2px dashed var(--mk-new);outline-offset:3px}
-.mk-existing{border:1px dashed var(--mk-line);border-radius:8px;padding:14px;text-align:center;color:var(--mk-old-fg);background:var(--mk-old-bg);font-size:13px}
-</style>
+<!-- The site's own Bootstrap and icons, from this checkout: open this file from the repository. -->
+<link rel="stylesheet" href="../../../public/assets/vendor/bootstrap/css/bootstrap.min.css">
 <link rel="stylesheet" href="../../../public/assets/vendor/bootstrap-icons/bootstrap-icons.min.css">
 <style>
 /* Mockup chrome only: control bar, phone frame, annotation boxes, inline dialogs. Everything inside .frame is plain Bootstrap 5, as on the site. */
@@ -55,8 +53,18 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
 .mail-head{border-bottom:1px solid var(--bs-border-color);padding:.75rem 1rem;font-size:.875rem}
 .form-switch .form-check-input{width:2.6em;height:1.4em}
 .form-switch .form-check-label{padding-left:.4rem;padding-top:.15rem}
+:root{--mk-new:#1f8a4c;--mk-new-bg:#e6f5ec;--mk-old-bg:#eef0f4;--mk-old-fg:#4a5160}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--mk-new:#5fd08e;--mk-new-bg:#13301f;--mk-old-bg:#22262e;--mk-old-fg:#b5bcc8}}
+:root[data-theme="dark"]{--mk-new:#5fd08e;--mk-new-bg:#13301f;--mk-old-bg:#22262e;--mk-old-fg:#b5bcc8}
+.mk-tag{font-size:12px;font-weight:600;border-radius:6px;padding:3px 8px;display:inline-flex;gap:6px;align-items:center;align-self:flex-start;max-width:100%}
+.mk-tag-new{background:var(--mk-new-bg);color:var(--mk-new);border:1px solid var(--mk-new)}
+.mk-tag-old{background:var(--mk-old-bg);color:var(--mk-old-fg);border:1px dashed var(--mk-line)}
+.mk-marks .mk-new{outline:2px dashed var(--mk-new);outline-offset:3px}
+.mk-existing{border:1px dashed var(--mk-line);border-radius:8px;padding:14px;text-align:center;color:var(--mk-old-fg);background:var(--mk-old-bg);font-size:13px}
 </style>
 
+</head>
+<body>
 <div class="mk-bar" role="group" aria-label="Commandes de la maquette">
   <div class="mk-row"><span class="mk-lbl">Écran</span>
     <span class="mk-seg" id="seg-screen">
@@ -408,7 +416,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
           <li>« Changer de téléphone » et « Configurer » (Mon compte) entrent directement à l'étape « Installer ».</li>
           <li>Une idée par écran, des phrases courtes, aucun « TOTP » ni « second facteur » à l'écran.</li>
           <li><b>Sur téléphone</b>, pas de QR code : le bouton ouvre l'application d'authentification avec le compte prêt (lien otpauth). Sur ordinateur, le QR code. Clé manuelle en secours, avec « Copier ».</li>
-          <li>Rien n'est enregistré avant un code juste : abandonner à mi-chemin ne change rien. « C'est fait » envoie l'e-mail de sécurité et mène à la page demandée au départ.</li>
+          <li>La clé numérique de l'étape 1 est enregistrée dès sa création, comme depuis Mon compte (avec son e-mail de sécurité), et reste acquise même si la suite est abandonnée. Le reste (mot de passe choisi, application) n'est enregistré qu'après un code juste : abandonner après l'étape 1 ne change rien d'autre. « C'est fait » envoie l'e-mail de sécurité et mène à la page demandée au départ.</li>
         </ul>
       </div>
     </div>
@@ -653,3 +661,6 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
   render();
 })();
 </script>
+
+</body>
+</html>
