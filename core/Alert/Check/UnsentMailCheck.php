@@ -20,7 +20,7 @@ use Core\Mail\Transport\DeferredMailRepository;
  * {@see DeferredMailBacklogCheck} watches the queue while it holds the
  * messages; once one is abandoned it no longer counts there, and its
  * sender had been told « envoyé ». A module that registers
- * `Core\Module\DeferredMailOutcomeListener` — a mailing today — shows the
+ * `Core\Module\DeferredMailOutcomeListener` — a mailing, a rental booking — shows the
  * failure itself; every other e-mail of the site has no page that would, so
  * the superadmin is told here. **One is enough**: each
  * is somebody who will never receive what the site said it sent.

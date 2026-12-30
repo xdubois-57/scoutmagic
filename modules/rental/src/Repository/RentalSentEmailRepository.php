@@ -115,13 +115,16 @@ class RentalSentEmailRepository
     {
         $stmt = $this->pdo->prepare(
             'SELECT
-                SUM(CASE WHEN kind = ? AND status <> ? THEN 1 ELSE 0 END),
+                SUM(CASE WHEN kind = ? AND status NOT IN (?, ?) THEN 1 ELSE 0 END),
                 SUM(CASE WHEN kind IN (?, ?) AND status = ? THEN 1 ELSE 0 END)
              FROM rental_booking_sent_emails WHERE booking_id = ?'
         );
         $stmt->execute([
             SentEmail::KIND_ACKNOWLEDGEMENT,
             SentEmail::STATUS_SENT,
+            // Still in the outgoing queue (issue #2188): not « n'a pas pu
+            // partir » yet, and « Renvoyer » is not offered while it waits.
+            SentEmail::STATUS_PENDING,
             SentEmail::KIND_ACKNOWLEDGEMENT,
             SentEmail::KIND_TRACKING_LINK,
             SentEmail::STATUS_SENT,
@@ -205,17 +208,21 @@ class RentalSentEmailRepository
      * request that died between claiming and recording — may be taken
      * again, so an e-mail is never stuck out of reach of « Renvoyer ».
      */
-    public function claimForRetry(int $id, \DateTimeImmutable $now): bool
+    public function claimForRetry(int $id, \DateTimeImmutable $now, ?string $messageId = null): bool
     {
         $stale = $now->modify('-' . SentEmail::STALE_CLAIM_MINUTES . ' minutes');
+        // The new attempt's Message-ID is the row's from the claim on
+        // (#2188): an older copy still in the outgoing queue no longer
+        // names it, and cannot settle or double this one.
         $stmt = $this->pdo->prepare(
             'UPDATE rental_booking_sent_emails
-                SET status = ?, sent_at = ?
+                SET status = ?, sent_at = ?, message_id = COALESCE(?, message_id)
               WHERE id = ? AND (status = ? OR (status = ? AND sent_at < ?))'
         );
         $stmt->execute([
             SentEmail::STATUS_SENDING,
             $now->format('Y-m-d H:i:s'),
+            $messageId,
             $id,
             SentEmail::STATUS_FAILED,
             SentEmail::STATUS_SENDING,
@@ -241,7 +248,7 @@ class RentalSentEmailRepository
     ): void {
         $stmt = $this->pdo->prepare(
             'UPDATE rental_booking_sent_emails
-                SET recipient_encrypted = ?, message_id = ?, status = ?, sent_at = ?
+                SET recipient_encrypted = ?, message_id = ?, status = ?, sent_at = ?, undelivered_reason = NULL
               WHERE id = ?'
         );
         $stmt->execute([
@@ -251,6 +258,101 @@ class RentalSentEmailRepository
             $sentAt->format('Y-m-d H:i:s'),
             $id,
         ]);
+    }
+
+    /**
+     * Where an e-mail stands for the outgoing queue (issue #2188): its
+     * status and its current attempt's Message-ID, or null when it — or
+     * the booking it belongs to — no longer exists. Read before the queue
+     * replays it, so a booking deleted meanwhile sends nothing. Joined
+     * rather than trusting the cascade alone.
+     *
+     * @return array{status: string, message_id: string}|null
+     */
+    public function attemptIfBookingExists(int $id): ?array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT e.status, e.message_id FROM rental_booking_sent_emails e
+               JOIN rental_bookings b ON b.id = e.booking_id
+              WHERE e.id = ?'
+        );
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return $row === false
+            ? null
+            : ['status' => (string) $row['status'], 'message_id' => (string) $row['message_id']];
+    }
+
+    /**
+     * The queue is about to send this attempt again (issue #2188): a row
+     * still `sending` — its outcome could not be written — or `failed` —
+     * the superadmin relaunched it — becomes `pending`, which « Renvoyer »
+     * refuses. True for the one call that claimed it; false when a resend
+     * took the row first, or a newer attempt owns it.
+     */
+    public function claimForQueue(int $id, string $messageId): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE rental_booking_sent_emails SET status = ?
+              WHERE id = ? AND message_id = ? AND status IN (?, ?)'
+        );
+        $stmt->execute([
+            SentEmail::STATUS_PENDING,
+            $id,
+            $messageId,
+            SentEmail::STATUS_SENDING,
+            SentEmail::STATUS_FAILED,
+        ]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    /**
+     * This attempt has left (issue #2188): `sent`, dated when it really
+     * did, reason cleared. True for the one call that settled it. `sending`
+     * too, for an attempt whose « En attente » could not be written.
+     */
+    public function settlePendingAsSent(int $id, string $messageId, \DateTimeImmutable $sentAt): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE rental_booking_sent_emails SET status = ?, sent_at = ?, undelivered_reason = NULL
+              WHERE id = ? AND message_id = ? AND status IN (?, ?)'
+        );
+        $stmt->execute([
+            SentEmail::STATUS_SENT,
+            $sentAt->format('Y-m-d H:i:s'),
+            $id,
+            $messageId,
+            SentEmail::STATUS_PENDING,
+            SentEmail::STATUS_SENDING,
+        ]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    /**
+     * The outgoing queue gave up on this attempt (issue #2188): `failed`,
+     * with why. True for the one call that settled it — which is what lets
+     * the managers be told once per abandoned attempt, however many times
+     * the queue reports it.
+     */
+    public function settlePendingAsFailed(int $id, string $messageId, string $reason): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE rental_booking_sent_emails SET status = ?, undelivered_reason = ?
+              WHERE id = ? AND message_id = ? AND status IN (?, ?)'
+        );
+        $stmt->execute([
+            SentEmail::STATUS_FAILED,
+            $reason,
+            $id,
+            $messageId,
+            SentEmail::STATUS_PENDING,
+            SentEmail::STATUS_SENDING,
+        ]);
+
+        return $stmt->rowCount() === 1;
     }
 
     /**
@@ -278,7 +380,8 @@ class RentalSentEmailRepository
             isset($row['author_account_id']) ? (int) $row['author_account_id'] : null,
             isset($row['written_text_encrypted'])
                 ? $this->encryption->decrypt((string) $row['written_text_encrypted'], self::CTX_WRITTEN)
-                : null
+                : null,
+            isset($row['undelivered_reason']) ? (string) $row['undelivered_reason'] : null
         );
     }
 }

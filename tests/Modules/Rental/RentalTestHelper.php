@@ -499,6 +499,7 @@ class RentalTestHelper
             author_member_id INTEGER NULL,
             author_account_id INTEGER NULL,
             written_text_encrypted BLOB NULL,
+            undelivered_reason TEXT NULL,
             FOREIGN KEY (booking_id) REFERENCES rental_bookings(id) ON DELETE CASCADE
         )');
 

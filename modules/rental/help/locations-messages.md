@@ -11,7 +11,7 @@ question: Comment écrire au locataire ?
 question: Pourquoi un e-mail du locataire n'apparaît-il pas sur sa réservation ?
 question: Pourquoi un e-mail en échec ne peut-il plus être renvoyé ?
 paths: /mes-locations/*/reservations/*, /mes-locations/*/reservations/*/messages
-related: gerer-les-locations, locations-adresses, courrier-entrant, courrier-reponse, courrier-unite
+related: gerer-les-locations, locations-emails-en-attente, locations-adresses, courrier-entrant, courrier-reponse, courrier-unite
 ---
 
 L'onglet « Messages » se lit comme une conversation, du plus ancien au plus récent, et s'ouvre en bas : le

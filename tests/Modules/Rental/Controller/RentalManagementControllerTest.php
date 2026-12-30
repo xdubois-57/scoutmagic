@@ -2620,6 +2620,48 @@ class RentalManagementControllerTest extends TestCase
         $this->assertSame(1, substr_count($page, '<div class="rental-thread-failure">'));
     }
 
+    /**
+     * An e-mail the outgoing queue holds reads « En attente » with no
+     * « Renvoyer », and one it gave up on says why beside « Échec d'envoi »
+     * (issue #2188) — a crafted « Renvoyer » on the waiting one is refused.
+     */
+    public function testAPendingEmailWaitsWithoutRenvoyerAndAnAbandonedOneSaysWhy(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->createBooking();
+        $log = $this->withSentLog();
+        $pending = $this->logEmail($log, $booking, \Modules\Rental\Mail\SentEmail::STATUS_PENDING);
+        $abandoned = $this->logEmail(
+            $log,
+            $booking,
+            \Modules\Rental\Mail\SentEmail::STATUS_PENDING,
+            '[LOC-A2B3C4] Votre contrat'
+        );
+        $log->settlePendingAsFailed($abandoned, (string) $log->findById($abandoned)?->messageId, 'suppressed');
+
+        $page = (string) $this->filePage(BookingPage::MESSAGES, 'local-saint-georges', $booking->id)->getBody();
+
+        $this->assertSame(1, substr_count($page, 'data-thread-pending'));
+        $this->assertStringContainsString(\Modules\Rental\Mail\SentEmail::PENDING_LABEL, $page);
+        $this->assertSame(1, substr_count($page, '<div class="rental-thread-failure">'));
+        $this->assertStringContainsString('Adresse suspendue après des refus répétés', $page);
+        $this->assertSame(1, substr_count($page, 'name="sent_email_id"'), 'Renvoyer on the failed one only');
+        $this->assertStringContainsString('name="sent_email_id" value="' . $abandoned . '"', $page);
+
+        $this->post('/mes-locations/courrier/renvoyer', 'resendEmail', [
+            'asset_id' => (string) $this->assetId,
+            'booking_id' => (string) $booking->id,
+            'booking_page' => 'messages',
+            'sent_email_id' => (string) $pending,
+        ]);
+
+        $this->assertSame([], $this->resends);
+        $this->assertSame(
+            \Modules\Rental\Mail\SentEmail::PENDING_RESEND_REFUSAL,
+            \Core\Http\FlashMessage::get()['message'] ?? null
+        );
+    }
+
     /** Refused: the page still shows the words, so none come back at the next visit. */
     public function testARefusalToThePageIsNotKeptAndLeavesNoDraft(): void
     {

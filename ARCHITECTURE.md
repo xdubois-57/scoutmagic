@@ -3244,6 +3244,47 @@ on what the resend would do (a voided contract above) compose with it. The page 
 text, never the stored HTML, in its own dialog — so the sent half needs
 nothing of `inbound_mail` and is there without it.
 
+**An e-mail no provider took reads « En attente », never « Envoyé »**
+(issue #2188). `deliver()` now writes the row FIRST, as `sending`, and sends
+under its origin `rental.sent_email:<id>:<key>` (`Mail\DeferredSentEmailListener::
+originFor()`, a `Core\Mail\SendTracking`); a row that cannot be written
+does not hold the e-mail back, which then goes without an origin as before.
+When the outgoing queue keeps the message, the row becomes `pending`
+(`SentEmail::STATUS_PENDING`, « Pas encore parti : le site réessaie
+automatiquement. »): no « Renvoyer » while it waits, since the queue still
+holds it (`failed()` is false), and neither the renter's page nor the
+acknowledgement warning counts it as delivered or as lost. `rental`
+registers `Mail\DeferredSentEmailListener` per module in
+`public/scheduler-bootstrap.php` (§8.96ter), which settles that row: asked
+before the replay, it withdraws an e-mail whose row is gone — its booking
+was deleted meanwhile, the log cascading with it — or sent or resent since
+(`attemptIfBookingExists()`, a join rather than trust in the cascade); an
+origin outside its own prefix is let go, as the interface says. A
+`failed` row still lets its message go: that is the superadmin's
+« Relancer » on an abandoned one, as `mass_mail` lets its `error` go. **The
+origin names the attempt as well as the row** (`rental.sent_email:<id>:<key>`,
+the key a digest of that attempt's Message-ID, which `claimForRetry()`
+gives the row): « Renvoyer » reuses the row, and an older copy still in the
+queue then names no attempt of it — withdrawn, and it settles nothing. A
+`sending` (its « En attente » could not be written) or `failed` row is
+claimed back to `pending` before the replay (`claimForQueue()`, a
+conditional write), which « Renvoyer » refuses, so a click in between
+cannot double it; sent,
+the row becomes `sent` dated when it really left (`settlePendingAsSent()`);
+abandoned, it becomes `failed` with the abandonment's value in
+`undelivered_reason`, shown beside « Échec d'envoi » (a suspended address
+says so), and « Renvoyer » is offered — a resend clears the reason. The
+conditional write (`settlePendingAsFailed()`, pending → failed) is what
+makes the managers' notification `rental.email_not_sent` (in-app and push,
+e-mail off: it is about mail not leaving) go once per abandoned attempt — a
+resend that is abandoned in its turn tells them again — to the
+asset's reachable managers or the Staff d'U (`ManagerRecipientResolver`),
+naming the asset and the reference and linking to the booking's
+« Messages » — never the renter's address nor the e-mail's text. A
+notification that cannot go is journaled (`rental_email_not_sent_unannounced`)
+and never unsettles the row. Since the module shows the failure itself, the
+core's « E-mails jamais partis » alert does not count it.
+
 **A filed message is announced, and counted until read — by the unit**
 (#720, #1966 D7). `RentalMessageConsumer::onLinked()` tells the asset's
 managers (`Mail\NewMessageNotifier`, `rental.new_message`, through
@@ -5119,7 +5160,7 @@ D9 (§8.106) has `MailService::send()` keep a message in the deferred queue when
 
 **Several senders, each hearing its own** (issue #2188). The hook is registered per module (`TaskCapabilities::registerPerModule()`), and the drain resolves the one module whose id opens the origin — the part before the first dot, `mass_mail` in `mass_mail.delivery:42` — through `TaskContext::getOptionalFor()`. Another module is never asked about it, so a module that is disabled or cannot answer keeps only its own messages unsent until their deadline; an origin no enabled module claims is kept the same way, never sent blind. The single-provider `register()` refuses a hook that is registered per module, and the reverse.
 
-**What nobody shows raises an alert** (issue #2188). A message abandoned because its deadline passed or it could no longer be read back never left, and its sender was told « envoyé ». When no module took the abandonment — no origin, no listener, or one that threw — the drain sets `mail_deferred_messages.unseen`, and `Core\Alert\Check\UnsentMailCheck` (« E-mails jamais partis », mail-type notification like the other outbound alerts) triggers on one such message settled in the last day — 26 hours (`WINDOW_HOURS`), so the hour of jitter either side of the daily pass never lets one fall between two passes — re-arms when there are none, and shows a count and a link to `/config/courrier-sortant` — never a recipient or a subject. A relaunch (`revive()`) clears the flag. A suspended address, a refusal by the recipient's server, an unsubscribe and a withdrawal are somebody's answer rather than the site failing to send, and are never counted; nor is an abandonment its module showed (today a mailing's line: any module that registers the hook shows its own). Each pass that gives up on messages that never left also writes one `mail_deferred_never_sent` line (`warning`; `abandoned` and a count per reason, never an address or an origin), beside the `info` count of the pass.
+**What nobody shows raises an alert** (issue #2188). A message abandoned because its deadline passed or it could no longer be read back never left, and its sender was told « envoyé ». When no module took the abandonment — no origin, no listener, or one that threw — the drain sets `mail_deferred_messages.unseen`, and `Core\Alert\Check\UnsentMailCheck` (« E-mails jamais partis », mail-type notification like the other outbound alerts) triggers on one such message settled in the last day — 26 hours (`WINDOW_HOURS`), so the hour of jitter either side of the daily pass never lets one fall between two passes — re-arms when there are none, and shows a count and a link to `/config/courrier-sortant` — never a recipient or a subject. A relaunch (`revive()`) clears the flag. A suspended address, a refusal by the recipient's server, an unsubscribe and a withdrawal are somebody's answer rather than the site failing to send, and are never counted; nor is an abandonment its module showed (a mailing's line, a rental booking's e-mail: any module that registers the hook shows its own). Each pass that gives up on messages that never left also writes one `mail_deferred_never_sent` line (`warning`; `abandoned` and a count per reason, never an address or an origin), beside the `info` count of the pass.
 
 **On the mailing**, `mass_mail_deliveries.status` gains `deferred` (an ENUM widened in `schema.sql`, which the migration converges with a `MODIFY COLUMN`; `Repository\DeferredDeliveriesOnMysqlTest` pins it on the production engine). It is « En attente chez le fournisseur » on the tracking page, counted apart and never in `sent`, and it keeps the mailing at « Envoi en cours » (`DeliveryRepository::hasUnsettled()`). « Renvoyer » refuses it: the core still holds the message. Settled by the listener, it becomes `sent` — and only then do the contact's bounce receipt, `delivery_sent` and the notification follow (`Task\SentMessageFollowUp`, shared with the batch) — or `error` with the abandonment's label. The journal says it in the mailing's own category: `delivery_deferred` (`info`; `email_id`, `delivery_id`, `lane`) and `delivery_abandoned` (`warning`; `email_id`, `delivery_id`, `reason`); no address in either.
 
