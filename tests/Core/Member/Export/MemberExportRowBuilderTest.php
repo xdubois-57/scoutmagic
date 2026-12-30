@@ -281,9 +281,9 @@ class MemberExportRowBuilderTest extends TestCase
         // Alice paid another fee the year before.
         $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date) VALUES ('2024-2025', '2024-09-01', '2025-08-31')");
         $pastYearId = (int) $this->pdo->lastInsertId();
-        $memberId = (int) $this->pdo
-            ->query('SELECT member_id FROM member_years WHERE id = ' . $memberYearIds['Alice'])
-            ->fetchColumn();
+        $memberOfAlice = $this->pdo->prepare('SELECT member_id FROM member_years WHERE id = ?');
+        $memberOfAlice->execute([$memberYearIds['Alice']]);
+        $memberId = (int) $memberOfAlice->fetchColumn();
         $currentYearId = $this->scoutYearId;
         $this->scoutYearId = $pastYearId;
         $pastMemberYearId = $this->insertMemberYear($memberId, 'Alice', null, null, null);

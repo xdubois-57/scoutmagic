@@ -71,8 +71,9 @@
                 <div class="d-flex flex-wrap gap-2 ms-auto">
                     {# The id lets the script send « everything ticked » here.
                        Not on the widened search, where the ticked rows are
-                       not what « all results » exports. #}
-                    <a href="/admin/members/export?q={{ query|url_encode }}&amp;scope={{ scope }}" class="btn btn-sm btn-outline-primary"
+                       not what « all results » exports. `download`: the page
+                       stays, so no navigation bar may start for it. #}
+                    <a href="/admin/members/export?q={{ query|url_encode }}&amp;scope={{ scope }}" class="btn btn-sm btn-outline-primary" download
                        {% if not all_years %}id="member-export-all-link"{% endif %}>
                         <i class="bi bi-file-earmark-spreadsheet" aria-hidden="true"></i> Exporter les résultats
                     </a>

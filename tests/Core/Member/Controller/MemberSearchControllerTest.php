@@ -1347,9 +1347,14 @@ class MemberSearchControllerTest extends TestCase
 
         $all = $this->controller->index($this->get(['q' => '', 'scope' => 'all', 'annees' => '1']), [])->getBody();
         $this->assertStringContainsString('/admin/members/' . $inactive, $all);
-        // Never widened to every year without a text to look for.
-        $this->assertStringNotContainsString('ANCIENNE', $all);
-        $this->assertStringContainsString('id="member-export-all-link"', $all);
+        // Never widened to every year without a text to look for. The row
+        // shows the name as normalize_name writes it, and a widened search
+        // for it does find the person.
+        $this->assertStringNotContainsString('Ancienne', $all);
+        $widened = $this->controller->index($this->get(['q' => 'ancienne', 'annees' => '1']), [])->getBody();
+        $this->assertStringContainsString('Ancienne', $widened);
+        // `download`: the page stays, so no navigation bar may start.
+        $this->assertMatchesRegularExpression('/download\s+id="member-export-all-link"/', $all);
     }
 
     public function testTheWidenedSearchDoesNotOfferTheSelectionShortcut(): void
@@ -1367,7 +1372,8 @@ class MemberSearchControllerTest extends TestCase
         $this->seedMember(firstName: 'aline');
         $this->seedMember(firstName: 'bruno', active: false);
         $this->pdo->exec("INSERT INTO fee_categories (desk_code, label) VALUES ('F_F_COTISATION FAMILLE', 'Famille')");
-        $this->pdo->exec('UPDATE member_years SET fee_category_id = ' . (int) $this->pdo->lastInsertId());
+        $this->pdo->prepare('UPDATE member_years SET fee_category_id = ?')
+            ->execute([(int) $this->pdo->lastInsertId()]);
 
         $rows = $this->exportToRows(['q' => '']);
         $this->assertCount(2, $rows);

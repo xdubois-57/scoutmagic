@@ -362,7 +362,8 @@ class SectionRosterControllerTest extends TestCase
         $sectionId = $this->createSection('LOU01', $branchId, 'Ma section');
         $this->createMemberInSection($sectionId, 'Alice', 'identified');
         $this->pdo->exec("INSERT INTO fee_categories (desk_code, label) VALUES ('N_N_COTISATION NORMALE', 'Normale')");
-        $this->pdo->exec('UPDATE member_years SET fee_category_id = ' . (int) $this->pdo->lastInsertId());
+        $this->pdo->prepare('UPDATE member_years SET fee_category_id = ?')
+            ->execute([(int) $this->pdo->lastInsertId()]);
 
         $this->assertArrayNotHasKey('Tarif Desk', $this->exportedRows($sectionId)['Alice']);
 
