@@ -767,7 +767,242 @@ class DrainDeferredMailHandlerTest extends TestCase
         $this->assertSame([], $this->repository->waitingOrigins([]));
     }
 
+    // ── Every sender hears its own (issue #2188) ──────────────────────
+
+    /**
+     * Two modules listen: each message goes back to the module its origin
+     * names, and to no other. One module throwing, or being disabled,
+     * touches only its own messages.
+     */
+    public function testEachMessageGoesBackToTheModuleItsOriginNames(): void
+    {
+        $this->listener = $this->recordingListener();
+        $rental = $this->recordingListener();
+        $this->otherListeners = ['rental' => [$rental, true]];
+        $this->queue(MailLane::Bulk, nextAttemptAt: $this->minutesAgo(6), origin: 'mass_mail.delivery:7');
+        $this->queue(MailLane::Transactional, nextAttemptAt: $this->minutesAgo(5), origin: 'rental.sent_email:3');
+
+        $this->drain();
+
+        $this->assertSame(['mass_mail.delivery:7'], $this->listener->asked);
+        $this->assertSame(['sent mass_mail.delivery:7'], $this->listener->told);
+        $this->assertSame(['rental.sent_email:3'], $rental->asked);
+        $this->assertSame(['sent rental.sent_email:3'], $rental->told);
+    }
+
+    public function testAModuleInTroubleKeepsOnlyItsOwnMessages(): void
+    {
+        $this->listener = $this->recordingListener();
+        $failing = $this->recordingListener();
+        $failing->cannotAnswer = true;
+        $disabled = $this->recordingListener();
+        $this->otherListeners = ['rental' => [$failing, true], 'registration' => [$disabled, false]];
+        $failingId = $this->queue(MailLane::Transactional, nextAttemptAt: $this->minutesAgo(7), origin: 'rental.sent_email:3');
+        $disabledId = $this->queue(
+            MailLane::Transactional,
+            nextAttemptAt: $this->minutesAgo(6),
+            origin: 'registration.decision:5'
+        );
+        $this->queue(MailLane::Bulk, nextAttemptAt: $this->minutesAgo(5), origin: 'mass_mail.delivery:7');
+
+        $this->drain();
+
+        $this->assertSame(['sent mass_mail.delivery:7'], $this->listener->told, 'the healthy module is untouched');
+        $this->assertCount(1, $this->sent);
+        $this->assertSame([], $disabled->asked, 'a disabled module is never asked');
+        foreach ([$failingId, $disabledId] as $id) {
+            $statement = $this->pdo->prepare('SELECT status, attempts FROM mail_deferred_messages WHERE id = ?');
+            $statement->execute([$id]);
+            $this->assertSame(
+                ['status' => 'pending', 'attempts' => 0],
+                array_map(static fn ($v) => is_numeric($v) ? (int) $v : $v, (array) $statement->fetch(\PDO::FETCH_ASSOC)),
+                'kept unsent, without spending an attempt'
+            );
+        }
+    }
+
+    /** An origin with no module name before a dot is nobody's: kept, never sent blind. */
+    public function testAnOriginNamingNoModuleIsKeptUnsent(): void
+    {
+        $this->listener = $this->recordingListener();
+        $this->queue(MailLane::Transactional, nextAttemptAt: $this->minutesAgo(5), origin: 'nomodule');
+
+        $this->drain();
+
+        $this->assertCount(0, $this->sent);
+        $this->assertSame([], $this->listener->asked);
+    }
+
+    public function testTheSenderIsReadFromTheStartOfTheOrigin(): void
+    {
+        $this->assertSame('mass_mail', DrainDeferredMailHandler::senderOf('mass_mail.delivery:42'));
+        $this->assertSame('rental', DrainDeferredMailHandler::senderOf('rental.sent_email:3'));
+        $this->assertNull(DrainDeferredMailHandler::senderOf('nomodule'));
+        $this->assertNull(DrainDeferredMailHandler::senderOf('.delivery:1'));
+    }
+
+    // ── Never left, never seen (issue #2188) ──────────────────────────
+
+    /**
+     * A message that never left and that no module shows is marked for
+     * the « E-mails jamais partis » alert; the same message, taken by its
+     * sender's module, is not.
+     */
+    public function testAMessageThatNeverLeftIsMarkedOnlyWhenNoModuleShowsIt(): void
+    {
+        $this->listener = $this->recordingListener();
+        $nobodys = $this->queue(MailLane::Transactional, nextAttemptAt: $this->minutesAgo(5), expiresAt: $this->minutesAgo(1));
+        $shown = $this->queue(
+            MailLane::Bulk,
+            nextAttemptAt: $this->minutesAgo(5),
+            expiresAt: $this->minutesAgo(1),
+            origin: 'mass_mail.delivery:1'
+        );
+        $unreadable = $this->queue(MailLane::Transactional, nextAttemptAt: $this->minutesAgo(5));
+        $this->pdo->prepare('UPDATE mail_deferred_messages SET payload_encrypted = ? WHERE id = ?')
+            ->execute(['not a ciphertext', $unreadable]);
+
+        $this->drain();
+
+        $this->assertSame(1, $this->unseen($nobodys), 'deadline passed, nobody shows it');
+        $this->assertSame(0, $this->unseen($shown), 'its mailing shows the failure');
+        $this->assertSame(1, $this->unseen($unreadable), 'could not be read back');
+    }
+
+    /** A listener that throws on the abandonment shows nothing: the alert counts it. */
+    public function testAModuleThatCannotHearTheAbandonmentLeavesItToTheAlert(): void
+    {
+        $broken = new class implements DeferredMailOutcomeListener {
+            public function deferredMailWithdrawn(string $origin, TaskContext $context): ?DeferredMailAbandonment
+            {
+                return null;
+            }
+
+            public function deferredMailSent(string $origin, TaskContext $context): void
+            {
+            }
+
+            public function deferredMailAbandoned(
+                string $origin,
+                DeferredMailAbandonment $reason,
+                TaskContext $context
+            ): void {
+                throw new \RuntimeException('listener down');
+            }
+        };
+        $this->otherListeners = ['rental' => [$broken, true]];
+        $id = $this->queue(
+            MailLane::Transactional,
+            nextAttemptAt: $this->minutesAgo(5),
+            expiresAt: $this->minutesAgo(1),
+            origin: 'rental.sent_email:3'
+        );
+
+        $this->drain();
+
+        $this->assertSame(1, $this->unseen($id));
+    }
+
+    /**
+     * Somebody's answer is not the site failing to send: a suspended
+     * address, a refusal by the recipient's server and a withdrawal stay
+     * out of the alert, whoever sent them.
+     */
+    public function testAnAnswerIsNotCountedAsAMessageThatNeverLeft(): void
+    {
+        $this->listener = $this->recordingListener();
+        $this->listener->withdraws = ['mass_mail.delivery:1' => DeferredMailAbandonment::Withdrawn];
+        $withdrawn = $this->queue(MailLane::Bulk, nextAttemptAt: $this->minutesAgo(5), origin: 'mass_mail.delivery:1');
+        $this->drain();
+
+        $this->refuse = ['parent@exemple.test'];
+        $this->refusalReason = 'SMTP Error: 550 5.1.1 Recipient address rejected';
+        $refused = $this->queue(MailLane::Transactional, nextAttemptAt: $this->minutesAgo(5));
+        $this->drain();
+
+        $this->refuse = [];
+        $this->suppress = ['parent@exemple.test'];
+        $suppressed = $this->queue(MailLane::Transactional, nextAttemptAt: $this->minutesAgo(5), vouchesForRecipient: true);
+        $this->drain();
+
+        foreach (['withdrawn' => $withdrawn, 'refused' => $refused, 'suppressed' => $suppressed] as $why => $id) {
+            $this->assertSame(1, $this->abandoned($id), $why . ' is abandoned');
+            $this->assertSame(0, $this->unseen($id), $why . ' is not counted');
+        }
+        $this->assertSame([], $this->journalContexts('mail_deferred_never_sent'));
+    }
+
+    /**
+     * One warning per pass that gave up on messages that never left, with
+     * the count and the reasons — never an address, a subject or an origin.
+     */
+    public function testThePassWarnsOfTheMessagesThatNeverLeft(): void
+    {
+        $this->queue(MailLane::Transactional, nextAttemptAt: $this->minutesAgo(5), expiresAt: $this->minutesAgo(1));
+        $this->queue(
+            MailLane::Transactional,
+            nextAttemptAt: $this->minutesAgo(5),
+            expiresAt: $this->minutesAgo(1),
+            origin: 'mass_mail.delivery:4'
+        );
+        $unreadable = $this->queue(MailLane::Transactional, nextAttemptAt: $this->minutesAgo(5));
+        $this->pdo->prepare('UPDATE mail_deferred_messages SET payload_encrypted = ? WHERE id = ?')
+            ->execute(['not a ciphertext', $unreadable]);
+
+        $this->drain();
+
+        $statement = $this->pdo->prepare('SELECT level, context FROM event_log WHERE event_type = ?');
+        $statement->execute(['mail_deferred_never_sent']);
+        $rows = $statement->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $rows);
+        $this->assertSame('warning', $rows[0]['level']);
+        $this->assertSame(
+            ['abandoned' => 3, 'reasons' => ['expired' => 2, 'unreadable' => 1]],
+            json_decode((string) $rows[0]['context'], true)
+        );
+        foreach (['parent@exemple.test', 'Reçu de paiement', 'mass_mail.delivery'] as $secret) {
+            $this->assertStringNotContainsString($secret, (string) $rows[0]['context']);
+        }
+    }
+
+    /** A relaunch puts the message back in the queue, and out of the alert. */
+    public function testARelaunchClearsTheMark(): void
+    {
+        $id = $this->queue(MailLane::Transactional, nextAttemptAt: $this->minutesAgo(5), expiresAt: $this->minutesAgo(1));
+        $this->drain();
+        $this->assertSame(1, $this->unseen($id));
+
+        $this->repository->revive($id, date('Y-m-d H:i:s', time() + 300), date('Y-m-d H:i:s', time() + 86400));
+
+        $this->assertSame(0, $this->unseen($id));
+    }
+
     // ── helpers ───────────────────────────────────────────────────────
+
+    private function unseen(int $id): int
+    {
+        $statement = $this->pdo->prepare('SELECT unseen FROM mail_deferred_messages WHERE id = ?');
+        $statement->execute([$id]);
+
+        return (int) $statement->fetchColumn();
+    }
+
+    private function abandoned(int $id): int
+    {
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM mail_deferred_messages WHERE id = ? AND status = ?');
+        $statement->execute([$id, 'abandoned']);
+
+        return (int) $statement->fetchColumn();
+    }
+
+    /** @return list<string> */
+    private function journalContexts(string $eventType): array
+    {
+        $statement = $this->pdo->prepare('SELECT context FROM event_log WHERE event_type = ?');
+        $statement->execute([$eventType]);
+
+        return array_map('strval', $statement->fetchAll(\PDO::FETCH_COLUMN));
+    }
 
     private function drain(): void
     {
@@ -784,17 +1019,44 @@ class DrainDeferredMailHandlerTest extends TestCase
 
     private bool $listenerModuleEnabled = true;
 
+    /**
+     * Other senders' listeners, by module (issue #2188), with whether that
+     * module is enabled.
+     *
+     * @var array<string, array{0: DeferredMailOutcomeListener, 1: bool}>
+     */
+    private array $otherListeners = [];
+
     private function context(): TaskContext
     {
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
 
         $capabilities = null;
-        if ($this->listener !== null) {
+        if ($this->listener !== null || $this->otherListeners !== []) {
+            $enabled = $this->listener !== null && $this->listenerModuleEnabled ? ['mass_mail'] : [];
+            foreach ($this->otherListeners as $moduleId => [, $on]) {
+                if ($on) {
+                    $enabled[] = $moduleId;
+                }
+            }
             $modules = $this->createStub(\Core\Module\ModuleManager::class);
-            $modules->method('getEnabledModuleIds')->willReturn($this->listenerModuleEnabled ? ['mass_mail'] : []);
+            $modules->method('getEnabledModuleIds')->willReturn($enabled);
             $capabilities = new TaskCapabilities($modules);
             $listener = $this->listener;
-            $capabilities->register(DeferredMailOutcomeListener::class, 'mass_mail', static fn (): object => $listener);
+            if ($listener !== null) {
+                $capabilities->registerPerModule(
+                    DeferredMailOutcomeListener::class,
+                    'mass_mail',
+                    static fn (): object => $listener
+                );
+            }
+            foreach ($this->otherListeners as $moduleId => [$other]) {
+                $capabilities->registerPerModule(
+                    DeferredMailOutcomeListener::class,
+                    $moduleId,
+                    static fn (): object => $other
+                );
+            }
         }
 
         return new TaskContext(

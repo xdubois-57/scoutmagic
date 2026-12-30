@@ -6,6 +6,7 @@ namespace Tests\Core\Alert\Check;
 
 use Core\Alert\Check\AuthenticationLaneCheck;
 use Core\Alert\Check\DeferredMailBacklogCheck;
+use Core\Alert\Check\UnsentMailCheck;
 use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\Mail\MailPurpose;
@@ -260,7 +261,109 @@ class OutboundMailChecksTest extends TestCase
         $this->assertFalse($reading->underRearm);
     }
 
+    // ── E-mails jamais partis (issue #2188) ───────────────────────────
+
+    public function testOneMessageThatNeverLeftUnseenTriggers(): void
+    {
+        $this->abandonUnseen('2026-09-15 09:00:00');
+
+        $reading = $this->unsentCheck('2026-09-15 10:00:00')->read();
+
+        $this->assertTrue($reading->overTrigger);
+        $this->assertFalse($reading->underRearm);
+        $this->assertSame('1 depuis la veille', $reading->value);
+        $this->assertSame('Un e-mail du site n\'est jamais parti.', $reading->title);
+        $this->assertSame('/config/courrier-sortant', $reading->actionUrl);
+    }
+
+    /** A count and a link: never a recipient, never a subject. */
+    public function testTheAlertNamesNeitherRecipientNorSubject(): void
+    {
+        $this->abandonUnseen('2026-09-15 09:00:00');
+        $this->abandonUnseen('2026-09-15 09:30:00');
+
+        $reading = $this->unsentCheck('2026-09-15 10:00:00')->read();
+
+        $this->assertSame('2 e-mails du site ne sont jamais partis.', $reading->title);
+        foreach ([$reading->value, $reading->title, $reading->why] as $text) {
+            $this->assertStringNotContainsString('parent@exemple.test', $text);
+            $this->assertStringNotContainsString('Sujet', $text);
+        }
+    }
+
+    /**
+     * Only the unseen ones count: an abandonment its module shows, a
+     * suspended address or a withdrawal never marks the row.
+     */
+    public function testAnAbandonmentSomebodyShowsIsNotCounted(): void
+    {
+        [$id] = $this->queue(1);
+        $this->deferred->abandon($id, 1, 'délai de vie dépassé', '2026-09-15 09:00:00');
+
+        $reading = $this->unsentCheck('2026-09-15 10:00:00')->read();
+
+        $this->assertFalse($reading->overTrigger);
+        $this->assertTrue($reading->underRearm);
+    }
+
+    /** About a day only: a day without a new one re-arms the alert on its own. */
+    public function testItReArmsOnceADayPassesWithoutANewOne(): void
+    {
+        $this->abandonUnseen('2026-09-14 07:00:00');
+
+        $reading = $this->unsentCheck('2026-09-15 10:00:00')->read();
+
+        $this->assertFalse($reading->overTrigger);
+        $this->assertTrue($reading->underRearm);
+        $this->assertSame('0 depuis la veille', $reading->value);
+    }
+
+    /**
+     * Two daily passes can stand 25 hours apart (04:00 plus up to an hour
+     * of jitter): a message abandoned right after the first is still
+     * counted by the second.
+     */
+    public function testAMessageAbandonedJustAfterOnePassIsCountedByTheNext(): void
+    {
+        $this->abandonUnseen('2026-09-14 04:01:00');
+
+        $this->assertTrue($this->unsentCheck('2026-09-15 04:59:00')->read()->overTrigger);
+    }
+
+    /** A relaunched message is back in the queue, and out of the count. */
+    public function testARelaunchedMessageIsNotCounted(): void
+    {
+        $id = $this->abandonUnseen('2026-09-15 09:00:00');
+        $this->deferred->revive($id, '2026-09-15 09:05:00', '2026-09-16 09:00:00');
+
+        $this->assertFalse($this->unsentCheck('2026-09-15 10:00:00')->read()->overTrigger);
+    }
+
+    public function testTheUnsentCheckStaysInconclusiveWhenTheQueueCannotBeRead(): void
+    {
+        $this->pdo->exec('DROP TABLE mail_deferred_messages');
+
+        $reading = $this->unsentCheck('2026-09-15 10:00:00')->read();
+
+        $this->assertFalse($reading->overTrigger);
+        $this->assertFalse($reading->underRearm);
+    }
+
     // ── helpers ───────────────────────────────────────────────────────
+
+    private function unsentCheck(string $now): UnsentMailCheck
+    {
+        return new UnsentMailCheck($this->deferred, static fn (): \DateTimeImmutable => new \DateTimeImmutable($now));
+    }
+
+    private function abandonUnseen(string $at): int
+    {
+        [$id] = $this->queue(1);
+        $this->deferred->abandon($id, 1, 'délai de vie dépassé', $at);
+        $this->deferred->markUnseen($id);
+
+        return $id;
+    }
 
     private function laneCheck(): AuthenticationLaneCheck
     {

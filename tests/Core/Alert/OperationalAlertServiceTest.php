@@ -240,6 +240,7 @@ class OperationalAlertServiceTest extends TestCase
         foreach ([
             \Core\Alert\Check\AuthenticationLaneCheck::KEY,
             \Core\Alert\Check\DeferredMailBacklogCheck::KEY,
+            \Core\Alert\Check\UnsentMailCheck::KEY,
         ] as $key) {
             $types = [];
             $service = new OperationalAlertService($this->repository, $this->notificationsRecording($types));

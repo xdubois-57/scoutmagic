@@ -1044,7 +1044,8 @@ class DatabaseTestHelper
             expires_at TEXT NOT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             settled_at TEXT,
-            origin TEXT
+            origin TEXT,
+            unseen INTEGER NOT NULL DEFAULT 0
         )');
 
         // The return round trip (roadmap IT-03). UNIQUE on the blind

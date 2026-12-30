@@ -2305,6 +2305,12 @@ CREATE TABLE IF NOT EXISTS mail_deferred_messages (
     -- every sender that does not ask. Plain text on purpose, and never
     -- personal data: SendTracking accepts [a-z0-9_.:-] only.
     origin VARCHAR(64) NULL,
+    -- 1 when the message was abandoned without ever leaving (its deadline
+    -- passed, or it could not be read back) and no module shows that
+    -- failure to the person who sent it (issue #2188): what the « E-mails
+    -- jamais partis » alert counts (Core\Alert\Check\UnsentMailCheck).
+    -- Cleared by a relaunch, which puts the message back in the queue.
+    unseen TINYINT(1) NOT NULL DEFAULT 0,
     INDEX idx_mail_deferred_due (status, next_attempt_at),
     INDEX idx_mail_deferred_lane (lane, status),
     INDEX idx_mail_deferred_settled (status, settled_at)

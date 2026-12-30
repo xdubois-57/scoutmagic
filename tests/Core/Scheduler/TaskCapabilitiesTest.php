@@ -178,4 +178,73 @@ class TaskCapabilitiesTest extends TestCase
         $this->assertTrue($capabilities->isModuleEnabled('some_module'));
         $this->assertFalse($capabilities->isModuleEnabled('other_module'));
     }
+
+    // ── one answer per module (issue #2188) ───────────────────────────
+
+    public function testEachModuleAnswersAPerModuleHookForItself(): void
+    {
+        $capabilities = $this->capabilities(['mass_mail', 'rental']);
+        $mailing = new FakeCapability();
+        $rental = new FakeCapability();
+        $capabilities->registerPerModule(FakeCapabilityInterface::class, 'mass_mail', static fn (): object => $mailing);
+        $capabilities->registerPerModule(FakeCapabilityInterface::class, 'rental', static fn (): object => $rental);
+
+        $this->assertSame($mailing, $capabilities->resolveForModule(FakeCapabilityInterface::class, 'mass_mail'));
+        $this->assertSame($rental, $capabilities->resolveForModule(FakeCapabilityInterface::class, 'rental'));
+        $this->assertNull($capabilities->resolveForModule(FakeCapabilityInterface::class, 'registration'));
+    }
+
+    public function testADisabledModuleAnswersNothingAndIsNeverBuilt(): void
+    {
+        $capabilities = $this->capabilities(['mass_mail']);
+        $built = false;
+        $capabilities->registerPerModule(
+            FakeCapabilityInterface::class,
+            'rental',
+            static function () use (&$built): object {
+                $built = true;
+
+                return new FakeCapability();
+            }
+        );
+
+        $this->assertNull($capabilities->resolveForModule(FakeCapabilityInterface::class, 'rental'));
+        $this->assertFalse($built);
+    }
+
+    public function testAModuleRegisteringTwiceForTheSameHookIsRefusedLoudly(): void
+    {
+        $capabilities = $this->capabilities(['rental']);
+        $capabilities->registerPerModule(FakeCapabilityInterface::class, 'rental', static fn (): object => new FakeCapability());
+
+        $this->expectException(\LogicException::class);
+        $capabilities->registerPerModule(FakeCapabilityInterface::class, 'rental', static fn (): object => new FakeCapability());
+    }
+
+    /** A hook is either single-provider or per module: mixing the two would leave one of them unheard. */
+    public function testAHookIsNeverBothSingleAndPerModule(): void
+    {
+        $capabilities = $this->capabilities(['rental']);
+        $capabilities->registerPerModule(FakeCapabilityInterface::class, 'rental', static fn (): object => new FakeCapability());
+
+        try {
+            $capabilities->register(FakeCapabilityInterface::class, 'mass_mail', static fn (): object => new FakeCapability());
+            $this->fail('a single provider over a per-module hook must be refused');
+        } catch (\LogicException) {
+        }
+
+        $other = $this->capabilities(['rental']);
+        $other->register(FakeCapabilityInterface::class, 'mass_mail', static fn (): object => new FakeCapability());
+        $this->expectException(\LogicException::class);
+        $other->registerPerModule(FakeCapabilityInterface::class, 'rental', static fn (): object => new FakeCapability());
+    }
+
+    public function testAPerModuleFactoryReturningTheWrongTypeIsRefusedLoudly(): void
+    {
+        $capabilities = $this->capabilities(['rental']);
+        $capabilities->registerPerModule(FakeCapabilityInterface::class, 'rental', static fn (): object => new \stdClass());
+
+        $this->expectException(\LogicException::class);
+        $capabilities->resolveForModule(FakeCapabilityInterface::class, 'rental');
+    }
 }

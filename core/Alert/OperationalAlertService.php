@@ -46,7 +46,7 @@ final class OperationalAlertService
     /**
      * Keys whose notification uses {@see TYPE_MAIL}.
      *
-     * All three are alerts ABOUT outbound mail, so all three must reach
+     * All four are alerts ABOUT outbound mail, so all four must reach
      * their reader by some other road. The authentication one is the
      * sharpest case: it fires precisely when nothing can carry a sign-in
      * link, so an e-mail about it is the one message guaranteed not to
@@ -56,6 +56,7 @@ final class OperationalAlertService
         Check\MailDeliveryCheck::KEY,
         Check\AuthenticationLaneCheck::KEY,
         Check\DeferredMailBacklogCheck::KEY,
+        Check\UnsentMailCheck::KEY,
     ];
 
     public function __construct(

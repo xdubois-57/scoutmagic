@@ -20,18 +20,23 @@ use Core\Scheduler\TaskContext;
  * (`Core\Mail\SendTracking::$origin`); the queue stores that reference
  * beside the message; `Core\Mail\Transport\Task\DrainDeferredMailHandler`,
  * the one place a deferred message is ever settled, hands it back here.
- * `mass_mail` is the one implementation, which is how a mailing's tracking
- * stops reading « Envoyé » for a message that only waited, and how an
+ * `mass_mail` implements it, which is how a mailing's tracking stops
+ * reading « Envoyé » for a message that only waited, and how an
  * abandonment a day later lands on the recipient's line.
  *
- * Resolved on the scheduled path, through `TaskContext::getOptional()`
- * (`Core\Scheduler\TaskCapabilities`), under the providing module's live
- * enabled state — so the context is handed in and the implementation
- * builds what it needs from it, as a task handler does.
+ * **Several modules, each for its own** (issue #2188). A module registers
+ * its implementation with `Core\Scheduler\TaskCapabilities::registerPerModule()`,
+ * and the drain hands each message to the module whose id opens its
+ * origin — `mass_mail` for `mass_mail.delivery:42` — through
+ * `TaskContext::getOptionalFor()`, under that module's live enabled state.
+ * No other module ever sees it, and a module that is disabled or throws
+ * keeps only its own messages waiting. The context is handed in and the
+ * implementation builds what it needs from it, as a task handler does.
  *
- * **The origin is opaque here and every origin is offered.** An
- * implementation answers for the references it wrote and ignores every
- * other one silently.
+ * **An abandonment the module hears is one it shows.** The drain counts a
+ * message that never left (deadline passed, unreadable) for the
+ * « E-mails jamais partis » alert only when no module took it — so an
+ * implementation must put the failure in front of the person who sent it.
  *
  * **One question before, two reports after.** `deferredMailWithdrawn()`
  * is asked right before the replay, and is the one method that decides
