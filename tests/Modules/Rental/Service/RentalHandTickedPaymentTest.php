@@ -404,6 +404,26 @@ class RentalHandTickedPaymentTest extends TestCase
         $this->assertSame(3200, $instructions['announced_overpaid_cents']);
     }
 
+    /**
+     * Cash ticked by hand never banked: a booking abandoned after it owes
+     * back what came in by transfer, never the tick (#2216, review).
+     */
+    public function testAnAbandonedBookingNeverOwesBackMoneyTickedByHand(): void
+    {
+        [$booking, $communication] = $this->contractedBooking();
+        $this->tick($booking, BookingMilestones::DEPOSIT_RECEIVED);
+        $this->bookingRepository->setStatus($booking->id, BookingStatus::CANCELLED, new \DateTimeImmutable());
+
+        $instructions = $this->instructions($booking);
+        $this->assertSame(0, $instructions['amount_cents']);
+        $this->assertSame(0, $instructions['overpaid_cents']);
+        $this->assertSame(0, $instructions['announced_overpaid_cents']);
+
+        $this->pay($communication, 100.00);
+        $instructions = $this->instructions($booking);
+        $this->assertSame(10000, $instructions['overpaid_cents'], 'what came in by transfer is owed back');
+    }
+
     private function storedAmount(RentalBooking $booking, string $key): ?int
     {
         $stmt = $this->pdo->prepare(

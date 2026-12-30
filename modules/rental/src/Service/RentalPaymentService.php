@@ -1915,11 +1915,15 @@ class RentalPaymentService
         if ($booking->status->isAbandoned()) {
             // Nothing is owed on an abandoned booking, whatever Finance
             // still reads (#1966, D12 a): never an amount, never a QR, and
-            // everything that came in and has not gone back is owed back.
+            // everything that came in by transfer and has not gone back is
+            // owed back — never money ticked by hand (#2216).
             $amountCents = 0;
             $stage = null;
             $dueDate = null;
-            $overpaidCents = max($overpaidCents, $receivedCents - (int) ($status['refunded_cents'] ?? 0));
+            $overpaidCents = max(
+                $overpaidCents,
+                (int) ($status['finance_received_cents'] ?? $receivedCents) - (int) ($status['refunded_cents'] ?? 0)
+            );
         } elseif (is_int($depositCents) && !$status['deposit_received'] && $depositCents - $receivedCents > 0) {
             $amountCents = min($depositCents - $receivedCents, $remainingCents);
             $stage = 'deposit';

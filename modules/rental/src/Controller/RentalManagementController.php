@@ -1316,9 +1316,6 @@ class RentalManagementController extends AbstractController
                 $payment,
                 $now
             );
-            // What a payment step still lacked, kept with its tick (#2216).
-            $amountCents = $done ? HandTickedPayments::amountWhenTicked($key, $payment) : null;
-
             foreach (BookingJourney::of($milestones, $booking->status)->phases() as $phase) {
                 foreach ($phase->milestones as $milestone) {
                     if ($milestone->key !== $key) {
@@ -1334,7 +1331,13 @@ class RentalManagementController extends AbstractController
                     $marks = $this->milestoneMarkService;
                     $this->operationsService->atomicallyOnAsset(
                         $asset->id,
-                        function () use ($marks, $booking, $asset, $key, $milestone, $done, $now, $amountCents): void {
+                        function () use ($marks, $booking, $asset, $key, $milestone, $done, $now): void {
+                            // What a payment step still lacked, kept with
+                            // its tick (#2216) — read under the lock, so two
+                            // ticks at once never both count the same money.
+                            $amountCents = $done
+                                ? HandTickedPayments::amountWhenTicked($key, $this->paymentStatus($booking, $asset))
+                                : null;
                             $marks->set(
                                 $booking,
                                 $key,
