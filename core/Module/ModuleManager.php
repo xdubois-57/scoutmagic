@@ -81,7 +81,11 @@ class ModuleManager implements \Core\Privacy\ModulePrivacySource
         // pattern as $helpRegistry above; null (tests, callers that
         // predate the registry) simply registers no module e-mails, and
         // every module goes on sending exactly as it did.
-        private ?EmailTemplateRegistry $emailTemplateRegistry = null
+        private ?EmailTemplateRegistry $emailTemplateRegistry = null,
+        // The pages offered to search engines (Core\Seo\SeoRegistry,
+        // #2191) — same optional-trailing-parameter pattern; null (tests,
+        // callers that predate the sitemap) registers no module page.
+        private ?\Core\Seo\SeoRegistry $seoRegistry = null
     ) {
     }
 
@@ -981,6 +985,11 @@ class ModuleManager implements \Core\Privacy\ModulePrivacySource
         // Register offline-cacheable pages (Core\Offline\OfflineWhitelist)
         if (!empty($manifest->offline)) {
             $this->offlineWhitelist->registerModuleEntries($manifest->id, $manifest->offline);
+        }
+
+        // Register the pages offered to search engines (Core\Seo\SeoRegistry)
+        if ($manifest->seo !== []) {
+            $this->seoRegistry?->registerModuleEntries($manifest->id, $manifest->seo);
         }
 
         // Register help topics (Core\Help\HelpRegistry, ARCHITECTURE.md

@@ -2,12 +2,17 @@
   "id": "registration",
   "name": "Inscriptions",
   "description": "Inscriptions, réinscriptions, passages de branche et départs.",
-  "version": "6.28.0",
+  "version": "6.29.0",
   "privacy": {
     "declarations": "Modules\\Registration\\Privacy\\RegistrationProcessingDeclarations",
     "data_provider": "Modules\\Registration\\Privacy\\RegistrationPersonalDataProvider"
   },
   "enabled_by_default": false,
+  "seo": [
+    {
+      "path": "/inscriptions"
+    }
+  ],
   "routes": [
     {
       "path": "/inscriptions",

@@ -50,6 +50,9 @@ final class SessionlessRequest
         '#^/locations/suivi/[^/]+/[^/]+/calendrier\.ics$#',
         // Core\Http\Controller\RobotsController — read by search engines.
         '#^/robots\.txt$#',
+        // Core\Http\Controller\SitemapController — read by search engines,
+        // and the same document whoever asks (#2191).
+        '#^/sitemap\.xml$#',
     ];
 
     /**

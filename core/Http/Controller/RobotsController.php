@@ -8,9 +8,12 @@ declare(strict_types=1);
 
 namespace Core\Http\Controller;
 
+use Core\Config\SettingService;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Security\Firewall\CheckPage;
+use Core\Seo\SitemapService;
+use Twig\Environment;
 
 /**
  * GET /robots.txt — what search engines are asked to leave alone (#2108).
@@ -26,8 +29,13 @@ use Core\Security\Firewall\CheckPage;
  * **A public page that says `noindex` needs none either**, and must not get
  * one: an engine that may not read the page never sees the `noindex`.
  *
+ * **It names the sitemap** (#2191, decision D7), at the address built
+ * from `base_url` — never from the request — and only when there is one:
+ * without `base_url` there is no sitemap to name.
+ *
  * A `robots.txt` the unit puts in the document root is served by the web
- * server instead of this.
+ * server instead of this, and is never touched: the administrator's help
+ * says which line to add to it.
  */
 final class RobotsController extends AbstractController
 {
@@ -40,12 +48,22 @@ final class RobotsController extends AbstractController
         CheckPage::PATH,
     ];
 
+    public function __construct(Environment $twig, private readonly ?SettingService $settings = null)
+    {
+        parent::__construct($twig);
+    }
+
     /** @param array<string, string> $params */
     public function index(Request $request, array $params): Response
     {
         $lines = ['User-agent: *'];
         foreach (self::CLOSED as $prefix) {
             $lines[] = 'Disallow: ' . $prefix;
+        }
+        $origin = SitemapService::origin((string) ($this->settings?->get('base_url') ?? ''));
+        if ($origin !== null) {
+            $lines[] = '';
+            $lines[] = 'Sitemap: ' . $origin . '/sitemap.xml';
         }
 
         return (new Response(implode("\n", $lines) . "\n"))

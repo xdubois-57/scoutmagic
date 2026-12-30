@@ -338,6 +338,34 @@ class ModuleManagerTest extends TestCase
         $this->assertNotContains('/test-module', $paths);
     }
 
+    /** #2191: an enabled module offers its pages to search engines, a disabled one nothing. */
+    public function testOnlyAnEnabledModuleRegistersItsSeoEntries(): void
+    {
+        $registry = new \Core\Seo\SeoRegistry();
+        $manager = new ModuleManager(
+            $this->fixturesDir,
+            $this->settingService,
+            $this->cookieConsentService,
+            $this->menuBuilder,
+            $this->registryRepo,
+            new JournalService(new JournalRepository($this->pdo)),
+            $this->router,
+            null,
+            $this->offlineWhitelist,
+            seoRegistry: $registry
+        );
+
+        $manager->loadEnabledModules();
+        $this->assertNotContains('/test-module', array_column($registry->entries(), 'path'));
+
+        $this->registryRepo->upsert('valid_module', true, '1.0.0', null);
+        $manager->loadEnabledModules();
+        $this->assertContains(
+            ['module' => 'valid_module', 'path' => '/test-module', 'provider' => null, 'prefix' => null],
+            $registry->entries()
+        );
+    }
+
     public function testLoadEnabledModulesRegistersMenuPages(): void
     {
         $this->registryRepo->upsert('valid_module', true, '1.0.0', null);
