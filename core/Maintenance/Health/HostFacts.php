@@ -63,6 +63,18 @@ final class HostFacts
         public readonly ?bool $siteGhostscript = null,
         /** The web PHP can give up on a command after a time limit (ShellExecutor::isBounded()). */
         public readonly bool $webCommandsBounded = true,
+        /**
+         * The site's origin from `base_url` as /sitemap.xml and the
+         * canonical addresses use it (Core\Seo\SitemapService::origin()),
+         * null while it is missing or unusable (#2191).
+         */
+        public readonly ?string $siteOrigin = null,
+        /**
+         * The unit's own robots.txt in the document root, which the web
+         * server serves instead of the generated one — its text, or null
+         * when there is none (#2191).
+         */
+        public readonly ?string $customRobotsTxt = null,
     ) {
     }
 }

@@ -7,7 +7,7 @@ role_min: superadmin
 question: Comment savoir si la tâche cron du site tourne ?
 question: Que demander à mon hébergeur quand une fonction ne marche pas ?
 paths: /config/maintenance
-related: securite-hebergement, pare-feu, mises-a-jour, actions-planifiees, installation-serveur
+related: securite-hebergement, pare-feu, mises-a-jour, actions-planifiees, installation-serveur, referencement
 ---
 
 Première des sept pages de maintenance (onglets en haut).

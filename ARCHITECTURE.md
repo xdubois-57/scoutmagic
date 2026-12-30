@@ -8106,6 +8106,8 @@ A superadmin points an old address of this site at one of its pages: **Configura
 
 **And describes itself to the engine** (lot D). A `SeoPage` may carry a schema.org object (`structuredData`, its addresses as paths); `Core\Seo\StructuredData` adds `@context`, makes `url`, `logo`, `image` and `@id` absolute from `base_url`, leaves out every empty field, and escapes the JSON for the `<script type="application/ld+json">` that `base.html.twig` prints with the request's nonce. The home page is an `Organization` — the unit's name, its address, `/pwa/icon-512.png` only when the unit uploaded a logo, and `contact_email`, already on the Contact page; never a postal address, which no public page shows. An article is an `Article` — `headline`, `datePublished`, `dateModified`, and its cover as `image` when it has one. No event, no rental asset: out of the chantier's scope.
 
+**What the administrator sees** (lot E). Configuration > Maintenance's Santé page has a « Référencement » line (`HostHealth::searchEngines()`): orange without a usable `base_url` — no sitemap, no canonical, no structured data — and orange when a `robots.txt` the unit put in the document root (looked for where `installerLeftovers()` looks: `$publicDir`, then its parent) names no `Sitemap:`, with the exact line to add. The help topic `docs/help/referencement.md` says how to check the sitemap, submit it to Google Search Console and Bing Webmaster Tools, why an article is or is not offered, and what a sitemap does not guarantee.
+
 ## 9. Installation / bootstrap
 
 ### 9.1 First install: bootstrap.php
