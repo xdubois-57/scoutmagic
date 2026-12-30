@@ -856,6 +856,19 @@ class RentalRequestControllerTest extends TestCase
         $body = $this->validBody(['creation_token' => \Core\Creation\CreationToken::draw()]);
         $this->submit($body);
         $this->correctTheRenterAddress('corrigee@example.be');
+        // The replacement link sent to the corrected address did not leave.
+        (new \Modules\Rental\Repository\RentalSentEmailRepository($this->pdo, $this->encryption))->record(
+            (int) $this->pdo->query('SELECT id FROM rental_bookings')->fetchColumn(),
+            \Modules\Rental\Mail\SentEmail::KIND_TRACKING_LINK,
+            'corrigee@example.be',
+            'Votre lien de suivi',
+            'Corps',
+            '',
+            [],
+            '<l1@unite.test>',
+            \Modules\Rental\Mail\SentEmail::STATUS_FAILED,
+            new \DateTimeImmutable()
+        );
 
         $this->submit($body);
 

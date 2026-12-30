@@ -543,8 +543,9 @@ class RentalBookingService implements OccupancyProvider
     }
 
     /**
-     * A booking's tracking token, for putting into an email to the renter
-     * and nowhere else.
+     * A booking's tracking token, for the renter and nobody else: in an
+     * e-mail to them, or in the redirect that answers their own signed-in
+     * request (RentalRequestController::answerRequest()).
      *
      * Null when there is none to read. The caller decides what that means:
      * a decision email skips its link rather than failing the decision —
