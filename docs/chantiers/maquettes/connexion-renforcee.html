@@ -1,6 +1,14 @@
 <title>Connexion renforcée</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="../../../public/assets/vendor/bootstrap/css/bootstrap.min.css">
+<style>/*BOOTSTRAP*/:root{--mk-new:#1f8a4c;--mk-new-bg:#e6f5ec;--mk-old-bg:#eef0f4;--mk-old-fg:#4a5160}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--mk-new:#5fd08e;--mk-new-bg:#13301f;--mk-old-bg:#22262e;--mk-old-fg:#b5bcc8}}
+:root[data-theme="dark"]{--mk-new:#5fd08e;--mk-new-bg:#13301f;--mk-old-bg:#22262e;--mk-old-fg:#b5bcc8}
+.mk-tag{font-size:12px;font-weight:600;border-radius:6px;padding:3px 8px;display:inline-flex;gap:6px;align-items:center;align-self:flex-start;max-width:100%}
+.mk-tag-new{background:var(--mk-new-bg);color:var(--mk-new);border:1px solid var(--mk-new)}
+.mk-tag-old{background:var(--mk-old-bg);color:var(--mk-old-fg);border:1px dashed var(--mk-line)}
+.mk-marks .mk-new{outline:2px dashed var(--mk-new);outline-offset:3px}
+.mk-existing{border:1px dashed var(--mk-line);border-radius:8px;padding:14px;text-align:center;color:var(--mk-old-fg);background:var(--mk-old-bg);font-size:13px}
+</style>
 <link rel="stylesheet" href="../../../public/assets/vendor/bootstrap-icons/bootstrap-icons.min.css">
 <style>
 /* Mockup chrome only: control bar, phone frame, annotation boxes, inline dialogs. Everything inside .frame is plain Bootstrap 5, as on the site. */
@@ -98,7 +106,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
       <button type="button" data-v="desk" aria-pressed="true">Ordinateur</button>
       <button type="button" data-v="phone" aria-pressed="false">Téléphone</button>
     </span>
-    <span class="mk-lbl" style="min-width:0;margin-left:8px">Notes</span>
+    <span class="mk-lbl" style="min-width:0;margin-left:8px">Notes et repères</span>
     <span class="mk-seg" id="seg-notes">
       <button type="button" data-v="on" aria-pressed="true">Visibles</button>
       <button type="button" data-v="off" aria-pressed="false">Masquées</button>
@@ -111,8 +119,10 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
   <section data-screen="account">
     <div class="border-bottom bg-body-tertiary px-3 py-2 small"><strong>25 SV</strong> <span class="text-body-secondary">Mon compte › Sécurité</span></div>
     <div class="px-3 pt-3 medium mx-auto">
+      <div class="mk-tag mk-tag-old mb-2" data-note>Page existante « Mon compte » (/account) : aujourd'hui une seule page de cartes</div>
       <h1 class="h4 mb-3">Mon compte</h1>
-      <nav aria-label="Pages Mon compte" class="border-bottom">
+      <div class="mk-tag mk-tag-new mb-2" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouveau sélecteur de six sous-pages (lot A) ; les cartes existantes y sont réparties</div>
+      <nav aria-label="Pages Mon compte" class="border-bottom mk-new">
         <ul class="nav nav-underline flex-nowrap overflow-auto small">
           <li class="nav-item"><a class="nav-link text-nowrap" href="#" tabindex="-1">Profil</a></li>
           <li class="nav-item"><a class="nav-link text-nowrap active" aria-current="page" href="#" tabindex="-1">Sécurité</a></li>
@@ -125,7 +135,8 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
     </div>
     <div class="p-3 medium mx-auto d-flex flex-column gap-3">
 
-      <div class="card"><div class="card-body">
+      <div class="mk-tag mk-tag-new" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouvelle carte, en tête de la sous-page Sécurité</div>
+      <div class="card mk-new"><div class="card-body">
         <h2 class="h5 mb-2">Connexion renforcée</h2>
         <p class="small text-body-secondary mb-3">Sans clé numérique, la connexion demande votre mot de passe <strong>et</strong> le code de votre application d'authentification. Le lien de connexion par e-mail ne fonctionne plus pour votre compte.</p>
         <div data-as="off">
@@ -149,6 +160,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
         </div>
       </div></div>
 
+      <div class="mk-tag mk-tag-old" data-note>Carte existante « Mot de passe », déplacée ici, inchangée</div>
       <div class="card"><div class="card-body">
         <h2 class="h5 mb-2">Mot de passe</h2>
         <div data-as="off">
@@ -161,7 +173,8 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
         </div>
       </div></div>
 
-      <div class="card"><div class="card-body">
+      <div class="mk-tag mk-tag-new" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouvelle carte, entre Mot de passe et Clés numériques</div>
+      <div class="card mk-new"><div class="card-body">
         <h2 class="h5 mb-2">Application d'authentification</h2>
         <p class="small text-body-secondary mb-3">Une application de votre téléphone affiche un code à 6 chiffres qui change toutes les 30 secondes. Une fois configurée, ce code vous est demandé après votre mot de passe.</p>
         <div data-as="off">
@@ -177,6 +190,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
         <p data-as="on imposed" class="small text-body-secondary mt-2 mb-0">Nécessaire à la connexion renforcée : elle ne peut pas être retirée tant que celle-ci est active.</p>
       </div></div>
 
+      <div class="mk-tag mk-tag-old" data-note>Carte existante « Clés numériques », déplacée ici ; seuls le badge « Recommandé » et le texte changent</div>
       <div class="card"><div class="card-body">
         <div class="d-flex align-items-center gap-2 flex-wrap mb-2">
           <h2 class="h5 mb-0">Clés numériques</h2>
@@ -190,6 +204,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
         <button type="button" class="btn btn-sm btn-outline-primary"><i class="bi bi-plus-lg" aria-hidden="true"></i> Ajouter une clé</button>
       </div></div>
 
+      <div class="mk-tag mk-tag-old" data-note>Carte existante « Déconnecter partout », déplacée ici, inchangée</div>
       <div class="card"><div class="card-body">
         <h2 class="h5 mb-2">Déconnecter partout</h2>
         <p class="small text-body-secondary mb-2">Ferme toutes vos sessions, y compris celle-ci, par exemple après la perte d'un téléphone.</p>
@@ -213,7 +228,8 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
   <section data-screen="login" hidden>
     <div class="border-bottom bg-body-tertiary px-3 py-2 small"><strong>25 SV</strong> · Connexion</div>
     <div class="p-3 d-flex flex-column align-items-center gap-3">
-      <div class="card narrow w-100 mt-3"><div class="card-body">
+      <div class="narrow w-100 mt-2"><div class="mk-tag mk-tag-old" data-note>Page de connexion existante (/login) : seul le bloc encadré est ajouté</div></div>
+      <div class="card narrow w-100"><div class="card-body">
         <h1 class="h4 mb-3 text-center">Connexion</h1>
         <ul class="nav nav-pills nav-fill mb-4" role="tablist">
           <li class="nav-item" role="presentation"><button class="nav-link" type="button" role="tab" data-ls-tab="link">Lien magique</button></li>
@@ -228,7 +244,9 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
           <input class="form-control mb-1" id="l-pw" type="password" value="motdepasse" autocomplete="current-password">
           <a href="#" class="small d-inline-block mb-3" tabindex="-1">Mot de passe oublié ?</a>
 
-          <div data-ls="code wrong" class="border-top pt-3 mb-3">
+          <div data-ls="code wrong" class="border-top pt-3 mb-3 mk-new">
+            <div class="mk-tag mk-tag-new" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouveau bloc dans l'onglet « Mot de passe » existant, sous « Mot de passe oublié ? »</div>
+
             <label class="form-label fw-semibold" for="l-code"><i class="bi bi-phone me-1" aria-hidden="true"></i>Code de votre application</label>
             <input class="form-control code-input" id="l-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-describedby="l-code-help">
             <div data-ls="code" class="form-text" id="l-code-help">Ouvrez l'application d'authentification de votre téléphone et recopiez le code de « 25 SV ».</div>
@@ -252,10 +270,10 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
       <div class="mk-note narrow w-100" data-note>
         <b>Connexion.</b>
         <ul>
-          <li><b>Même carte, pas de nouvelle page</b> : après « Se connecter », si le compte est en connexion renforcée, le champ du code apparaît sous le mot de passe, curseur dedans. Sans connexion renforcée, rien ne change.</li>
+          <li><b>Même carte, pas de nouvelle page</b> : après « Se connecter », si le compte a une application d'authentification (en connexion renforcée ou non), le champ du code apparaît sous le mot de passe, curseur dedans. Sans application, rien ne change.</li>
           <li>Le champ n'apparaît qu'<b>après</b> un mot de passe juste : il ne révèle rien à qui ne le connaît pas. Mot de passe juste + code faux : la session n'est pas créée, le mot de passe n'est pas redemandé (5 minutes), les essais de code sont freinés comme les mots de passe.</li>
           <li>Code : tolérance d'une période de 30 s, un code déjà utilisé est refusé. <code>autocomplete="one-time-code"</code> pour le clavier du téléphone.</li>
-          <li><b>Mot de passe oublié</b> : lien par e-mail, nouveau mot de passe, puis ce même champ du code avant d'ouvrir la session.</li>
+          <li><b>Mot de passe oublié</b> : lien par e-mail, nouveau mot de passe, retour à cette page, puis mot de passe + code. La réinitialisation n'ouvre jamais de session à elle seule.</li>
           <li><b>Lien magique</b> : l'écran est identique pour tous les comptes. En connexion renforcée, l'e-mail ne contient pas de lien de connexion mais une explication (écran suivant). L'onglet ouvert par défaut est la dernière méthode utilisée, donc « Mot de passe » après la première connexion renforcée.</li>
           <li><b>Durée des sessions</b> : application installée (PWA), 90 jours prolongés à chaque usage ; navigateur, 30 jours depuis la connexion (comme aujourd'hui). Même règle en connexion renforcée.</li>
         </ul>
@@ -267,7 +285,8 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
   <section data-screen="mail" hidden>
     <div class="border-bottom bg-body-tertiary px-3 py-2 small"><strong>Boîte mail</strong> · claire.lambert@example.be</div>
     <div class="p-3 d-flex flex-column align-items-center gap-3">
-      <div class="mail w-100 bg-body mt-2">
+      <div class="w-100" style="max-width:620px"><div class="mk-tag mk-tag-new" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouvel e-mail, envoyé à la place du lien de connexion</div></div>
+      <div class="mail w-100 bg-body">
         <div class="mail-head">
           <div><span class="text-body-secondary">De :</span> 25 SV</div>
           <div><span class="text-body-secondary">Objet :</span> <strong>Votre connexion à 25 SV</strong></div>
@@ -294,7 +313,8 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
   <section data-screen="gate" hidden>
     <div class="border-bottom bg-body-tertiary px-3 py-2 small d-flex justify-content-between"><strong>25 SV</strong><a href="#" tabindex="-1" class="small" data-why="role">Se déconnecter</a><a href="#" tabindex="-1" class="small" data-why="self" data-goto="account:off">Annuler</a></div>
     <div class="p-3 d-flex flex-column align-items-center gap-3">
-      <div class="card narrow w-100 mt-2"><div class="card-body">
+      <div class="narrow w-100"><div class="mk-tag mk-tag-new" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouvelle page plein écran, sans menu (comme « Compléter mon profil »)</div></div>
+      <div class="card narrow w-100"><div class="card-body">
 
         <div data-gs="intro">
           <div class="text-center mb-3">
@@ -398,7 +418,8 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
   <section data-screen="passkey" hidden>
     <div class="border-bottom bg-body-tertiary px-3 py-2 small"><strong>25 SV</strong></div>
     <div class="p-3 d-flex flex-column align-items-center gap-3">
-      <div class="card narrow w-100 mt-2"><div class="card-body">
+      <div class="narrow w-100"><div class="mk-tag mk-tag-new" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouvelle page intermédiaire, entre la connexion et la page demandée</div></div>
+      <div class="card narrow w-100"><div class="card-body">
         <div data-ks="ask" class="text-center">
           <i class="bi bi-fingerprint text-primary" style="font-size:2.5rem" aria-hidden="true"></i>
           <h1 class="h4 mt-2 mb-2">Connectez-vous d'un geste</h1>
@@ -430,14 +451,16 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
   <section data-screen="config" hidden>
     <div class="border-bottom bg-body-tertiary px-3 py-2 small"><strong>25 SV</strong> <span class="text-body-secondary">Espace chefs d'U › Membres › Sécurité de la connexion</span></div>
     <div class="p-3 medium d-flex flex-column gap-3">
+      <div class="mk-tag mk-tag-old" data-note>Page existante « Membres » (/admin/members) : on lui ajoute le sélecteur de sous-pages ; « Rechercher » est la page actuelle, inchangée</div>
       <h1 class="h4 mb-0">Membres</h1>
-      <nav aria-label="Pages Membres" class="border-bottom">
+      <nav aria-label="Pages Membres" class="border-bottom mk-new">
         <ul class="nav nav-underline flex-nowrap overflow-auto small">
           <li class="nav-item"><a class="nav-link text-nowrap" href="#" tabindex="-1">Rechercher</a></li>
           <li class="nav-item"><a class="nav-link text-nowrap active" aria-current="page" href="#" tabindex="-1">Sécurité de la connexion</a></li>
         </ul>
       </nav>
-      <div class="card"><div class="card-body">
+      <div class="mk-tag mk-tag-new" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouvelle sous-page « Sécurité de la connexion » (/admin/members/securite) : son seul contenu</div>
+      <div class="card mk-new"><div class="card-body">
         <h2 class="h5 mb-1">Connexion renforcée exigée</h2>
         <p class="small text-body-secondary mb-3">Pour les rôles cochés : plus de lien de connexion par e-mail, mais mot de passe + code d'une application, ou clé numérique. Chacun peut aussi l'activer pour lui-même dans Mon compte.</p>
         <div class="d-flex flex-column gap-2 mb-3">
@@ -456,23 +479,44 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
 
   <!-- ================= STAFF D'U — FICHE ================= -->
   <section data-screen="staff" hidden>
-    <div class="border-bottom bg-body-tertiary px-3 py-2 small text-truncate"><strong>25 SV</strong> <span class="text-body-secondary">Membres › Claire Lambert › Staff d'U</span></div>
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small text-truncate"><strong>25 SV</strong> <span class="text-body-secondary">Espace chefs d'U › Membres › Claire Lambert</span></div>
     <div class="p-3 medium d-flex flex-column gap-3">
+      <div class="mk-tag mk-tag-old" data-note>Fiche existante du membre (/admin/members/{id}, admin/members/show.html.twig) : on y ajoute une seule carte</div>
       <h1 class="h4 mb-0">Claire Lambert</h1>
-      <div class="card"><div class="card-body">
-        <h2 class="h5 mb-3">Connexion</h2>
-        <dl class="row small mb-3">
-          <dt class="col-sm-4">Mot de passe</dt><dd class="col-sm-8">Défini</dd>
-          <dt class="col-sm-4">Clés numériques</dt><dd class="col-sm-8">Aucune</dd>
-          <dt class="col-sm-4">Connexion renforcée</dt><dd class="col-sm-8">Active, exigée pour son rôle (animatrice)</dd>
-          <dt class="col-sm-4">Application</dt><dd class="col-sm-8">Ajoutée le 30/12/2026</dd>
-        </dl>
-        <div class="d-flex gap-2 flex-wrap">
-          <button type="button" class="btn btn-sm btn-outline-secondary" data-open="dlg-reset">Réinitialiser le mot de passe</button>
-          <button type="button" class="btn btn-sm btn-outline-danger" data-open="dlg-staff-remove">Retirer l'application d'authentification</button>
+      <div class="mk-existing" data-note>Carte existante « Données Desk » — inchangée</div>
+      <div class="mk-tag mk-tag-new" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouvelle carte « Connexion », juste après « Données Desk » (qui liste les adresses)</div>
+      <div class="card mk-new"><div class="card-body">
+        <h2 class="h6 mb-3">Connexion</h2>
+        <p class="small text-body-secondary">Une ligne par adresse qui ouvre un compte sur le site.</p>
+        <div class="border rounded p-2 mb-2">
+          <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap mb-2">
+            <div class="fw-semibold small">claire.lambert@example.be</div>
+            <span class="badge text-bg-success"><i class="bi bi-shield-check me-1" aria-hidden="true"></i>Connexion renforcée · exigée pour son rôle</span>
+          </div>
+          <dl class="row small mb-2">
+            <dt class="col-sm-4">Mot de passe</dt><dd class="col-sm-8 mb-1">Défini</dd>
+            <dt class="col-sm-4">Application</dt><dd class="col-sm-8 mb-1">Ajoutée le 30/12/2026</dd>
+            <dt class="col-sm-4">Clés numériques</dt><dd class="col-sm-8 mb-0">Aucune</dd>
+          </dl>
+          <div class="d-flex gap-2 flex-wrap">
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-open="dlg-reset">Réinitialiser le mot de passe</button>
+            <button type="button" class="btn btn-sm btn-outline-danger" data-open="dlg-staff-remove">Retirer l'application d'authentification</button>
+          </div>
+        </div>
+        <div class="border rounded p-2">
+          <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap mb-2">
+            <div class="fw-semibold small">c.lambert@travail.example</div>
+            <span class="badge text-bg-secondary">Connexion normale</span>
+          </div>
+          <dl class="row small mb-0">
+            <dt class="col-sm-4">Mot de passe</dt><dd class="col-sm-8 mb-1">Aucun (lien de connexion)</dd>
+            <dt class="col-sm-4">Application</dt><dd class="col-sm-8 mb-1">Aucune</dd>
+            <dt class="col-sm-4">Clés numériques</dt><dd class="col-sm-8 mb-0">Aucune</dd>
+          </dl>
         </div>
       </div></div>
-      <div class="mk-note" data-note><b>Fiche staff d'U.</b> Réservé au staff d'unité et au superadmin, jamais sur son propre compte depuis cette fiche. Pas de réglage par membre : l'unité décide par rôle, la personne pour elle-même. Chaque action envoie à la personne un e-mail qui dit qui a agi, ferme ses sessions et est journalisée au niveau sécurité. Le compte d'un superadmin ne peut être débloqué que par un autre superadmin, ou par le staff d'unité s'il n'y a qu'un superadmin.</div>
+      <div class="mk-existing" data-note>Cartes existantes suivantes — « Année dans la branche », « Fonctions de l'année », « Badges »… — inchangées</div>
+      <div class="mk-note" data-note><b>Fiche du membre.</b> Seule la carte encadrée est nouvelle ; tout le reste de la fiche est inchangé. Réservée au staff d'unité et au superadmin, jamais sur son propre compte. Un bouton n'apparaît que si l'action a un sens (pas de « Retirer l'application » sans application ; « Réinitialiser » envoie un lien même sans mot de passe, ce qui en crée un). Pas de réglage par membre : l'unité décide par rôle, la personne pour elle-même. Chaque action envoie à la personne un e-mail qui dit qui a agi, ferme les sessions de ce compte et est journalisée au niveau sécurité. Le compte d'un superadmin ne peut être débloqué que par un autre superadmin, ou par le staff d'unité s'il n'y a qu'un superadmin.</div>
     </div>
   </section>
 
@@ -604,6 +648,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
     });
     document.getElementById('frame').classList.toggle('phone', state.width === 'phone');
     document.querySelectorAll('[data-note]').forEach(function (n) { n.hidden = state.notes !== 'on'; });
+    document.getElementById('frame').classList.toggle('mk-marks', state.notes === 'on');
   }
   render();
 })();
