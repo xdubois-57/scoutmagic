@@ -524,21 +524,21 @@ class RentalBookingService implements OccupancyProvider
      * both "no such booking" and "wrong token" so the caller cannot probe
      * which references exist (§13 of the conventions).
      */
-    /**
-     * A booking by its id alone, for code that already knows whose it is —
-     * never for an id taken from a request: that is findByTrackingToken().
-     */
-    public function findById(int $bookingId): ?RentalBooking
-    {
-        return $this->bookingRepository->findById($bookingId);
-    }
-
     public function findByTrackingToken(int $bookingId, string $token): ?RentalBooking
     {
         if ($token === '' || !$this->bookingRepository->verifyTrackingToken($bookingId, $token)) {
             return null;
         }
 
+        return $this->bookingRepository->findById($bookingId);
+    }
+
+    /**
+     * A booking by its id alone, for code that already knows whose it is —
+     * never for an id taken from a request: that is findByTrackingToken().
+     */
+    public function findById(int $bookingId): ?RentalBooking
+    {
         return $this->bookingRepository->findById($bookingId);
     }
 
