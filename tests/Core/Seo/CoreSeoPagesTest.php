@@ -90,7 +90,11 @@ final class CoreSeoPagesTest extends TestCase
             ],
             $this->provider()->seoPage('/')?->structuredData
         );
-        $this->assertEquals($this->provider()->seoPage('/'), $this->provider()->seoPages()[0], 'the list carries it too');
+        $this->assertEquals(
+            $this->provider()->seoPage('/'),
+            $this->provider()->seoPages()[0],
+            'the list carries it too'
+        );
     }
 
     public function testTheHomePageAndThePublicTextPages(): void
