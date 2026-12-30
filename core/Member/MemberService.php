@@ -460,24 +460,22 @@ class MemberService
 
     /**
      * Whether the signed-in account may open the family page
-     * (/members/{id}) of this member-year: the family itself — the member's
-     * current address, a confirmed secondary address, the temporary member —
-     * or the unit leader (admin and above), who has the administration page
-     * besides (issue #1266).
+     * (/members/{id}) of this member-year, and the pages hanging from it:
+     * only when the member is really linked to it — the member's current
+     * Desk address, a confirmed secondary address, the temporary member.
+     *
+     * No role is asked for, on purpose (issue #2207): an admin or a
+     * superadmin outside the family is refused like anybody else, and works
+     * from the administration page (/admin/members/{id}). Until then the
+     * unit leader passed here (issue #1266), and so read the e-mails every
+     * family had received.
      *
      * Deliberately narrower than canAccess(), which stays open to every
-     * chief for the surfaces that need it: the page carries the member's
-     * open payments (IBAN, structured communication, QR) of every financial
-     * account, which AccountVisibility hides from a chief for the accounts
-     * of other sections and the ones reserved to the unit leader. A chief
-     * who is also a parent passes through the family rule, like any parent.
+     * chief for the surfaces that need it. A chief or an admin who is also
+     * a parent passes through the family rule, like any parent.
      */
-    public function canOpenFamilyPage(string $userEmail, int $memberYearId, string $userRole): bool
+    public function canOpenFamilyPage(string $userEmail, int $memberYearId): bool
     {
-        if (Role::fromString($userRole)->hasAccess(Role::ADMIN)) {
-            return true;
-        }
-
         return $this->canAccess($userEmail, $memberYearId, 'identified');
     }
 
@@ -518,11 +516,9 @@ class MemberService
 
         // A temporary member (ARCHITECTURE.md §8.42) passes this check too.
         // It matters most where canAccess() is called with 'identified'
-        // rather than the caller's real role — Core\Http\Controller\
-        // MemberController::show()'s $isSelf probe, which is what decides
-        // whether the member page renders its owner-only affordances
-        // (private documents, own-photo replacement) rather than the staff
-        // view an admin would otherwise get.
+        // rather than the caller's real role — canOpenFamilyPage() above,
+        // which is what opens the member page to an admin acting as this
+        // member, and to no other admin.
         return $this->temporaryMemberProvider?->resolveMemberYearId($userEmail) === $memberYearId;
     }
 

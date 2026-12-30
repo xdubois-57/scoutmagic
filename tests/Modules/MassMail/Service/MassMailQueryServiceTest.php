@@ -497,7 +497,7 @@ class MassMailQueryServiceTest extends TestCase
      * §5: « 2 lignes pour le même Tiers » — two entries; and « concerne
      * aussi » is a classic list's: a line has one target, no candidates.
      */
-    public function testTwoLinesForOneTiersAreTwoEntriesWithNobodyElseConcerned(): void
+    public function testTwoLinesForOneTiersAreTwoEntries(): void
     {
         $f = $this->historyFixture();
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
@@ -514,30 +514,26 @@ class MassMailQueryServiceTest extends TestCase
         $entries = $f['service']->getRecentEmailsForMember($member, 10);
 
         $this->assertEqualsCanonicalizing(['Cotisation Kaa', 'Cotisation Baloo'], array_column($entries, 'subject'));
-        $detail = $f['service']->findEmailDetailForMember($member, $entries[0]['id']);
-        $this->assertSame([], $detail['other_targets'] ?? null);
     }
 
     /**
-     * « Concerne aussi »: the other targets of a classic list, every one of
-     * them with its year — the caller filters by canAccess(), never this.
+     * The detail carries nothing about the other targets (issue #2207), and
+     * an entry only answers for its own member.
      */
-    public function testTheDetailListsTheOtherTargetsOfTheSameCommunication(): void
+    public function testTheDetailSaysNothingOfTheOtherTargetsOfTheSameCommunication(): void
     {
         $f = $this->historyFixture();
         $email = self::email($f['pdo'], $f['section_id'], 'Week-end');
         $alice = self::member($f['pdo'], 'A');
         $bob = self::member($f['pdo'], 'B');
         $aliceTarget = self::sentTo($f['pdo'], $f['deliveries'], $email, $alice, $f['year_id'], ['a@x.be']);
-        $bobTarget = self::sentTo($f['pdo'], $f['deliveries'], $email, $bob, null, ['b@x.be'], null, ['error']);
-        // Still going out: not shown yet, here as on their own page.
-        self::sentTo($f['pdo'], $f['deliveries'], $email, self::member($f['pdo'], 'C'), $f['year_id'], ['c@x.be'], null, ['pending']);
+        self::sentTo($f['pdo'], $f['deliveries'], $email, $bob, $f['year_id'], ['b@x.be']);
 
         $detail = $f['service']->findEmailDetailForMember($alice, $aliceTarget);
 
         $this->assertSame(
-            [['target_id' => $bobTarget, 'member_id' => $bob, 'scout_year_id' => null]],
-            $detail['other_targets'] ?? null
+            ['subject', 'body_html', 'sent_at', 'section_name', 'merge_purged', 'not_sent', 'imported', 'failed'],
+            array_keys($detail ?? [])
         );
         $this->assertNull($f['service']->findEmailDetailForMember($bob, $aliceTarget), 'not Bob\'s entry');
     }

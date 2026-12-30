@@ -72,17 +72,9 @@ interface MassMailQueryInterface
      * from a former site, which a view shows read-only with its banner —
      * and `failed` when that former site recorded its failure.
      *
-     * `other_targets` lists the OTHER members the same classic-list
-     * communication was meant for (always empty for a publipostage, whose
-     * line has one target) — every one of them, with the year their entry
-     * goes through. **The caller names only those the reader may already
-     * see** (`MemberService::canAccess()`), and never the others: this list
-     * is the candidates, not what to show.
-     *
      * @return array{
      *     subject: string, body_html: string, sent_at: string, section_name: string,
-     *     merge_purged: bool, not_sent: bool, imported: bool, failed: bool,
-     *     other_targets: list<array{target_id: int, member_id: int, scout_year_id: int|null}>
+     *     merge_purged: bool, not_sent: bool, imported: bool, failed: bool
      * }|null
      */
     public function findEmailDetailForMember(int $memberId, int $targetId): ?array;

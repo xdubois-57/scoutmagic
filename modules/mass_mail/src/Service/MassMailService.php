@@ -16,6 +16,7 @@ use Core\Journal\JournalService;
 use Core\Mail\MailException;
 use Core\Mail\MailIdentity;
 use Core\Mail\MailService;
+use Core\Mail\Template\EmailTemplateRenderer;
 use Core\Member\MemberEmailService;
 use Core\Member\MemberService;
 use Core\Member\SectionService;
@@ -937,7 +938,7 @@ class MassMailService
             $toAddress,
             '[TEST] ' . $subject,
             $bodyHtml,
-            strip_tags($bodyHtml),
+            EmailTemplateRenderer::toPlainText($bodyHtml),
             // **The same `Reply-To:` the batch sets**, and it was a hardcoded
             // null (found in review on #573). For a section whose address
             // this site cannot sign for, `resolveSenderIdentity()` answers a
@@ -1071,11 +1072,11 @@ class MassMailService
             'body_html' => $this->mergeRenderer->renderHtml($email->bodyHtml, $row->data),
             'unknown_tokens' => array_values(array_unique(array_merge(
                 $this->mergeRenderer->findUnknownTokens($email->subject, $audience->columns),
-                $this->mergeRenderer->findUnknownTokens($email->bodyHtml, $audience->columns)
+                $this->mergeRenderer->findUnknownTokens($email->bodyHtml, $audience->columns, true)
             ))),
             'missing_values' => array_values(array_unique(array_merge(
                 $this->mergeRenderer->findMissingValues($email->subject, $row->data),
-                $this->mergeRenderer->findMissingValues($email->bodyHtml, $row->data)
+                $this->mergeRenderer->findMissingValues($email->bodyHtml, $row->data, true)
             ))),
         ];
     }

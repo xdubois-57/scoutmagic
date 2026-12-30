@@ -41,6 +41,13 @@ use Core\Template\TokenSyntax;
  * preview shows it and findUnknownTokens() reports it, rather than the
  * block disappearing without a word.
  *
+ * **In the HTML body a NAME is HTML-encoded** (issue #2189): the editor
+ * stores the column « Montant & frais » as `{{Montant &amp; frais}}`, so a
+ * name read from HTML is entity-decoded before it is looked up — never in
+ * a plain-text context such as the subject, where `&amp;` is what somebody
+ * typed. Only the lookup is decoded: values stay escaped, and an unknown
+ * token stays as stored.
+ *
  * **The merged body is sanitized AGAIN, once the row is merged** (issue
  * #1929). The save-time pass cleaned a body that still held its sections,
  * and resolving a section is a cut between two positions of the HTML
@@ -96,7 +103,9 @@ class MergeRenderer
     public function renderHtml(string $template, array $data): string
     {
         // Last, and on the final text: see the class docblock (issue #1929).
-        return $this->sanitizer->sanitize($this->render($this->resolveSections($template, $data), $data, true));
+        return $this->sanitizer->sanitize(
+            $this->render($this->resolveSections($template, $data, true), $data, true)
+        );
     }
 
     /**
@@ -107,7 +116,7 @@ class MergeRenderer
      */
     public function renderText(string $template, array $data): string
     {
-        return $this->render($this->resolveSections($template, $data), $data, false);
+        return $this->render($this->resolveSections($template, $data, false), $data, false);
     }
 
     /**
@@ -121,14 +130,14 @@ class MergeRenderer
      *
      * @param array<array-key, string> $data
      */
-    private function resolveSections(string $template, array $data): string
+    private function resolveSections(string $template, array $data, bool $isHtml): string
     {
         $byLower = [];
         foreach ($data as $column => $value) {
-            $byLower[mb_strtolower(trim((string) $column))] = $value;
+            $byLower[self::key((string) $column)] = $value;
         }
 
-        [$markers, $closingIndexes] = $this->sectionMarkers($template);
+        [$markers, $closingIndexes] = $this->sectionMarkers($template, $isHtml);
         $closingPositions = [];
         $cursor = 0;
         $rendered = '';
@@ -179,7 +188,7 @@ class MergeRenderer
      *   array<array-key, list<int>>
      * }
      */
-    private function sectionMarkers(string $template): array
+    private function sectionMarkers(string $template, bool $isHtml): array
     {
         $markers = [];
         $closings = [];
@@ -189,7 +198,8 @@ class MergeRenderer
             if ($marker !== '#' && $marker !== '/') {
                 continue;
             }
-            $name = trim(substr($rawName, 1));
+            // A no-break space pairs with a plain one, as it matches its column.
+            $name = trim(str_replace("\u{00A0}", ' ', self::storedName(substr($rawName, 1), $isHtml)));
             if (str_contains($name, '#') || str_contains($name, '/')) {
                 continue;
             }
@@ -212,7 +222,7 @@ class MergeRenderer
     /** @param array<array-key, string> $byLower */
     private function resolveSection(string $section, string $body, string $name, array $byLower): string
     {
-        $key = mb_strtolower($name);
+        $key = self::key($name);
         if (!array_key_exists($key, $byLower)) {
             return $section;
         }
@@ -227,22 +237,24 @@ class MergeRenderer
      * "{{Prénon}}" text).
      *
      * @param string[] $columns
+     * @param bool $isHtml whether $template is the HTML body: names are then
+     *                     reported as the author typed them, decoded
      * @return string[]
      */
-    public function findUnknownTokens(string $template, array $columns): array
+    public function findUnknownTokens(string $template, array $columns, bool $isHtml = false): array
     {
         $known = [];
         foreach ($columns as $column) {
-            $known[mb_strtolower(trim($column))] = true;
+            $known[self::key($column)] = true;
         }
 
         return $this->engine->unknownTokens(
             $template,
-            static fn(string $name): bool => isset($known[mb_strtolower(trim($name))]),
+            static fn(string $name): bool => isset($known[self::key($name)]),
             // A section marker names its column with a leading # or /: the
             // column is what a typo is about, so that is what gets
             // reported.
-            static fn(string $name): string => ltrim($name, '#/ ')
+            static fn(string $name): string => ltrim(self::storedName($name, $isHtml), '#/ ')
         );
     }
 
@@ -254,21 +266,21 @@ class MergeRenderer
      * @param array<array-key, string> $data
      * @return string[]
      */
-    public function findMissingValues(string $template, array $data): array
+    public function findMissingValues(string $template, array $data, bool $isHtml = false): array
     {
         // A column used only to open a section is EXPECTED to be empty
         // for some rows — that is what the section is for — so the
         // sections are resolved first and only what survives is checked.
-        $template = $this->resolveSections($template, $data);
+        $template = $this->resolveSections($template, $data, $isHtml);
 
         $byLower = [];
         foreach ($data as $column => $value) {
-            $byLower[mb_strtolower(trim((string) $column))] = ['name' => (string) $column, 'value' => $value];
+            $byLower[self::key((string) $column)] = ['name' => (string) $column, 'value' => $value];
         }
 
         $missing = [];
         foreach ($this->engine->rawTokenNames($template) as $name) {
-            $entry = $byLower[mb_strtolower(trim($name))] ?? null;
+            $entry = $byLower[self::key(self::storedName($name, $isHtml))] ?? null;
             if ($entry !== null && trim($entry['value']) === '') {
                 $missing[$entry['name']] = true;
             }
@@ -284,17 +296,35 @@ class MergeRenderer
     {
         $byLower = [];
         foreach ($data as $column => $value) {
-            $byLower[mb_strtolower(trim((string) $column))] = $value;
+            $byLower[self::key((string) $column)] = $value;
         }
 
         return $this->engine->substitute(
             $template,
-            static function (string $name) use ($byLower): ?string {
-                $key = mb_strtolower($name);
+            // Escaping the values and reading encoded names go together:
+            // both are true of the HTML body and of nothing else.
+            static function (string $name) use ($byLower, $escapeHtml): ?string {
+                $key = self::key(self::storedName($name, $escapeHtml));
 
                 return array_key_exists($key, $byLower) ? $byLower[$key] : null;
             },
             $escapeHtml
         );
+    }
+
+    /** The column name a token's stored spelling stands for. */
+    private static function storedName(string $name, bool $isHtml): string
+    {
+        return trim($isHtml ? html_entity_decode($name, ENT_QUOTES | ENT_HTML5, 'UTF-8') : $name);
+    }
+
+    /**
+     * What two spellings of one column name have in common. A no-break
+     * space counts as a space: an editor writes one as soon as two spaces
+     * follow each other.
+     */
+    private static function key(string $name): string
+    {
+        return mb_strtolower(trim(str_replace("\u{00A0}", ' ', $name)));
     }
 }

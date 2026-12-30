@@ -165,9 +165,8 @@ final class SentMessageFollowUp
      *
      * The deep link is the entry (TargetEmailLink) of a target this message
      * concerns that the account may see (`MemberService::canAccess()`) —
-     * the first by name; the others are reached from that entry's
-     * « concerne aussi ». A target with no member_years row for its year
-     * has no entry to link to.
+     * the first by name; the others have the entry on their own page. A
+     * target with no member_years row for its year has no entry to link to.
      *
      * $body is the subject that was actually sent, personalised or not, and
      * $personalised says which — a merge whose SUBJECT carried a variable,
