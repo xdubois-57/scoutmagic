@@ -361,10 +361,10 @@ class FeeAccuracyController extends AbstractController
 
         $rowNum = 2;
         foreach ([
-            'À corriger dans Desk' => $report->toCorrect,
-            'À prévoir' => $report->upcoming,
-            'Non déterminables' => $report->indeterminate,
-            'Ignorés' => $report->ignored
+            self::VIEWS['corriger'] => $report->toCorrect,
+            self::VIEWS['prevoir'] => $report->upcoming,
+            self::VIEWS['indeterminables'] => $report->indeterminate,
+            self::VIEWS['ignores'] => $report->ignored
         ] as $tab => $reviews) {
             foreach ($reviews as $review) {
                 foreach ($review->members as $member) {
@@ -391,10 +391,14 @@ class FeeAccuracyController extends AbstractController
                         DataType::TYPE_STRING
                     );
                     $sheet->setCellValueExplicit([7, $rowNum], $member->statusLabel(), DataType::TYPE_STRING);
-                    if ($review->differenceCents !== null) {
+                    // Each row carries the member's own gap, and only where
+                    // it is owed today: the column then adds up to the total
+                    // on screen. An unknown gap stays empty, never 0.
+                    $difference = $tab === self::VIEWS['corriger'] ? $member->differenceCents() : null;
+                    if ($difference !== null) {
                         $sheet->setCellValueExplicit(
                             [8, $rowNum],
-                            (string) ($review->differenceCents / 100),
+                            (string) ($difference / 100),
                             DataType::TYPE_NUMERIC
                         );
                     }

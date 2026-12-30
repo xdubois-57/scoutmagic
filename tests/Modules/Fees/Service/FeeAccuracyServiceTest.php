@@ -136,6 +136,41 @@ class FeeAccuracyServiceTest extends TestCase
         return $memberYearId;
     }
 
+    private function addSecondaryAddress(int $memberYearId, string $street, string $number): void
+    {
+        $this->pdo->prepare(
+            'INSERT INTO member_addresses (member_year_id, address_type, address_normalized_blind_index)
+             VALUES (?, ?, ?)'
+        )->execute([$memberYearId, 'Adresse secondaire', $this->blindIndexFor($street, $number, '1000')]);
+    }
+
+    /** Issue #2211: the federation bills on the « Domicile », so a second address counts for nothing. */
+    public function testSiblingsWithTwoAddressesAreOneHouseholdAndTheGapIsCountedOnce(): void
+    {
+        $this->tariffs->save(HouseholdFeeCategory::NORMAL, null, 4000);
+        $this->tariffs->save(HouseholdFeeCategory::COUPLE, null, 3500);
+        $this->tariffs->save(HouseholdFeeCategory::FAMILY, null, 3000);
+        foreach (['Jean', 'Marie'] as $name) {
+            $memberYearId = $this->createMember($name, 'Dupont', $this->normalFeeId);
+            $this->addSecondaryAddress($memberYearId, 'Avenue du Parc', '12');
+        }
+
+        $report = $this->service->report($this->scoutYearId);
+
+        $this->assertSame(1, $report->householdCount);
+        $this->assertSame(-1000, $report->toCorrectDifferenceCents());
+
+        // A half-brother domiciled where the two others only stay sometimes
+        // is alone there: nothing moves to a higher tariff.
+        $this->createMember('Noé', 'Martin', $this->normalFeeId, 'Avenue du Parc', '12');
+        $report = $this->service->report($this->scoutYearId);
+
+        $this->assertSame(2, $report->householdCount);
+        $this->assertCount(1, $report->toCorrect);
+        $this->assertSame(2, $report->toCorrect[0]->deskSize);
+        $this->assertSame(-1000, $report->toCorrectDifferenceCents());
+    }
+
     private function blindIndexFor(string $street, string $number, ?string $postalCode): string
     {
         return $this->encryption->blindIndex(

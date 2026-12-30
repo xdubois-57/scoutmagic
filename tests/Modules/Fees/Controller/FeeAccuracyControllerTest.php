@@ -1127,6 +1127,76 @@ class FeeAccuracyControllerTest extends TestCase
         $this->assertStringStartsWith('PK', (string) $response->getBody());
     }
 
+    /**
+     * Issue #2211: the column adds up to the total on screen, even when the
+     * household is also in another tab.
+     */
+    public function testTheExportGapColumnAddsUpToTheTotalOnScreen(): void
+    {
+        $this->tariffs->save(HouseholdFeeCategory::NORMAL, null, 4000);
+        $this->tariffs->save(HouseholdFeeCategory::COUPLE, null, 3500);
+        $this->tariffs->save(HouseholdFeeCategory::FAMILY, null, 3000);
+        $this->createMember('Jean', $this->normalFeeId);
+        $this->createMember('Marie', $this->familyFeeId);
+        $this->createLeavingMember('Léa', $this->normalFeeId);
+        AuthSession::login(1, 'admin@test.be', 'admin');
+
+        $gaps = $this->exportedGaps();
+
+        $this->assertSame(
+            [
+                'À corriger dans Desk' => ['Jean Dupont' => -10, 'Marie Dupont' => 0, 'Léa Dupont' => -10],
+                'À prévoir' => ['Jean Dupont' => null, 'Marie Dupont' => null, 'Léa Dupont' => null],
+            ],
+            $gaps
+        );
+        $body = (string) $this->dispatch('GET', '/admin/fees/tarifs', 'index')->getBody();
+        $this->assertStringContainsString('-20,00', $body);
+    }
+
+    public function testAnUnknownGapStaysEmptyInTheExportRatherThanZero(): void
+    {
+        $this->tariffs->save(HouseholdFeeCategory::NORMAL, null, 4000);
+        $this->tariffs->save(HouseholdFeeCategory::FAMILY, null, 3000);
+        $this->createMember('Jean', $this->normalFeeId);
+        $this->createMember('Marie', $this->familyFeeId);
+        $this->createMember('Léa', null);
+        AuthSession::login(1, 'admin@test.be', 'admin');
+
+        $gaps = $this->exportedGaps();
+
+        $this->assertSame(
+            ['Jean Dupont' => -10, 'Marie Dupont' => 0, 'Léa Dupont' => null],
+            $gaps['À corriger dans Desk']
+        );
+    }
+
+    /** @return array<string, array<string, int|float|null>> tab => member => « Écart (€) » */
+    private function exportedGaps(): array
+    {
+        $response = $this->dispatch('GET', '/admin/fees/tarifs/export', 'export');
+        $path = (string) tempnam(sys_get_temp_dir(), 'fees-export-');
+        try {
+            file_put_contents($path, (string) $response->getBody());
+            $rows = (new \PhpOffice\PhpSpreadsheet\Reader\Xlsx())->load($path)->getActiveSheet()->toArray(
+                null,
+                true,
+                false,
+                false
+            );
+        } finally {
+            unlink($path);
+        }
+        $gaps = [];
+        foreach (array_slice($rows, 1) as $row) {
+            if ($row[0] !== 'Non déterminables') {
+                $gaps[$row[0]][$row[4]] = $row[7];
+            }
+        }
+
+        return $gaps;
+    }
+
     /** @return array<string, string> */
     private function validBody(): array
     {

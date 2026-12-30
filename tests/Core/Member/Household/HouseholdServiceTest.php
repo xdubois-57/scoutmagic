@@ -92,15 +92,21 @@ class HouseholdServiceTest extends TestCase
         return $memberYearId;
     }
 
-    private function addAddress(int $memberYearId, ?string $street, ?string $number, ?string $box, ?string $postalCode): void
-    {
+    private function addAddress(
+        int $memberYearId,
+        ?string $street,
+        ?string $number,
+        ?string $box,
+        ?string $postalCode,
+        string $type = 'Domicile'
+    ): void {
         $normalized = AddressNormalizer::normalize($street, $number, $box, $postalCode);
         $blindIndex = $normalized === '' ? null : $this->encryption->blindIndex($normalized, 'address');
 
         $stmt = $this->pdo->prepare(
             'INSERT INTO member_addresses (member_year_id, address_type, address_normalized_blind_index) VALUES (?, ?, ?)'
         );
-        $stmt->execute([$memberYearId, 'Domicile', $blindIndex]);
+        $stmt->execute([$memberYearId, $type, $blindIndex]);
     }
 
     public function testDeskCountKeepsAMemberMarkedLeavingAndTheProjectionDoesNot(): void
@@ -229,17 +235,19 @@ class HouseholdServiceTest extends TestCase
         $this->assertEqualsCanonicalizing([$noAddressRow, $unusableAddress], $orphans);
     }
 
-    public function testAMemberWithTwoDistinctAddressesBelongsToTwoHouseholds(): void
+    public function testAMemberWithTwoDistinctAddressesIsInTheDomicileHouseholdOnly(): void
     {
         $memberYearId = $this->createMember('Rue de la Station', '5', null, '1000');
-        $this->addAddress($memberYearId, 'Avenue du Parc', '12', null, '1050');
+        $this->addAddress($memberYearId, 'Avenue du Parc', '12', null, '1050', 'Adresse secondaire');
 
         $households = $this->service->householdsForYear($this->scoutYearId);
 
-        $this->assertCount(2, $households);
-        foreach ($households as $household) {
-            $this->assertSame([$memberYearId], $household->memberYearIds());
-        }
+        $this->assertCount(1, $households);
+        $this->assertSame([$memberYearId], reset($households)->memberYearIds());
+        $this->assertSame(
+            0,
+            $this->service->householdAt('Avenue du Parc', '12', null, '1050', $this->scoutYearId)?->deskSize()
+        );
     }
 
     public function testAcceptedRegistrationsRaiseTheProjectionAndNeverTheDeskCount(): void

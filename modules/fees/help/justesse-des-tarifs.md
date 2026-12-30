@@ -15,6 +15,9 @@ related: cotisations, import-desk, membres-admin
 Le site compare les tarifs saisis dans Desk aux personnes retenues au même
 foyer. Corrigez dans Desk : le site n’y écrit jamais.
 
+Le foyer est celui du **domicile** encodé dans Desk ; l’adresse secondaire ne
+sert que si le domicile manque ou est inexploitable.
+
 ## Lire les résultats
 
 La carte distingue le nombre de membres dans Desk du décompte retenu pour
@@ -30,7 +33,8 @@ le tarif. Elle montre les codes réels, le tarif applicable et les limites.
 
 Un foyer peut avoir plusieurs verdicts. Un écart positif signifie « à déclarer
 en plus », négatif « déclaré en trop ». Un total incomplet reste inconnu.
-L’export reprend ces résultats.
+L’export reprend ces résultats ; sa colonne « Écart (€) » donne l’écart de
+chaque membre à corriger.
 
 ## Invités et IAmA
 
