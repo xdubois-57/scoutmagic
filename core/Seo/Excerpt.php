@@ -26,7 +26,11 @@ final class Excerpt
         if ($html === null || trim($html) === '') {
             return null;
         }
-        $text = trim((string) preg_replace('/\s+/u', ' ', HtmlTextExtractor::extract($html)));
+        // A table cell, a list item or a quotation ends where the next
+        // begins: HtmlTextExtractor separates paragraphs and headings, and
+        // `<td>Scouts</td><td>Namur</td>` would otherwise read « ScoutsNamur ».
+        $html = (string) preg_replace('~</(?:td|th|tr|li|dd|dt|blockquote|figcaption|caption)\s*>~i', '$0 ', $html);
+        $text = trim((string) preg_replace('/[\s\x{00A0}]+/u', ' ', HtmlTextExtractor::extract($html)));
         if ($text === '') {
             return null;
         }
@@ -41,6 +45,8 @@ final class Excerpt
             $cut = mb_substr($cut, 0, $space);
         }
 
-        return rtrim($cut, " \u{00A0},;:.-–—") . '…';
+        // By character, never rtrim()'s byte mask: « – » and « — » share
+        // their bytes with « à », which rtrim() would cut in half.
+        return (string) preg_replace('/[\s,;:.\-–—]+$/u', '', $cut) . '…';
     }
 }

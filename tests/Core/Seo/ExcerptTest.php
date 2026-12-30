@@ -23,6 +23,28 @@ final class ExcerptTest extends TestCase
         $this->assertSame('Texte', Excerpt::of('<p>Texte</p><script>alert(1)</script><style>p{}</style>'));
     }
 
+    public function testCellsItemsAndQuotationsAreKeptApart(): void
+    {
+        $this->assertSame(
+            'Scouts Namur Guides Liège',
+            Excerpt::of('<table><tr><td>Scouts</td><td>Namur</td></tr><tr><th>Guides</th><td>Liège</td></tr></table>')
+        );
+        $this->assertSame('Un Deux', Excerpt::of('<blockquote>Un</blockquote><blockquote>Deux</blockquote>'));
+        $this->assertSame('Un Deux', Excerpt::of('<ul><li>Un</li><li>Deux</li></ul>'));
+    }
+
+    public function testTheCutNeverSplitsACharacter(): void
+    {
+        foreach (['mot à Paris pour camper.', 'mot en France — camper.', 'mot – à côté.'] as $end) {
+            $excerpt = Excerpt::of(str_repeat('mot ', 38) . $end);
+
+            $this->assertNotNull($excerpt);
+            $this->assertTrue(mb_check_encoding($excerpt, 'UTF-8'), $end);
+            $this->assertStringEndsNotWith(' …', $excerpt);
+        }
+        $this->assertSame(str_repeat('à', 19) . '…', Excerpt::of(str_repeat('à', 40), 20));
+    }
+
     public function testNoTextNoDescription(): void
     {
         foreach ([null, '', '   ', '<p></p>', '<p>&nbsp;</p>', '<img src="x.png" alt="">'] as $html) {

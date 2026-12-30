@@ -14,8 +14,8 @@ use Core\Config\UnitAddresses;
 /**
  * The home page's description for search engines (#2191, decision D4).
  *
- * The unit writes it — « Description pour les moteurs de recherche », 160
- * characters at most, next to the unit's name in the settings — or, while
+ * The unit writes it — « Description pour les moteurs de recherche », in
+ * the settings, cut at a word before 160 characters — or, while
  * nobody has, a sentence built from what the site already says publicly:
  * the unit's name, its federation, and the locality of its premises when
  * their address ends with a postcode and a locality. Nothing private,
@@ -28,9 +28,6 @@ final class HomeDescription
 {
     public const SETTING = 'seo_home_description';
 
-    /** One line, 160 characters at most, counted as characters and not bytes. */
-    private const PATTERN = '(*UTF)^.{0,160}$';
-
     public static function register(SettingService $settingService): void
     {
         $settingService->register(
@@ -38,11 +35,11 @@ final class HomeDescription
             '',
             'text',
             'Description pour les moteurs de recherche',
-            'Facultatif, 160 caractères au plus : la phrase qu\'un moteur de recherche affiche sous le nom '
-                . 'du site. Vide, le site en compose une avec le nom de l\'unité, sa fédération et la '
-                . 'localité de ses locaux.',
+            'Facultatif : la phrase qu\'un moteur de recherche affiche sous le nom du site, 160 caractères '
+                . 'au plus (au-delà, elle est coupée au dernier mot entier). Vide, le site en compose une avec le '
+                . 'nom de l\'unité, sa fédération et la localité de ses locaux.',
             null,
-            self::PATTERN,
+            null,
             null,
             true,
             25
@@ -51,8 +48,12 @@ final class HomeDescription
 
     public static function of(SettingService $settingService): string
     {
-        $written = trim((string) ($settingService->get(self::SETTING) ?? ''));
-        if ($written !== '') {
+        // Cut, not refused: a validation_regex is also the field's HTML
+        // `pattern`, and no pattern both PCRE and the browser read counts
+        // characters the same way (#1520) — the cut is the one rule both
+        // sides agree on, and the help text says it.
+        $written = Excerpt::of(htmlspecialchars((string) ($settingService->get(self::SETTING) ?? '')));
+        if ($written !== null) {
             return $written;
         }
 
@@ -68,7 +69,8 @@ final class HomeDescription
     /**
      * The locality of a Belgian address — the words after a four-digit
      * postcode on its last such line (« 5000 Namur », « B-1348
-     * Louvain-la-Neuve ») — or null when no line reads that way.
+     * Louvain-la-Neuve », « 1420 Braine-l’Alleud » with either apostrophe)
+     * — or null when no line reads that way.
      */
     public static function locality(?string $address): ?string
     {
@@ -77,7 +79,7 @@ final class HomeDescription
         }
         $locality = null;
         foreach (preg_split('/\R/u', $address) ?: [] as $line) {
-            if (preg_match('/^\s*(?:B-?\s*)?\d{4}\s+(\p{L}[\p{L}\p{M}\' .-]*\p{L})\s*$/u', $line, $m) === 1) {
+            if (preg_match('/^\s*(?:B-?\s*)?\d{4}\s+(\p{L}[\p{L}\p{M}\'’ .-]*\p{L})\s*$/u', $line, $m) === 1) {
                 $locality = $m[1];
             }
         }

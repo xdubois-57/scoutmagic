@@ -9,7 +9,6 @@ declare(strict_types=1);
 namespace Tests\Core\Seo;
 
 use Core\Config\SettingRepository;
-use Core\Config\SettingException;
 use Core\Config\SettingService;
 use Core\Config\UnitAddresses;
 use Core\Seo\HomeDescription;
@@ -71,24 +70,28 @@ final class HomeDescriptionTest extends TestCase
     {
         $this->assertSame('Namur', HomeDescription::locality("Rue X 3\n5000 Namur"));
         $this->assertSame("Braine-l'Alleud", HomeDescription::locality("1420 Braine-l'Alleud"));
+        $this->assertSame('Braine-l’Alleud', HomeDescription::locality('1420 Braine-l’Alleud'), 'typographic apostrophe');
         $this->assertSame('Liège', HomeDescription::locality("1000 Bruxelles\n4000 Liège\nBelgique"));
         foreach ([null, '', 'Au fond du bois', 'Boîte 12', 'Rue X 3, 5000 Namur', '75001 Paris'] as $address) {
             $this->assertNull(HomeDescription::locality($address), var_export($address, true));
         }
     }
 
-    public function testTheSettingRefusesMoreThan160Characters(): void
+    public function testALongerSentenceIsCutAtAWordAndKeptAsWritten(): void
     {
-        $this->settings->set(HomeDescription::SETTING, str_repeat('é', 160));
-        $this->assertSame(str_repeat('é', 160), $this->settings->get(HomeDescription::SETTING));
+        $this->settings->set(HomeDescription::SETTING, str_repeat('Scouts & guides <du> quartier. ', 10));
 
-        $this->expectException(SettingException::class);
-        $this->settings->set(HomeDescription::SETTING, str_repeat('é', 161));
+        $description = HomeDescription::of($this->settings);
+
+        $this->assertLessThanOrEqual(160, mb_strlen($description));
+        $this->assertStringStartsWith('Scouts & guides <du> quartier. Scouts', $description, 'text, not markup');
+        $this->assertStringEndsWith('…', $description);
     }
 
-    public function testTheSettingIsOneLine(): void
+    public function testTheSettingIsPlainTextWithNoPatternTheBrowserCannotRead(): void
     {
-        $this->expectException(SettingException::class);
-        $this->settings->set(HomeDescription::SETTING, "Une ligne\nDeux lignes");
+        $this->settings->set(HomeDescription::SETTING, str_repeat('é', 400));
+
+        $this->assertSame(str_repeat('é', 400), $this->settings->get(HomeDescription::SETTING));
     }
 }
