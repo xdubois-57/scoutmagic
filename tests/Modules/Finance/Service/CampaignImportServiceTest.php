@@ -130,6 +130,35 @@ class CampaignImportServiceTest extends TestCase
         $this->assertSame($this->memberIds['D-100'], $result->rows[0]['member_id']);
     }
 
+    /**
+     * Issue #2228: a free column becomes a variable of the reminder, so an
+     * unformatted number arrives as French Excel shows it. The identifier
+     * and the amount are read exactly as before.
+     */
+    public function testAFreeColumnNumberArrivesAsExcelShowsIt(): void
+    {
+        // Excel stores all seventeen digits of a float (« 80.099999999999994 »);
+        // PHP writes the short form unless told otherwise, which would hide the defect.
+        $precision = ini_set('serialize_precision', '17');
+        $written = ini_set('precision', '17');
+        $path = $this->spreadsheet(
+            ['ID interne', 'Solde', 'Montant'],
+            [[$this->memberIds['D-100'], 80.1, 80.1]]
+        );
+        ini_set('serialize_precision', (string) $precision);
+        ini_set('precision', (string) $written);
+
+        $result = $this->service->read($path);
+
+        $this->assertSame($this->memberIds['D-100'], $result->rows[0]['member_id']);
+        $this->assertSame(8010, $result->rows[0]['amount_cents']);
+        $this->assertSame('80,1', $result->rows[0]['merge_data']['Solde']);
+        $this->assertSame(
+            (string) $this->memberIds['D-100'],
+            $result->rows[0]['merge_data']['ID interne']
+        );
+    }
+
     // ── the refusals ────────────────────────────────────────────────────
 
     /**
