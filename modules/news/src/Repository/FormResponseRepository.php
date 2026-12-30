@@ -261,6 +261,49 @@ class FormResponseRepository
     }
 
     /**
+     * The stored answers of SOME fields over SEVERAL responses, in one
+     * query — what the responses page's totals read (issue #2247): only the
+     * number fields are asked for, so no member or text answer is decrypted
+     * to add figures up. An answer that can no longer be decrypted is left
+     * out, as sumFieldValues() leaves it out.
+     *
+     * @param int[] $responseIds
+     * @param int[] $fieldIds
+     * @return array<int, list<string>> field id => its stored answers
+     */
+    public function getValuesForFields(array $responseIds, array $fieldIds): array
+    {
+        $responseIds = array_values(array_unique(array_map('intval', $responseIds)));
+        $fieldIds = array_values(array_unique(array_map('intval', $fieldIds)));
+        if ($responseIds === [] || $fieldIds === []) {
+            return [];
+        }
+
+        $fieldMarks = implode(',', array_fill(0, count($fieldIds), '?'));
+        $responseMarks = implode(',', array_fill(0, count($responseIds), '?'));
+        $stmt = $this->pdo->prepare(
+            "SELECT field_id, value FROM news_form_response_values
+             WHERE field_id IN ({$fieldMarks}) AND response_id IN ({$responseMarks})"
+        );
+        $stmt->execute(array_merge($fieldIds, $responseIds));
+
+        $values = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            if ($row['value'] === null) {
+                continue;
+            }
+            try {
+                $values[(int) $row['field_id']][] =
+                    $this->encryption->decrypt($row['value'], 'news_form_response_values.value');
+            } catch (DecryptionException) {
+                continue;
+            }
+        }
+
+        return $values;
+    }
+
+    /**
      * Sum of the quantities $field's answers hold across every response
      * (module spec: capacity is the cumulative sum of all responses).
      * Values are encrypted, so this decrypts and sums in PHP — never in

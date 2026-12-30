@@ -225,6 +225,24 @@
                     </tr>
                 </thead>
                 <tbody>
+                    {# The totals of the whole filter, right under the headings
+                       and on every page of it (issue #2247). One cell per column,
+                       in the columns' own order and alignment. #}
+                    {% if totals %}
+                        <tr class="table-group-heading fw-bold" data-response-totals>
+                            <th scope="row">Total ({{ filtered_count }})</th>
+                            {% for field in fields %}
+                                {% if not field.isNonInput() %}<td>{{ totals.fields[field.id] ?? '' }}</td>{% endif %}
+                            {% endfor %}
+                            {% if finance_available %}
+                                <td class="text-end">{{ totals.amount_due|money_cents }}</td>
+                                <td class="text-end">{{ totals.amount_received|money_cents }}</td>
+                                <td></td>
+                            {% endif %}
+                            {% if issues_ticket %}<td></td>{% endif %}
+                            <td></td>
+                        </tr>
+                    {% endif %}
                     {% for row in rows %}
                         <tr>
                             <td>
@@ -272,6 +290,24 @@
         </div>
 
         <div class="d-flex flex-column gap-2 d-md-none">
+            {% if totals %}
+                <div class="card bg-body-tertiary" data-response-totals>
+                    <div class="card-body">
+                        <div class="fw-bold">Total ({{ filtered_count }})</div>
+                        {% for field in fields %}
+                            {% if totals.fields[field.id] is defined %}
+                                <div class="small">{{ field.label }} : <strong>{{ totals.fields[field.id] }}</strong></div>
+                            {% endif %}
+                        {% endfor %}
+                        {% if finance_available %}
+                            <div class="small">
+                                Attendu : <strong>{{ totals.amount_due|money_cents }}</strong>
+                                · Reçu : <strong>{{ totals.amount_received|money_cents }}</strong>
+                            </div>
+                        {% endif %}
+                    </div>
+                </div>
+            {% endif %}
             {% for row in rows %}
                 <div class="card">
                     <div class="card-body">

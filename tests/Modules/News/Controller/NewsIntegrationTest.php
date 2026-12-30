@@ -1260,6 +1260,121 @@ class NewsIntegrationTest extends TestCase
         }
     }
 
+    /**
+     * The « Total » row's cells, in the table's own column order (issue
+     * #2247) — or null when the page shows no totals.
+     *
+     * @return list<string>|null
+     */
+    private static function totalRow(string $body): ?array
+    {
+        if (preg_match('~<tr [^>]*data-response-totals>(.*?)</tr>~s', $body, $row) !== 1) {
+            return null;
+        }
+        preg_match_all('~<t[hd][^>]*>(.*?)</t[hd]>~s', $row[1], $cells);
+
+        return array_map(
+            static fn (string $cell): string => trim(str_replace("\u{a0}", ' ', html_entity_decode($cell))),
+            $cells[1]
+        );
+    }
+
+    /** @param array<string, mixed> $query */
+    private function responsesPage(int $articleId, array $query = []): string
+    {
+        return $this->formController->responses(
+            new Request('GET', '/news/' . $articleId . '/form/responses', $query, [], [], []),
+            ['id' => (string) $articleId]
+        )->getBody();
+    }
+
+    /** @return array{article: int, form: int} */
+    private function unpricedForm(): array
+    {
+        AuthSession::login($this->chiefAccountId, 'chief@test.com', 'chief');
+        $articleId = NewsTestHelper::publish($this->pdo, $this->articleRepository->create('Camp', Article::VISIBILITY_PUBLIC, false, null, null, $this->chiefAccountId));
+        $formId = $this->formRepository->create($articleId, NewsForm::ACCESS_PUBLIC, NewsForm::RESPONSE_LIMIT_UNLIMITED, null, null, false, 'chief', null, null);
+
+        return ['article' => $articleId, 'form' => $formId];
+    }
+
+    public function testTheTotalsAddUpNumberFieldsByTypeUnderTheirOwnColumns(): void
+    {
+        ['article' => $articleId, 'form' => $formId] = $this->unpricedForm();
+        $code = $this->fieldRepository->create($formId, 0, FormField::TYPE_SHORT_TEXT, 'Code', false, null, null, null, null, null);
+        $capped = $this->fieldRepository->create($formId, 1, FormField::TYPE_NUMBER, 'Repas enfants', false, null, null, 500, null, null);
+        $plain = $this->fieldRepository->create($formId, 2, FormField::TYPE_NUMBER, 'Litres', false, null, null, null, null, null);
+        $unused = $this->fieldRepository->create($formId, 3, FormField::TYPE_NUMBER, 'Végétariens', false, null, null, null, null, null);
+        foreach ([
+            // A text that looks like a number is never added up.
+            [$code => '12', $capped => '2', $plain => '1.5', $unused => ''],
+            // A stored quantity the server would refuse today counts nothing.
+            [$code => '30', $capped => '2.7', $plain => '1'],
+            [$capped => '3', $plain => 'beaucoup'],
+        ] as $index => $answers) {
+            $this->responseRepository->create($formId, null, null, "r{$index}@test.com", $answers, null, null);
+        }
+
+        $body = $this->responsesPage($articleId);
+
+        // Contact, Code, Repas enfants, Litres, Végétariens, Actions.
+        $this->assertSame(['Total (3)', '', '5', '2,5', '0', ''], self::totalRow($body));
+        // The same figures on a phone, the number fields alone.
+        $this->assertStringContainsString('Repas enfants : <strong>5</strong>', $body);
+        $this->assertStringContainsString('Litres : <strong>2,5</strong>', $body);
+        $this->assertStringNotContainsString('Code : <strong>', $body);
+        // Without finance there is no money to total.
+        $this->assertStringNotContainsString('Attendu', $body);
+    }
+
+    public function testTheTotalsCoverTheWholeFilterAndItsMoney(): void
+    {
+        $event = $this->crossedEvent();
+
+        $all = $this->responsesBody($event['article']);
+        $unpaid = $this->responsesBody($event['article'], 'in_unpaid');
+
+        // Contact, Nom, Repas adulte, Attendu, Reçu, Paiement, Billet, Actions.
+        $this->assertSame(['Total (4)', '', '8', '120,00 €', '60,00 €', '', '', ''], self::totalRow($all));
+        $this->assertSame(['Total (1)', '', '2', '30,00 €', '0,00 €', '', '', ''], self::totalRow($unpaid));
+    }
+
+    public function testTheTotalsAreTheSameOnEveryPage(): void
+    {
+        ['article' => $articleId, 'form' => $formId] = $this->unpricedForm();
+        $seats = $this->fieldRepository->create($formId, 0, FormField::TYPE_NUMBER, 'Places', false, null, null, null, null, null);
+        for ($i = 0; $i < 51; $i++) {
+            $this->responseRepository->create($formId, null, null, "r{$i}@test.com", [$seats => '2'], null, null);
+        }
+
+        $first = self::totalRow($this->responsesPage($articleId));
+        $second = self::totalRow($this->responsesPage($articleId, ['page' => '2']));
+
+        $this->assertSame(['Total (51)', '102', ''], $first);
+        $this->assertSame($first, $second);
+    }
+
+    public function testNoTotalRowWithoutANumberToAddOrAResponseToShow(): void
+    {
+        $articleId = $this->articleWithOneResponse();
+        AuthSession::login($this->chiefAccountId, 'chief@test.com', 'chief');
+
+        $this->assertNull(self::totalRow($this->responsesPage($articleId)));
+        $this->assertStringNotContainsString('data-response-totals', $this->responsesPage($articleId));
+
+        ['article' => $empty, 'form' => $formId] = $this->unpricedForm();
+        $this->fieldRepository->create($formId, 0, FormField::TYPE_NUMBER, 'Places', false, null, null, null, null, null);
+
+        $this->assertStringNotContainsString('data-response-totals', $this->responsesPage($empty));
+    }
+
+    public function testATotalIsWrittenAsTheSiteWritesANumber(): void
+    {
+        $this->assertSame('0', \Modules\News\Service\ResponseColumns::quantity(0.0));
+        $this->assertSame('1 250', \Modules\News\Service\ResponseColumns::quantity(1250.0));
+        $this->assertSame('0,3', \Modules\News\Service\ResponseColumns::quantity(0.1 + 0.2));
+    }
+
     public function testResponsesPageRejectsRoleBelowResponseRoleMin(): void
     {
         AuthSession::login($this->chiefAccountId, 'chief@test.com', 'identified');

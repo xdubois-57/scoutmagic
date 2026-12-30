@@ -249,6 +249,15 @@ class ResponseColumns
     }
 
     /**
+     * A total of counted things as the site writes a number: « 12 »,
+     * « 1 250 », « 2,5 » — no trailing zeros (issue #2247).
+     */
+    public static function quantity(float $total): string
+    {
+        return rtrim(rtrim(number_format($total, 6, ',', ' '), '0'), ',');
+    }
+
+    /**
      * @param array<int, string> $answers
      */
     private function fieldValue(ResponseColumn $column, array $answers): string

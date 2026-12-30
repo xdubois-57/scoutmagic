@@ -467,6 +467,8 @@ class FormController extends AbstractController
             // to fifty people when they are writing to three hundred is
             // the kind of difference that only shows after the send.
             'filtered_count' => count($filtered),
+            // Over the whole filter too, never the page's rows.
+            'totals' => $this->totalsOf($fields, $filtered),
             // The ticket column and the cross filter only mean anything
             // on a form that delivers a ticket; on one that does not,
             // this screen is exactly what it was.
@@ -513,6 +515,41 @@ class FormController extends AbstractController
             'mail_draft_unpaid_count' => count(self::applyAudience($rows, self::AUDIENCE_UNPAID)),
             'csrf_token' => CsrfGuard::generateToken(),
         ]);
+    }
+
+    /**
+     * The « Total » row of the responses page (issue #2247): every number
+     * field, and the two money columns where the screen shows them, over
+     * the responses of the active filter. Null when the table has nothing
+     * to add up.
+     *
+     * The money is summed in cents from the very figures the rows print; a
+     * response without a receivable adds nothing.
+     *
+     * @param FormField[] $fields
+     * @param array<
+     *     int,
+     *     array{response: FormResponse, payment: ?array{amount_due: int, amount_received: int, status: string}}
+     * > $rows
+     * @return array{fields: array<int, string>, amount_due: int, amount_received: int}|null
+     */
+    private function totalsOf(array $fields, array $rows): ?array
+    {
+        $numbers = $this->responseService->numberTotals(
+            $fields,
+            array_map(static fn (array $row): int => $row['response']->id, $rows)
+        );
+        if ($numbers === [] && $this->expectedReceivable === null) {
+            return null;
+        }
+
+        $payments = array_filter(array_column($rows, 'payment'));
+
+        return [
+            'fields' => array_map(ResponseColumns::quantity(...), $numbers),
+            'amount_due' => array_sum(array_column($payments, 'amount_due')),
+            'amount_received' => array_sum(array_column($payments, 'amount_received')),
+        ];
     }
 
     /**
