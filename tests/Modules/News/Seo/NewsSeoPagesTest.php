@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Tests\Modules\News\Seo;
 
+use Core\File\FilePublicIds;
+use Core\File\FileRepository;
 use Core\Seo\SeoPage;
 use Modules\News\Repository\Article;
 use Modules\News\Repository\ArticleRepository;
@@ -123,6 +125,37 @@ final class NewsSeoPagesTest extends TestCase
         $id = $this->published(Article::VISIBILITY_PUBLIC, true, (new \DateTimeImmutable())->format('Y-m-d'));
 
         $this->assertContains('/news/' . $id, $this->paths());
+    }
+
+    public function testTheListLooksUpEveryCoverAtOnce(): void
+    {
+        $covers = [];
+        foreach ([701, 702, 703] as $fileId) {
+            $id = $this->articles->create('Article', Article::VISIBILITY_PUBLIC, true, null, null, 1, null, $fileId);
+            $this->articles->setPublication($id, Article::STATUS_PUBLISHED, date('Y-m-d H:i:s', strtotime('-1 day')));
+            $covers[$id] = $fileId;
+        }
+        $lookups = [];
+        $files = $this->createStub(FileRepository::class);
+        $files->method('publicIdsFor')->willReturnCallback(static function (array $ids) use (&$lookups): array {
+            $lookups[] = $ids;
+            return array_combine($ids, array_map(static fn (int $id): string => sprintf('%022d', $id), $ids));
+        });
+        $files->method('mintPublicIdsFor')->willReturn([]);
+        FilePublicIds::useRepository($files);
+        try {
+            $images = [];
+            foreach ($this->provider()->seoPages() as $page) {
+                $images[$page->path] = $page->structuredData['image'] ?? null;
+            }
+        } finally {
+            FilePublicIds::useRepository(null);
+        }
+
+        $this->assertCount(1, $lookups, 'one query for every cover, not one per article');
+        foreach ($covers as $id => $fileId) {
+            $this->assertSame('/files/' . sprintf('%022d', $fileId), $images['/news/' . $id]);
+        }
     }
 
     public function testAnArticleIsDescribedAsAnArticle(): void
