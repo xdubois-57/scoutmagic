@@ -210,9 +210,24 @@ abstract class FakeSeoPages implements SeoPageProvider
     {
     }
 
+    /** @var list<string> every path asked, in order: Core\Seo\SeoPageLocator asks only the providers it must */
+    public array $asked = [];
+
     public function seoPages(): array
     {
         return $this->pages;
+    }
+
+    public function seoPage(string $path): ?SeoPage
+    {
+        $this->asked[] = $path;
+        foreach ($this->pages as $page) {
+            if ($page->path === $path) {
+                return $page;
+            }
+        }
+
+        return null;
     }
 }
 

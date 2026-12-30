@@ -1333,7 +1333,9 @@ class ModuleSettingsAreReadInTheirScopeTest extends TestCase
         // `UnitAddresses::register()` rather than repeating its four
         // `register()` calls, so that tests go through the real
         // declarations.
-        foreach (['public/index.php', 'public/cron.php', 'core/Config/UnitAddresses.php'] as $root) {
+        // Core\Seo\HomeDescription does the same for its one key (#2191).
+        $roots = ['public/index.php', 'public/cron.php', 'core/Config/UnitAddresses.php', 'core/Seo/HomeDescription.php'];
+        foreach ($roots as $root) {
             foreach (self::registeredIn(self::root() . '/' . $root) as $key) {
                 $keys[$key] = true;
             }

@@ -747,6 +747,9 @@ if ($sessionAwaitsFirewall) {
 // The unit's legal postal address and its premises (issue #497). Declared
 // by the class that reads them, so a test registers the real thing.
 \Core\Config\UnitAddresses::register($settingService);
+// The home page's description for search engines (#2191, D4), declared by
+// the class that reads it.
+\Core\Seo\HomeDescription::register($settingService);
 // The site-wide cut-out for contact synchronisation (Core\Contact\Device,
 // ARCHITECTURE.md §8.117). Default '1': it is a cut-out, not an opt-in —
 // nothing synchronises until an administrator has registered a device
@@ -2568,6 +2571,20 @@ if ($settingService->get('remote_backup_settings_pruned') !== '1') {
     $settingRepo->updateValue(null, 'remote_backup_settings_pruned', '1');
 }
 
+// The pages offered to search engines (Core\Seo, #2191): the entries, the
+// core's and those ModuleManager registers for each enabled module, and the
+// providers they name by class — the same pair as Core\Offline's. The
+// global `seo_meta` gives base.html.twig the canonical address and the
+// description of the page being shown (lot C), asked lazily.
+$seoRegistry = new \Core\Seo\SeoRegistry();
+$seoPageProviders = new \Core\Seo\SeoPageProviders();
+$twig->addGlobal('seo_meta', new \Core\Seo\SeoMeta(
+    new \Core\Seo\SeoPageLocator($seoRegistry, $seoPageProviders),
+    $settingService,
+    $request->getMethod(),
+    $request->getPath()
+));
+
 // Register param() Twig function — reads from settings database
 $twig->addFunction(new TwigFunction(
     'param',
@@ -4385,11 +4402,8 @@ $offlineWhitelist = new OfflineWhitelist();
 // from its own block, as its hooks are.
 $offlinePageProviders = new \Core\Offline\OfflinePageProviders();
 
-// The pages offered to search engines (Core\Seo, #2191) — the same pair as
-// the two above: the entries, the core's and those ModuleManager registers
-// for each enabled module, and the providers they name by class.
-$seoRegistry = new \Core\Seo\SeoRegistry();
-$seoPageProviders = new \Core\Seo\SeoPageProviders();
+// $seoRegistry and $seoPageProviders (Core\Seo, #2191) are built with
+// seo_meta(), before the modules load.
 
 // Contextual help (Core\Help, ARCHITECTURE.md §8.64) — same single-shared-
 // instance reasoning as $offlineWhitelist just above: core topics live in
@@ -8595,7 +8609,7 @@ $frontController->registerController(
 );
 // The sitemap (#2191): the core's own pages are registered here, a
 // module's from its own block below, as its offline pages are.
-$seoPageProviders->register(new \Core\Seo\CoreSeoPages($textPageRepository, $editableContentRepo));
+$seoPageProviders->register(new \Core\Seo\CoreSeoPages($textPageRepository, $editableContentRepo, $settingService));
 $frontController->registerController(
     \Core\Http\Controller\SitemapController::class,
     new \Core\Http\Controller\SitemapController(
@@ -14591,7 +14605,7 @@ if ($isEnabled('rental')) {
 
     $rentalAssetRepository = new \Modules\Rental\Repository\RentalAssetRepository($pdo, $encryptionService);
     // The rentals offered to search engines (#2191), named by the module's `seo` entry.
-    $seoPageProviders->register(new \Modules\Rental\Seo\RentalSeoPages($rentalAssetRepository));
+    $seoPageProviders->register(new \Modules\Rental\Seo\RentalSeoPages($rentalAssetRepository, $editableContentService));
     $rentalManagerRepository = new \Modules\Rental\Repository\RentalAssetManagerRepository($pdo);
 
     // Reconcile this module's manager references after a Desk import
