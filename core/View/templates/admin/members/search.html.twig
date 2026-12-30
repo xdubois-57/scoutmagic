@@ -41,13 +41,14 @@
         {% endif %}
     </form>
 
-    {% if query is empty %}
+    {% if not searched %}
         <p class="text-body-secondary fst-italic">
-            Entrez un nom, prénom, email ou téléphone pour rechercher un membre.
+            Entrez un nom, prénom, email ou téléphone pour rechercher un membre,
+            ou lancez la recherche sans rien écrire pour voir toute la liste.
         </p>
     {% elseif results is empty %}
         {% include 'partials/empty_state.html.twig' with {
-            message: 'Aucun membre trouvé pour « ' ~ query ~ ' ».',
+            message: query is empty ? 'Aucun membre dans cette liste.' : 'Aucun membre trouvé pour « ' ~ query ~ ' ».',
             compact: true,
         } only %}
     {% else %}
@@ -68,7 +69,12 @@
                 </label>
                 <span class="small text-body-secondary ms-1">{{ results|length }} résultat{{ results|length > 1 ? 's' : '' }}</span>
                 <div class="d-flex flex-wrap gap-2 ms-auto">
-                    <a href="/admin/members/export?q={{ query|url_encode }}&amp;scope={{ scope }}" class="btn btn-sm btn-outline-primary">
+                    {# The id lets the script send « everything ticked » here.
+                       Not on the widened search, where the ticked rows are
+                       not what « all results » exports. `download`: the page
+                       stays, so no navigation bar may start for it. #}
+                    <a href="/admin/members/export?q={{ query|url_encode }}&amp;scope={{ scope }}" class="btn btn-sm btn-outline-primary" download
+                       {% if not all_years %}id="member-export-all-link"{% endif %}>
                         <i class="bi bi-file-earmark-spreadsheet" aria-hidden="true"></i> Exporter les résultats
                     </a>
                     {# Not disabled in the markup: without JS the form still

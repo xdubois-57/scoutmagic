@@ -261,6 +261,7 @@ final class MemberExportRowBuilder
             leaving: $record->leaving,
             leavingComment: $record->leavingComment,
             handicap: $record->handicap,
+            feeDeskCode: $record->feeDeskCode,
             movementStatusLabel: $movement->status->label(),
             previousSectionName: $previousSection['name'] ?? $previousSection['desk_code'] ?? null,
             previousBranchName: $previousSection['branch_name'] ?? null

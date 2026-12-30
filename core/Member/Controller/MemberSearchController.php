@@ -73,22 +73,29 @@ class MemberSearchController extends AbstractController
         $role = Role::fromString(AuthSession::getRole());
         $effective = $this->resolver->getEffectiveYear(ScoutYearSession::getPreviewId(), $role);
 
+        // A search submitted with no text asks for the whole list (issue
+        // #2245); a bare visit to the page, with no `q` at all, does not.
+        $searched = $request->getQuery('q') !== null;
         $query = trim((string) $request->getQuery('q', ''));
         $scope = MemberSearchService::normalizeScope($request->getQuery('scope'));
         // Widening to the past years is an explicit act, never a default
         // and never a keystroke: every extra year is a whole year of
         // AES decryption in PHP (Service\MemberSearchService's own
         // docblock). The page offers a button; this reads what it sent.
-        $allYears = $request->getQuery('annees') === '1';
+        // Never for the whole list: that would be every member there ever was.
+        $allYears = $query !== '' && $request->getQuery('annees') === '1';
 
         $results = [];
         if ($query !== '') {
             $results = $allYears
                 ? $this->searchService->searchAllYears($query, $scope, $effective->id)
                 : $this->searchService->searchGrouped($effective->id, $query, $scope, $effective->id);
+        } elseif ($searched) {
+            $results = $this->searchService->listYearGrouped($effective->id, $scope, $effective->id);
         }
 
         return $this->render('admin/members/search.html.twig', [
+            'searched' => $searched,
             'query' => $query,
             'results' => $results,
             'scope' => $scope,
@@ -491,7 +498,8 @@ class MemberSearchController extends AbstractController
     }
 
     /**
-     * GET /admin/members/export — the current search's results (?q=...) or
+     * GET /admin/members/export — the current search's results (?q=..., the
+     * whole list when it is empty) or
      * an explicit selection of them (?selected[]=...) as a canonical
      * member .xlsx (Core\Member\Export — same generic, mail-merge-reusable
      * format as every member export on the site, ARCHITECTURE.md §8.61).
@@ -519,6 +527,14 @@ class MemberSearchController extends AbstractController
             $scope = 'selection';
         } else {
             $query = trim((string) $request->getQuery('q', ''));
+            $scopeFilter = MemberSearchService::normalizeScope($request->getQuery('scope'));
+            // As on the page: an empty `q` is the whole list, no `q` at all
+            // is nothing to export.
+            $matches = match (true) {
+                $request->getQuery('q') === null => [],
+                $query === '' => $this->searchService->listYear($effective->id, $scopeFilter),
+                default => $this->searchService->search($effective->id, $query, $scopeFilter),
+            };
             // The same membership scope the screen is showing — exporting
             // the actives while looking at « Tous » would be a surprise.
             // Never the widened past-year search, though: the canonical
@@ -526,11 +542,7 @@ class MemberSearchController extends AbstractController
             // former member has no row in this one.
             $memberYearIds = array_map(
                 fn(\Core\Member\Service\MemberSearchResult $r) => $r->memberYearId,
-                $this->searchService->search(
-                    $effective->id,
-                    $query,
-                    MemberSearchService::normalizeScope($request->getQuery('scope'))
-                )
+                $matches
             );
             $scope = 'search';
         }

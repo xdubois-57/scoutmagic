@@ -117,7 +117,8 @@ final class SectionRosterRepository
                     'leaving_comment_encrypted',
                     'member_years.leaving_comment'
                 ),
-                handicap: $this->decryptOptional($row, 'handicap_encrypted', 'member_years.handicap')
+                handicap: $this->decryptOptional($row, 'handicap_encrypted', 'member_years.handicap'),
+                feeDeskCode: $row['fee_desk_code'] !== null ? (string) $row['fee_desk_code'] : null
             );
         }
 
@@ -253,9 +254,10 @@ final class SectionRosterRepository
 
         $placeholders = implode(',', array_fill(0, count($memberYearIds), '?'));
         $stmt = $this->pdo->prepare(
-            "SELECT my.*, m.desk_id
+            "SELECT my.*, m.desk_id, fc.desk_code AS fee_desk_code
              FROM member_years my
              JOIN members m ON my.member_id = m.id
+             LEFT JOIN fee_categories fc ON fc.id = my.fee_category_id
              WHERE my.id IN ($placeholders)"
         );
         $stmt->execute($memberYearIds);

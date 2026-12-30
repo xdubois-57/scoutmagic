@@ -17,6 +17,9 @@ namespace Core\Member\Export;
  * name (SECURITY.md §5). {@see \Core\Member\SectionRosterRepository::findExportRecords()}
  * spells them once and hands back this.
  *
+ * $feeDeskCode is the fee category as Desk wrote it
+ * (`fee_categories.desk_code`), null when the year carries none.
+ *
  * The address fields are those of the member_year's FIRST address (lowest
  * id), the one the export has always shown; all six are null when it has
  * none. Nothing is formatted here — phone normalisation and the e-mail
@@ -53,7 +56,8 @@ final readonly class MemberExportRecord
         public ?string $supplementaryInsurance,
         public bool $leaving,
         public ?string $leavingComment,
-        public ?string $handicap
+        public ?string $handicap,
+        public ?string $feeDeskCode
     ) {
     }
 }

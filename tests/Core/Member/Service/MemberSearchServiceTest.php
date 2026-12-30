@@ -139,6 +139,24 @@ class MemberSearchServiceTest extends TestCase
         $this->assertSame([], $this->service->search($this->yearId, '   '));
     }
 
+    /** Issue #2245: a search with no text lists the year, under the chosen filter. */
+    public function testListYearReturnsEveryMemberOfTheScope(): void
+    {
+        $this->insertMember('Bob', 'Zorro');
+        $this->insertMember('Alice', 'Alpha');
+        $this->insertMember('Carl', 'Mira', active: false);
+
+        $names = static fn(array $rows): array => array_map(static fn($r) => $r->lastName, $rows);
+
+        $this->assertSame(['Alpha', 'Zorro'], $names($this->service->listYear($this->yearId)));
+        $this->assertSame(['Mira'], $names($this->service->listYear($this->yearId, MemberSearchService::SCOPE_INACTIVE)));
+        $this->assertSame(
+            ['Alpha', 'Mira', 'Zorro'],
+            $names($this->service->listYear($this->yearId, MemberSearchService::SCOPE_ALL))
+        );
+        $this->assertCount(2, $this->service->listYearGrouped($this->yearId, 'active', $this->yearId));
+    }
+
     public function testResultsSortedByLastNameThenFirstName(): void
     {
         $this->insertMember('Bob', 'Zorro', email: 'x@a.be');

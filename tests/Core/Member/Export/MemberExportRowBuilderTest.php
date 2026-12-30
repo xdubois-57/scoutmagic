@@ -262,6 +262,71 @@ class MemberExportRowBuilderTest extends TestCase
         $this->assertSame('Section B', $bob->sectionName);
     }
 
+    /**
+     * Issue #2245: the fee category exactly as Desk wrote it, the one of the
+     * exported year, and nothing when the year carries none.
+     */
+    public function testEachRowCarriesTheDeskFeeCodeOfTheExportedYear(): void
+    {
+        $branchId = $this->createBranch('LOU', 'Louveteaux', 20);
+        $sectionId = $this->createSection('LOU01', $branchId, 'Ma section');
+        $codes = ['N_N_COTISATION NORMALE', 'C_C_COTISATION COUPLE', 'F_F_COTISATION FAMILLE'];
+        $memberYearIds = [];
+        foreach (['Alice', 'Bob', 'Chloé', 'Denis'] as $index => $firstName) {
+            $memberYearIds[$firstName] = $this->createMember($sectionId, $firstName, 'identified');
+            if (isset($codes[$index])) {
+                $this->setFeeCode($memberYearIds[$firstName], $codes[$index]);
+            }
+        }
+        // Alice paid another fee the year before.
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date) VALUES ('2024-2025', '2024-09-01', '2025-08-31')");
+        $pastYearId = (int) $this->pdo->lastInsertId();
+        $memberOfAlice = $this->pdo->prepare('SELECT member_id FROM member_years WHERE id = ?');
+        $memberOfAlice->execute([$memberYearIds['Alice']]);
+        $memberId = (int) $memberOfAlice->fetchColumn();
+        $currentYearId = $this->scoutYearId;
+        $this->scoutYearId = $pastYearId;
+        $pastMemberYearId = $this->insertMemberYear($memberId, 'Alice', null, null, null);
+        $this->scoutYearId = $currentYearId;
+        $this->setFeeCode($pastMemberYearId, 'F_F_COTISATION FAMILLE');
+
+        $byName = [];
+        foreach ($this->builder->buildForSections([$sectionId], $currentYearId, $this->everySection()) as $row) {
+            $byName[$row->firstName] = $row->feeDeskCode;
+        }
+        $this->assertSame(
+            ['Alice' => $codes[0], 'Bob' => $codes[1], 'Chloé' => $codes[2], 'Denis' => null],
+            [
+                'Alice' => $byName['Alice'],
+                'Bob' => $byName['Bob'],
+                'Chloé' => $byName['Chloé'],
+                'Denis' => $byName['Denis'],
+            ]
+        );
+        $this->assertSame(
+            'F_F_COTISATION FAMILLE',
+            $this->builder->buildForMemberYears([$pastMemberYearId], $pastYearId)[0]->feeDeskCode
+        );
+        $this->assertSame(
+            'N_N_COTISATION NORMALE',
+            $this->builder->buildForMemberYears([$memberYearIds['Alice']], $currentYearId)[0]->feeDeskCode
+        );
+    }
+
+    private function setFeeCode(int $memberYearId, string $deskCode): void
+    {
+        $find = $this->pdo->prepare('SELECT id FROM fee_categories WHERE desk_code = ?');
+        $find->execute([$deskCode]);
+        $feeId = $find->fetchColumn();
+        if ($feeId === false) {
+            $this->pdo->prepare('INSERT INTO fee_categories (desk_code, label) VALUES (?, ?)')
+                ->execute([$deskCode, 'Un libellé choisi par l\'unité']);
+            $feeId = $this->pdo->lastInsertId();
+        }
+        $this->pdo->prepare('UPDATE member_years SET fee_category_id = ? WHERE id = ?')
+            ->execute([(int) $feeId, $memberYearId]);
+    }
+
     private function everySection(): SectionContactAccess
     {
         return SectionContactAccess::forViewer(Role::CHIEF, []);

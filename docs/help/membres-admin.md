@@ -16,6 +16,9 @@ recherche ignore accents et majuscules, et porte sur le nom, le prénom,
 le totem, l'adresse e-mail, le téléphone, la section, la fonction et
 l'adresse postale.
 
+Lancez la recherche sans rien écrire pour voir toute la liste de
+l'année, selon le filtre choisi.
+
 Touchez un résultat pour ouvrir la fiche de la personne, sur sa propre
 page — voir le sujet « La fiche d'un membre ».
 
@@ -43,10 +46,15 @@ des lignes pour n'exporter que « la sélection ». Les deux boutons
 coexistent et ne font pas la même chose. L'export suit le filtre
 affiché à l'écran.
 
+Pour exporter des membres : lancez une recherche (vide pour toute la
+liste), puis choisissez l'un des deux boutons.
+
 Le fichier obtenu est réutilisable tel quel comme liste de
 destinataires du publipostage. Les colonnes s'adaptent à votre rôle —
 les informations les plus sensibles n'y figurent que pour un chef
-d'unité.
+d'unité. C'est le cas de **Tarif Desk**, le tarif de cotisation tel que
+Desk l'écrit (par exemple `C_C_COTISATION COUPLE`), vide quand Desk
+n'en donne aucun.
 
 > Un ancien membre n'a pas de ligne dans l'année en cours : sa case à
 > cocher n'apparaît pas, et il ne figure dans aucun export.

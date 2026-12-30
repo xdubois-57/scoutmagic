@@ -102,6 +102,20 @@
         });
         checkboxes.forEach(function (cb) { cb.addEventListener('change', refresh); });
         refresh();
+
+        // « Everything ticked » is « all the results », and is asked for as
+        // such: the whole list's ids would not fit in the address a GET
+        // form builds, and the server would refuse the request.
+        var form = document.getElementById('member-export-form');
+        var allLink = document.getElementById('member-export-all-link');
+        if (form && allLink) {
+            form.addEventListener('submit', function (event) {
+                if (checkboxes.length && checkboxes.every(function (cb) { return cb.checked; })) {
+                    event.preventDefault();
+                    allLink.click();
+                }
+            });
+        }
     })();
 
     // The scroll-into-view that used to live here is gone with the card it

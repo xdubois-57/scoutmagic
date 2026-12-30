@@ -28,7 +28,7 @@ use Core\Security\Role;
  * Every column has a minimum role (Core\Security\Role). A caller building
  * an export always filters this list against the ACTUAL exporting user's
  * role (never wider than what the calling page's own role_min already
- * requires) — see MemberExportService::build(). Two columns are
+ * requires) — see MemberExportService::build(). Some columns are
  * deliberately gated higher than the rest of this generic member data:
  * - leaving/leaving comment: mirrors the "Départs" page's own
  *   role_min ('chief') — an intendant cannot see this anywhere else in the
@@ -36,6 +36,8 @@ use Core\Security\Role;
  * - handicap: GDPR special-category health data (SECURITY.md §5) — gated
  *   at 'admin', stricter than this generic export's own floor, as a
  *   deliberately conservative choice for a field this sensitive.
+ * - Desk fee category: it says what a family pays — 'admin' only, on
+ *   every page that exports, « Animés de la section » included.
  *
  * Never included, by design (SECURITY.md/AGENTS.md): raw encrypted BLOBs,
  * blind indexes, hashes, tokens, or any other technical/internal value —
@@ -267,6 +269,17 @@ final class MemberExportColumns
                 Role::ADMIN,
                 MemberExportField::TYPE_TEXT,
                 fn(MemberExportRow $r) => $r->handicap
+            ),
+
+            // The fee category exactly as Desk wrote it, for the unit's
+            // chiefs only (issue #2245): it says what a family pays. Core
+            // data (`member_years.fee_category_id`), never a module's.
+            new MemberExportField(
+                'fee_desk_code',
+                'Tarif Desk',
+                Role::ADMIN,
+                MemberExportField::TYPE_TEXT,
+                fn(MemberExportRow $r) => $r->feeDeskCode
             ),
 
             new MemberExportField(

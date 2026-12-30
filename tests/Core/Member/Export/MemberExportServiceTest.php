@@ -54,6 +54,7 @@ class MemberExportServiceTest extends TestCase
             'leaving' => false,
             'leavingComment' => null,
             'handicap' => null,
+            'feeDeskCode' => null,
             'movementStatusLabel' => 'Continuité',
             'previousSectionName' => null,
             'previousBranchName' => null,
@@ -244,6 +245,33 @@ class MemberExportServiceTest extends TestCase
 
         unlink($adminResult['path']);
         unlink($intendantResult['path']);
+    }
+
+    /** Issue #2245: what a family pays is the unit chiefs' to see, nobody else's. */
+    public function testTheDeskFeeColumnIsForAdminsAndSuperadminsOnly(): void
+    {
+        $row = $this->row(['feeDeskCode' => 'C_C_COTISATION COUPLE']);
+
+        foreach ([Role::ADMIN, Role::SUPERADMIN] as $role) {
+            $result = $this->buildAndReload([$row], $role);
+            $column = array_search('Tarif Desk', $this->headerRow($result['spreadsheet']), true);
+            $this->assertIsInt($column, $role->value . ' must get the column');
+            $this->assertSame(
+                'C_C_COTISATION COUPLE',
+                $result['spreadsheet']->getActiveSheet()->getCell([$column + 1, 2])->getValue()
+            );
+            unlink($result['path']);
+        }
+
+        foreach ([Role::CHIEF, Role::INTENDANT] as $role) {
+            $result = $this->buildAndReload([$row], $role);
+            $sheet = $result['spreadsheet']->getActiveSheet();
+            $this->assertNotContains('Tarif Desk', $this->headerRow($result['spreadsheet']), $role->value);
+            foreach ($sheet->toArray() as $line) {
+                $this->assertNotContains('C_C_COTISATION COUPLE', $line, $role->value);
+            }
+            unlink($result['path']);
+        }
     }
 
     public function testChiefSeesTheLeavingColumnsButIntendantDoesNot(): void

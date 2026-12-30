@@ -3701,6 +3701,19 @@ never exported. The journal entry (`member_search_exported`) records
 counts and scope only, never the query text: a search query is typically
 somebody's name.
 
+**A `q` that is present but empty is the whole list** (issue #2245), on the
+page and in the export: `MemberSearchService::listYear()` /
+`listYearGrouped()`, under the same membership scope, never widened to past
+years. No `q` at all stays a bare visit (and nothing to export). With every
+box ticked the script follows « Exporter les résultats » instead of
+submitting the ids, which would not fit in a GET address.
+
+**« Tarif Desk »** (issue #2245) is `fee_categories.desk_code` of the
+exported year's `member_years.fee_category_id` — core data, no module
+needed — joined in `SectionRosterRepository::findExportRecords()`'s one
+query and gated at `admin` by its column, on this page as on « Animés de la
+section ».
+
 The rows come from a second small builder entry point,
 `MemberExportRowBuilder::buildForMemberYears()` — exactly the "a future
 screen with a different selection gets its own small builder, never its
