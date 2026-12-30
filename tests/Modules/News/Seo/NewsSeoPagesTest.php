@@ -105,6 +105,30 @@ final class NewsSeoPagesTest extends TestCase
         $this->assertContains('/news/' . $id, $this->paths());
     }
 
+    public function testAnArticleIsDescribedAsAnArticle(): void
+    {
+        $id = $this->published(Article::VISIBILITY_PUBLIC, true);
+        $article = $this->articles->findById($id);
+        $this->assertNotNull($article);
+
+        $data = $this->provider()->seoPage('/news/' . $id)?->structuredData;
+
+        $this->assertNotNull($data);
+        $this->assertSame('Article', $data['@type']);
+        $this->assertSame($article->title, $data['headline']);
+        $this->assertSame('/news/' . $id, $data['url']);
+        $this->assertSame(
+            (new \DateTimeImmutable((string) $article->publishedAt))->format(\DateTimeInterface::ATOM),
+            $data['datePublished']
+        );
+        $this->assertSame(
+            (new \DateTimeImmutable($article->updatedAt))->format(\DateTimeInterface::ATOM),
+            $data['dateModified']
+        );
+        $this->assertNull($data['image'], 'no cover, no image');
+        $this->assertNull($this->provider()->seoPage('/news')?->structuredData, 'the list is no article');
+    }
+
     public function testTheArticleSaysWhenItLastChanged(): void
     {
         $id = $this->published(Article::VISIBILITY_PUBLIC, true);

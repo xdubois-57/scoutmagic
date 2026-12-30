@@ -35,7 +35,10 @@ final class SeoMetaTest extends TestCase
     {
         $this->settings = new SettingService(new SettingRepository(DatabaseTestHelper::createTestDatabase()));
         $this->settings->register('base_url', '', 'url', 'URL de base', '');
-        $this->home = new FakeHomePages([new SeoPage('/', null, 'Accueil'), new SeoPage('/pages/asbl')]);
+        $this->home = new FakeHomePages([
+            new SeoPage('/', null, 'Accueil', ['@type' => 'Organization', 'url' => '/', 'name' => 'Unité']),
+            new SeoPage('/pages/asbl'),
+        ]);
     }
 
     private function meta(string $path, string $method = 'GET'): SeoMeta
@@ -54,11 +57,16 @@ final class SeoMetaTest extends TestCase
         $this->settings->set('base_url', 'https://unite.example/');
 
         $this->assertSame(
-            ['canonical' => 'https://unite.example/', 'description' => 'Accueil'],
+            [
+                'canonical' => 'https://unite.example/',
+                'description' => 'Accueil',
+                'json_ld' => '{"@context":"https://schema.org","@type":"Organization","url":"https://unite.example/",'
+                    . '"name":"Unité"}',
+            ],
             $this->meta('/')->current()
         );
         $this->assertSame(
-            ['canonical' => 'https://unite.example/pages/asbl', 'description' => null],
+            ['canonical' => 'https://unite.example/pages/asbl', 'description' => null, 'json_ld' => null],
             $this->meta('/pages/asbl')->current()
         );
     }

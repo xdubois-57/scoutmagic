@@ -10,6 +10,7 @@ namespace Core\Seo;
 
 use Core\Config\SettingService;
 use Core\Page\TextPage;
+use Core\Photo\UnitLogoService;
 use Core\Page\TextPageRepository;
 use Core\Service\DateInput;
 use Core\View\EditableContentRepository;
@@ -26,6 +27,12 @@ use Core\View\EditableContentRepository;
  *
  * Descriptions (D4, D5): the home page's is Core\Seo\HomeDescription's; a
  * free-text page's is the start of its own text (Core\Seo\Excerpt).
+ *
+ * The home page also describes the unit as a schema.org `Organization`
+ * (lot D): its name, its address, its logo when the unit uploaded one (the
+ * shipped icon is ScoutMagic's, not the unit's), and the contact address
+ * the Contact page already shows. Never a postal address: no public page
+ * shows one.
  */
 final class CoreSeoPages implements SeoPageProvider
 {
@@ -33,6 +40,7 @@ final class CoreSeoPages implements SeoPageProvider
         private readonly TextPageRepository $textPages,
         private readonly EditableContentRepository $contents,
         private readonly SettingService $settings,
+        private readonly UnitLogoService $logo,
     ) {
     }
 
@@ -64,7 +72,13 @@ final class CoreSeoPages implements SeoPageProvider
 
     private function home(): SeoPage
     {
-        return new SeoPage('/', null, HomeDescription::of($this->settings));
+        return new SeoPage('/', null, HomeDescription::of($this->settings), [
+            '@type' => 'Organization',
+            'name' => trim((string) ($this->settings->get('site_name') ?? '')),
+            'url' => '/',
+            'logo' => $this->logo->hasCustomLogo() ? '/pwa/icon-512.png' : null,
+            'email' => trim((string) ($this->settings->get('contact_email') ?? '')),
+        ]);
     }
 
     /** The one rule for a free-text page, for the list and for the page alike. */

@@ -15,13 +15,15 @@ use Core\Config\SettingService;
  * it is one the site offers to search engines (#2191, lot C) — the Twig
  * global `seo_meta`, read by `base.html.twig`.
  *
+ * With its JSON-LD block (lot D) when the page has one.
+ *
  * Asked lazily: only a page that renders the base layout pays for the one
  * lookup, once per request. Nothing without `base_url` (D3), nothing for a
  * request other than GET, and nothing for a page no entry offers.
  */
 final class SeoMeta
 {
-    /** @var array{canonical: string, description: ?string}|null|false false until asked */
+    /** @var array{canonical: string, description: ?string, json_ld: ?string}|null|false false until asked */
     private array|null|false $answer = false;
 
     public function __construct(
@@ -32,7 +34,7 @@ final class SeoMeta
     ) {
     }
 
-    /** @return array{canonical: string, description: ?string}|null */
+    /** @return array{canonical: string, description: ?string, json_ld: ?string}|null */
     public function current(): ?array
     {
         if ($this->answer === false) {
@@ -42,7 +44,7 @@ final class SeoMeta
         return $this->answer;
     }
 
-    /** @return array{canonical: string, description: ?string}|null */
+    /** @return array{canonical: string, description: ?string, json_ld: ?string}|null */
     private function compute(): ?array
     {
         if ($this->method !== 'GET') {
@@ -54,6 +56,14 @@ final class SeoMeta
         }
         $page = $this->locator->find($this->path);
 
-        return $page === null ? null : ['canonical' => $origin . $page->path, 'description' => $page->description];
+        if ($page === null) {
+            return null;
+        }
+
+        return [
+            'canonical' => $origin . $page->path,
+            'description' => $page->description,
+            'json_ld' => $page->structuredData !== null ? StructuredData::toJson($page->structuredData, $origin) : null,
+        ];
     }
 }
