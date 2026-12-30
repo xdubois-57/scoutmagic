@@ -193,11 +193,13 @@ class MemberSearchService
     {
         $scope = self::normalizeScope($scope);
 
-        return array_values(array_filter($pool, static fn(MemberSearchResult $m): bool => match ($scope) {
+        $wanted = static fn(MemberSearchResult $m): bool => match ($scope) {
             self::SCOPE_ACTIVE => $m->isActive,
             self::SCOPE_INACTIVE => !$m->isActive,
             default => true,
-        }));
+        };
+
+        return array_values(array_filter($pool, $wanted));
     }
 
     /**
