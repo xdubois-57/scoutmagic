@@ -69,8 +69,14 @@ final class TaskCapabilitiesAreRegisteredTest extends TestCase
 
         $found = [];
         // getForErasure() answers for a disabled module too, but it is just as
-        // null for an interface nobody registered (#1682).
-        preg_match_all('/\$context->(?:getOptional|getForErasure)\(\s*([\\\\\w]+)::class/', $source, $calls);
+        // null for an interface nobody registered (#1682). getOptionalFor()
+        // asks one module's answer to a per-module hook (#2188): null when no
+        // module registered one, the same silence.
+        preg_match_all(
+            '/\$context->(?:getOptional|getOptionalFor|getForErasure)\(\s*([\\\\\w]+)::class/',
+            $source,
+            $calls
+        );
         foreach ($calls[1] as $reference) {
             $found[self::qualify($reference, $namespace, $imports)][] = $file;
         }
@@ -99,7 +105,14 @@ final class TaskCapabilitiesAreRegisteredTest extends TestCase
      */
     private static function registered(string $bootstrap): array
     {
-        preg_match_all('/\$capabilities->register\(\s*\\\\([\\\\\w]+)::class/', $bootstrap, $matches);
+        // registerPerModule() too (#2188): one module's answer to a hook
+        // several modules implement. The module a request names is read from
+        // the item at run time, so only "somebody registers it" is checkable.
+        preg_match_all(
+            '/\$capabilities->(?:register|registerPerModule)\(\s*\\\\([\\\\\w]+)::class/',
+            $bootstrap,
+            $matches
+        );
 
         return array_values(array_unique($matches[1]));
     }
@@ -119,7 +132,11 @@ final class TaskCapabilitiesAreRegisteredTest extends TestCase
                     continue;
                 }
                 $source = (string) file_get_contents($file->getPathname());
-                if (!str_contains($source, 'getOptional(') && !str_contains($source, 'getForErasure(')) {
+                if (
+                    !str_contains($source, 'getOptional(')
+                    && !str_contains($source, 'getOptionalFor(')
+                    && !str_contains($source, 'getForErasure(')
+                ) {
                     continue;
                 }
                 $relative = substr($file->getPathname(), strlen(self::root()) + 1);
@@ -189,6 +206,33 @@ final class TaskCapabilitiesAreRegisteredTest extends TestCase
             'Modules\\Calendar\\Api\\IcsFeedBuilderInterface',
             self::registered((string) $without)
         );
+    }
+
+    /**
+     * A per-module hook is seen on both sides (#2188): the drain's
+     * `getOptionalFor()` is a request, and dropping the mailing's
+     * `registerPerModule()` from the root would be named as missing.
+     */
+    public function testAPerModuleHookIsScannedOnBothSides(): void
+    {
+        $requests = self::allRequests();
+        $this->assertArrayHasKey('Core\\Module\\DeferredMailOutcomeListener', $requests);
+        $this->assertContains(
+            'core/Mail/Transport/Task/DrainDeferredMailHandler.php',
+            $requests['Core\\Module\\DeferredMailOutcomeListener']
+        );
+
+        $bootstrap = (string) file_get_contents(self::root() . '/' . self::BOOTSTRAP);
+        $this->assertContains('Core\\Module\\DeferredMailOutcomeListener', self::registered($bootstrap));
+        $without = preg_replace(
+            '/\$capabilities->registerPerModule\(\s*\\\\Core\\\\Module\\\\DeferredMailOutcomeListener::class/',
+            '$capabilities->forget(',
+            $bootstrap,
+            -1,
+            $count
+        );
+        $this->assertGreaterThanOrEqual(1, $count, 'the registration is no longer where this test expects it');
+        $this->assertNotContains('Core\\Module\\DeferredMailOutcomeListener', self::registered((string) $without));
     }
 
     public function testShortNamesAreResolvedThroughTheUseStatements(): void
