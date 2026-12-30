@@ -69,6 +69,33 @@ final class RobotsControllerTest extends TestCase
         }
     }
 
+    /** #2191, decision D7: the sitemap is named, at the address `base_url` gives. */
+    public function testItNamesTheSitemapAtTheSitesOwnAddress(): void
+    {
+        $settings = new class extends \Core\Config\SettingService {
+            public function __construct()
+            {
+            }
+
+            public function get(string $key, ?string $moduleId = null, mixed $default = null): mixed
+            {
+                return $key === 'base_url' ? 'https://unite.example.be/' : $default;
+            }
+        };
+        $body = (new RobotsController(TestTwig::create(), $settings))
+            ->index(new Request('GET', '/robots.txt', [], [], [], ['HTTP_HOST' => 'attacker.example']), [])
+            ->getBody();
+
+        $this->assertStringEndsWith("\n\nSitemap: https://unite.example.be/sitemap.xml\n", $body);
+        $this->assertStringContainsString("Disallow: /api/\n", $body, 'the exclusions stay');
+    }
+
+    /** Without `base_url` there is no sitemap, so no line naming one. */
+    public function testWithoutBaseUrlItNamesNoSitemap(): void
+    {
+        $this->assertStringNotContainsString('Sitemap:', $this->answer()->getBody());
+    }
+
     /**
      * Anybody can read the file: a new line is a decision, never a way to
      * hide a page. No module is named, and nothing below a prefix.

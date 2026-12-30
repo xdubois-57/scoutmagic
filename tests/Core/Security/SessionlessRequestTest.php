@@ -32,6 +32,7 @@ class SessionlessRequestTest extends TestCase
         yield 'personal feed' => ['/calendar/feed/personal/abc123.ics'];
         yield 'renter feed' => ['/locations/suivi/42/abcdef/calendrier.ics'];
         yield 'robots.txt' => ['/robots.txt'];
+        yield 'sitemap.xml' => ['/sitemap.xml'];
     }
 
     #[DataProvider('machineEndpoints')]

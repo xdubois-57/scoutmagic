@@ -152,6 +152,7 @@ class ModuleManifest
      * > $emails
      * @param string[] $helpAudiences
      * @param list<string> $restoreKeeps
+     * @param list<array{path: ?string, provider: ?string, prefix: ?string}> $seo
      */
     public function __construct(
         public readonly string $id,
@@ -240,7 +241,11 @@ class ModuleManifest
         // promised since the restored date, not the unit's data. Read by
         // Core\Maintenance\Restore\RestoreStateSnapshot. Same "last
         // parameter with a default" rule as above.
-        public readonly array $restoreKeeps = []
+        public readonly array $restoreKeeps = [],
+        // The pages this module offers to search engines (module.json's
+        // `seo`, #2191), aggregated by Core\Module\ModuleManager into
+        // Core\Seo\SeoRegistry. Same "last parameter with a default" rule.
+        public readonly array $seo = []
     ) {
     }
 
@@ -446,6 +451,17 @@ class ModuleManifest
             }
         }
 
+        // Validate seo (Core\Seo\SeoRegistry aggregation, #2191)
+        $seo = [];
+        if (array_key_exists('seo', $data)) {
+            if (!is_array($data['seo']) || !array_is_list($data['seo'])) {
+                throw new ModuleException("Module '{$id}' seo must be an array");
+            }
+            foreach ($data['seo'] as $i => $entry) {
+                $seo[] = self::validateSeoEntry($id, $entry, $i);
+            }
+        }
+
         // Validate requires (hard dependencies, Core\Module\ModuleManager)
         $requires = [];
         if (array_key_exists('requires', $data)) {
@@ -627,7 +643,8 @@ class ModuleManifest
             $privacyDeclarations,
             $privacyDataProvider,
             $helpAudiences,
-            array_key_exists('restore_keeps', $data) ? self::validateRestoreKeeps($id, $data['restore_keeps']) : []
+            array_key_exists('restore_keeps', $data) ? self::validateRestoreKeeps($id, $data['restore_keeps']) : [],
+            $seo
         );
     }
 
@@ -1422,6 +1439,68 @@ class ModuleManifest
             'role_min' => $entry['role_min'],
             'last' => $entry['last'] ?? false,
         ];
+    }
+
+    /**
+     * A module's pages offered to search engines (#2191) — aggregated by
+     * Core\Module\ModuleManager into Core\Seo\SeoRegistry, and only for an
+     * enabled module. See docs/module-development.md, Search engines.
+     *
+     * The shape of an `offline` entry, for the same reasons: EITHER a
+     * fixed `path`, OR a `provider` (a class implementing
+     * Core\Seo\SeoPageProvider) with the `prefix` its pages live under.
+     * Unlike `offline`, the provider class is checked here, at load: a
+     * name that is no class, or a class that is not a provider, is a
+     * mistake in the manifest and must not wait for a search engine to
+     * find out.
+     *
+     * @param array<string, mixed>|mixed $entry
+     * @return array{path: ?string, provider: ?string, prefix: ?string}
+     */
+    private static function validateSeoEntry(string $moduleId, mixed $entry, int $index): array
+    {
+        $where = "Module '{$moduleId}' seo[{$index}]";
+        if (!is_array($entry)) {
+            throw new ModuleException("{$where} must be an object");
+        }
+        $unknown = array_diff(array_keys($entry), ['path', 'provider', 'prefix']);
+        if ($unknown !== []) {
+            throw new ModuleException("{$where} unknown field '" . implode("', '", $unknown) . "'");
+        }
+        $hasPath = array_key_exists('path', $entry);
+        if ($hasPath === array_key_exists('provider', $entry)) {
+            throw new ModuleException("{$where} must declare either a 'path' or a 'provider', and not both");
+        }
+
+        if ($hasPath) {
+            // Never `/`: the home page is the core's (Core\Seo\CoreSeoPages).
+            if (
+                !is_string($entry['path']) || $entry['path'] === '/'
+                || !\Core\Seo\SeoRegistry::isPlainPath($entry['path'])
+            ) {
+                throw new ModuleException("{$where} path must be a path of plain segments such as '/calendar'");
+            }
+            if (array_key_exists('prefix', $entry)) {
+                throw new ModuleException("{$where} a fixed path takes no 'prefix'");
+            }
+
+            return ['path' => $entry['path'], 'provider' => null, 'prefix' => null];
+        }
+
+        $provider = $entry['provider'];
+        if (!is_string($provider) || $provider === '' || !class_exists($provider)) {
+            throw new ModuleException("{$where} provider must name an existing class");
+        }
+        if (!is_subclass_of($provider, \Core\Seo\SeoPageProvider::class)) {
+            throw new ModuleException("{$where} provider {$provider} does not implement Core\\Seo\\SeoPageProvider");
+        }
+        $prefix = $entry['prefix'] ?? null;
+        if (!is_string($prefix) || $prefix === '/' || !\Core\Seo\SeoRegistry::isPlainPath($prefix)) {
+            throw new ModuleException("{$where} a provider needs a 'prefix' such as '/news' — a path of plain "
+                . "segments, without a trailing slash");
+        }
+
+        return ['path' => null, 'provider' => $provider, 'prefix' => $prefix];
     }
 
     /**

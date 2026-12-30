@@ -788,6 +788,60 @@ class ModuleManifestTest extends TestCase
 
     // --- offline (Core\Offline\OfflineWhitelist aggregation) ---
 
+    /** @param array<mixed> $seo */
+    private static function seoManifest(array $seo): array
+    {
+        return ['id' => 'test', 'name' => 'Test', 'version' => '1.0.0', 'seo' => $seo];
+    }
+
+    /** #2191: a fixed page, and a provider with the prefix its pages live under. */
+    public function testASeoEntryIsAFixedPathOrAProviderWithItsPrefix(): void
+    {
+        $manifest = ModuleManifest::fromArray(self::seoManifest([
+            ['path' => '/calendar'],
+            ['provider' => \Modules\News\Seo\NewsSeoPages::class, 'prefix' => '/news'],
+        ]));
+
+        $this->assertSame([
+            ['path' => '/calendar', 'provider' => null, 'prefix' => null],
+            ['path' => null, 'provider' => \Modules\News\Seo\NewsSeoPages::class, 'prefix' => '/news'],
+        ], $manifest->seo);
+        $this->assertSame([], ModuleManifest::fromArray(['id' => 't', 'name' => 'T', 'version' => '1.0.0'])->seo);
+    }
+
+    /** @return array<string, array{0: mixed, 1: string}> */
+    public static function badSeoEntries(): array
+    {
+        $news = \Modules\News\Seo\NewsSeoPages::class;
+
+        return [
+            'not a list' => [['path' => '/a'], 'seo must be an array'],
+            'not an object' => [['/a'], 'must be an object'],
+            'neither' => [[[]], "either a 'path' or a 'provider'"],
+            'both' => [[['path' => '/a', 'provider' => $news, 'prefix' => '/a']], "either a 'path' or a 'provider'"],
+            'an unknown field' => [[['path' => '/a', 'label' => 'A']], "unknown field 'label'"],
+            'the home page' => [[['path' => '/']], 'plain segments'],
+            'a query' => [[['path' => '/news?page=2']], 'plain segments'],
+            'a parent segment' => [[['path' => '/a/../b']], 'plain segments'],
+            'a trailing slash' => [[['path' => '/news/']], 'plain segments'],
+            'an address' => [[['path' => '//elsewhere.example/a']], 'plain segments'],
+            'a path with a prefix' => [[['path' => '/a', 'prefix' => '/a']], "takes no 'prefix'"],
+            'no such class' => [[['provider' => 'Modules\\Nope\\Pages', 'prefix' => '/a']], 'existing class'],
+            'not a provider' => [[['provider' => \stdClass::class, 'prefix' => '/a']], 'does not implement'],
+            'no prefix' => [[['provider' => $news]], "needs a 'prefix'"],
+            'the whole site as prefix' => [[['provider' => $news, 'prefix' => '/']], "needs a 'prefix'"],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('badSeoEntries')]
+    public function testAWrongSeoEntryIsRefusedAtLoad(mixed $seo, string $message): void
+    {
+        $this->expectException(ModuleException::class);
+        $this->expectExceptionMessage($message);
+
+        ModuleManifest::fromArray(['id' => 'test', 'name' => 'Test', 'version' => '1.0.0', 'seo' => $seo]);
+    }
+
     private function baseManifestData(array $offline): array
     {
         return [

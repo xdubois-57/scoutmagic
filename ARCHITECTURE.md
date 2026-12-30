@@ -8086,6 +8086,18 @@ A superadmin points an old address of this site at one of its pages: **Configura
 
 **The counter** (`use_count`, `last_used_on`, a day) is written by `RedirectResolver::recordUse()` after `Response::send()`, and never throws. Under PHP-FPM the connection is already closed (`AfterResponse::flush()`); a host without `fastcgi_finish_request()` may hold the answer until the script ends, so the visitor can wait for that one UPDATE by primary key. It records nothing about the visitor. The addresses themselves are typed by a superadmin and may name somebody (`/members/42`): they stay until the rule is deleted from the screen (`docs/privacy/inventory.md`).
 
+### 8.137 What search engines are offered (`Core\Seo`, issue #2191)
+
+`GET /sitemap.xml` lists the pages of this site an engine may index: the home page, the public free-text pages, `/news` and every article online, public and effectively indexed, `/locations` and every asset the public site shows, `/inscriptions` and `/calendar` (decision D1 of `docs/chantiers/CHANTIER-2191-referencement.md`). Never a document, a route with a token, a feed, a tracking, payment or form page, nor a variant with parameters.
+
+**One contract, the shape of `offline` (§8.25).** A module declares its pages in `module.json`'s `seo` key: a fixed `path`, or a `provider` — a class implementing `Core\Seo\SeoPageProvider` — with the `prefix` its pages live under. `ModuleManifest` refuses at load a provider that is no class or no provider, and `ModuleManager` registers the entries of an enabled module only into the shared `Core\Seo\SeoRegistry`; the instances are registered from the module's block of `public/index.php` into `Core\Seo\SeoPageProviders` (`tests/Architecture/SeoPageProvidersAreWiredTest`). The core offers its own pages through `Core\Seo\CoreSeoPages` and never reads a module's repositories. **A provider decides with the content's own rule** — `Modules\News\Seo\NewsSeoPages` asks `Article::isEffectivelyIndexed()`, the test the article page answers `noindex` by — so a page cannot be offered and refused at once. The same provider will carry the page's description and structured data (lots C and D).
+
+**A provider cannot widen its entry.** `SitemapService` keeps a page only when its path is plain segments (`SeoRegistry::isPlainPath()`: no query, no `..`, no encoded character, no trailing slash) under the entry's prefix; every page appears once, the first entry winning; the document stops at 50 000 addresses, one file's limit, without an index of several files — a unit is far below it.
+
+**The address comes from `base_url`, never from the request** (D3). `SitemapService::origin()` accepts an http(s) URL with a host and nothing after its path; without one, `/sitemap.xml` is a 404 and the generated robots.txt names no sitemap (D7). A `robots.txt` the unit puts in the document root is never touched.
+
+**Computed on each request, the same for everyone.** An article leaves the day after its indexing deadline with no task to run. The route is on `Core\Security\SessionlessRequest`'s list, so it opens no session and an administrator gets the visitor's document; `Cache-Control: public, max-age=300` and an `ETag` (compared after removing mod_deflate's `-gzip` suffix) let an engine revalidate it. `lastmod` is given only when it is reliable: a text page's text, an article's `updated_at`; never for the home page, the lists, or a rental asset, whose `updated_at` also moves for fields the page does not show.
+
 ## 9. Installation / bootstrap
 
 ### 9.1 First install: bootstrap.php

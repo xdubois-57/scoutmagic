@@ -137,6 +137,9 @@ The directory name **must** match the `id` field in `module.json`.
       "label": "Calendrier",
       "role_min": "public"
     }
+  ],
+  "seo": [
+    { "path": "/calendar" }
   ]
 }
 ```
@@ -205,6 +208,7 @@ Two modules use it today: `support_dashboard` (`["statistics_receiver"]`) and `t
   - `editable`: optional boolean, defaults to `true`. `false` for any authentication e-mail — the refusal is enforced server-side, not by hiding a button.
   - `variables`: optional list of `{name, label, example}`. `name` is a lowercase identifier, unique within the entry; it is substituted as a plain string and never evaluated. See the E-mails section below.
 - **offline**: optional, each entry must have `label`, `role_min`, and either a fixed `path` or a `provider` with its `prefix`. See the Offline pages section below.
+- **seo**: optional, each entry is either a fixed `path` or a `provider` (an existing class implementing `Core\Seo\SeoPageProvider`) with its `prefix`; no other field. See the Search engines section below.
 - **requires**: optional array of module ids this module cannot function without (hard dependencies). Must be non-empty strings, without duplicates, and never the module's own id. See the Hard dependencies section below.
 - **enabled_by_default**: optional boolean, defaults to `false`. When `true`, the module is activated automatically the very first time it is discovered on disk (no `module_registry` row yet) — no admin action needed. An admin's later explicit deactivation always sticks; this never re-activates a module that already has a registry row.
 - **member_merge_stays**: optional non-empty string, in French: what of this module's rows stays on the absorbed identity when two member records are merged (issue #1462). The merge screen lists it, under « Ce qui resterait sur la fiche recréée », for every enabled module that declares one. A module whose schema holds a member (a `…member_id` column, or a foreign key onto `members(id)`) must either ship a `Core\Member\Duplicate\MemberMergeListener` registered through `$registerMemberMergeListener` in `public/index.php` — most simply a `RepointingMergeListener` subclass listing its columns — or declare this; `Tests\Architecture\ModuleMemberReferencesFollowTheMergeTest` holds every module to it (ARCHITECTURE.md §8.80).
@@ -1434,6 +1438,22 @@ A module can make some of its own GET pages available offline in the installed a
 - **Only declare a page that is actually safe to keep offline.** A module never needs the core's permission to add one, so its author applies the judgment ARCHITECTURE.md §8.25 applies to core pages: never a page carrying financial data, private documents, or content meant for one recipient only (mass-mail bodies, anything owner-scoped via `Core\File\FileAccessGuard`), and never a discussion. If in doubt, don't declare it — a page off the list is never a bug; offline its link is greyed and the generic « indisponible hors ligne » dialog explains it.
 - Every page on the list is downloaded for every viewer its role reaches, at each launch of the installed app: a page costly to render is paid by everyone.
 - Declaring a page doesn't change its `role_min`, its route, or how it is served online.
+
+## Search engines (`Core\Seo\SeoRegistry`)
+
+A module offers its public pages to search engines in `/sitemap.xml` (ARCHITECTURE.md §8.137) by declaring them under `module.json`'s `seo` key — the shape of `offline`: the module declares, `Core\Module\ModuleManager` registers its entries into `Core\Seo\SeoRegistry` while loading it, and a disabled module offers nothing.
+
+```json
+"seo": [
+  { "path": "/calendar" },
+  { "provider": "Modules\\News\\Seo\\NewsSeoPages", "prefix": "/news" }
+]
+```
+
+- A **fixed page** is a `path` of plain segments (`/calendar`): lowercase letters, digits, `-` and `_`, no trailing slash, never `/` (the home page is the core's).
+- A **provider** is a class implementing `Core\Seo\SeoPageProvider` — `seoPages(): list<Core\Seo\SeoPage>` (a path and, only when it is reliable, the date the page last changed) — with the `prefix` its pages live under. A class that does not exist or is not a provider is refused when the manifest loads. A page it names outside its prefix, or with a query string, is dropped. Register the instance from the module's block of `public/index.php`: `$seoPageProviders->register(new \Modules\News\Seo\NewsSeoPages($newsArticleRepo));` — `tests/Architecture/SeoPageProvidersAreWiredTest` fails while a declared provider is not registered.
+- **Offer only what an anonymous visitor reads and what the page itself lets an engine index**, decided by the content's own rule: `NewsSeoPages` asks `Article::isEffectivelyIndexed()`, `RentalSeoPages` offers only what `findAllPublic()` returns. Never a route with a token, a feed, a tracking, payment, form or action page.
+- The list is computed on every request to `/sitemap.xml`, the same for every caller: keep the provider to one or two queries.
 
 ## Help topics (`Core\Help\HelpRegistry`)
 
