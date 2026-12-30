@@ -135,12 +135,9 @@ final class PopulationBuilder
      * would group differently would be quietly testing nothing on the
      * « Justesse des tarifs » screen.
      *
-     * Only the **Domicile** address counts. A member with a second address
-     * belongs to two households as far as the site is concerned
-     * (`Core\Member\Household\Household`, which says in as many words
-     * that which of the two the federation bills on is not something the
-     * site knows) — but a unit encoding the tariff picks one, and it is
-     * the home one.
+     * Only the **Domicile** address counts, as it does on the site
+     * (`Core\Member\Household\HouseholdRepository::householdAddressCondition()`):
+     * it is the address the federation bills on.
      *
      * This is what makes a household that changes size change tariff:
      * scenarios 17 and 18 (siblings arriving and leaving) now move between

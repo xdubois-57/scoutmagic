@@ -564,7 +564,7 @@ final class ReferenceDatasetImportTest extends TestCase
      * differently would be quietly testing nothing.
      *
      * The floors are floors, well under what the generator produces today
-     * (2024-2025: 22 couples, 23 familles). They are not the numbers to chase
+     * (2024-2025: 14 couples, 15 familles). They are not the numbers to chase
      * — they are the level below which the screen goes back to being empty.
      */
     public function testEveryHouseholdSizeIsRepresentedWithVolume(): void
@@ -586,7 +586,7 @@ final class ReferenceDatasetImportTest extends TestCase
                 };
             }
 
-            self::assertGreaterThanOrEqual(15, $couples, "Too few two-person households in {$label}.");
+            self::assertGreaterThanOrEqual(10, $couples, "Too few two-person households in {$label}.");
             self::assertGreaterThanOrEqual(10, $families, "Too few households of three or more in {$label}.");
             self::assertLessThan(
                 0.85 * count($households),
@@ -679,10 +679,8 @@ final class ReferenceDatasetImportTest extends TestCase
                 "The count of households with a tariff mismatch in {$label} is no longer the one the blueprint declares.",
             );
 
-            // What the SCREEN will see, which is not the same grouping:
-            // FeeAccuracyService reads the households the site derives, and
-            // those are grouped on every address rather than on the home one.
-            // A dataset that satisfied the line above and left this one at
+            // What the SCREEN will see: FeeAccuracyService reads the
+            // households the site derives, not the grouping above. A dataset that satisfied the line above and left this one at
             // zero would have exercised nothing.
             $encoded = $this->feeCodesByMemberYear($label);
             $reported = 0;

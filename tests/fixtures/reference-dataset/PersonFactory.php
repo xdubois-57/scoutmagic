@@ -85,10 +85,7 @@ final class PersonFactory
             // Not a second draw: the household already made this decision once,
             // for everybody who lives there. Drawing again per member would
             // give one sibling two addresses and the next one, at the same two
-            // places, only one — and Core\Member\Household\HouseholdRepository
-            // groups on EVERY address, so the two would then land in
-            // differently-sized households and « Justesse des tarifs » would
-            // report an écart this generator invented.
+            // places, only one.
             $addresses[] = $sharedSecondAddress;
         }
 
