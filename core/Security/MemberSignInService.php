@@ -51,6 +51,7 @@ class MemberSignInService
         private AuthenticatorAppService $appService,
         private WebAuthnCredentialRepository $passkeys,
         private PasswordResetService $passwordReset,
+        private AccountAccessRevoker $accessRevoker,
         private \PDO $pdo,
         \Closure $roleOf,
         private ?AccountSecurityAlertService $alerts = null,
@@ -114,12 +115,12 @@ class MemberSignInService
     ): MemberSignInOutcome {
         $account = $this->target($memberId, $accountId, $actorId, $actorIsSuperAdmin);
         $wasOn = $this->strongAuth->statusOf($account->id, ($this->roleOf)($account->id))->isOn();
-        $removed = TransactionScope::run($this->pdo, function () use ($account): bool {
+        $removed = TransactionScope::run($this->pdo, function () use ($account, $actorId): bool {
             if (!$this->apps->delete($account->id)) {
                 return false;
             }
             $this->strongAuthRepository->unchoose($account->id);
-            $this->accounts->revokeSessions($account->id);
+            $this->endEveryAccess($account->id, $actorId);
 
             return true;
         });
@@ -155,9 +156,9 @@ class MemberSignInService
                 . 'Rien n\'a été changé : réessayez plus tard.'
             );
         }
-        TransactionScope::run($this->pdo, function () use ($account): void {
+        TransactionScope::run($this->pdo, function () use ($account, $actorId): void {
             $this->accounts->clearPassword($account->id);
-            $this->accounts->revokeSessions($account->id);
+            $this->endEveryAccess($account->id, $actorId);
         });
 
         try {
@@ -180,6 +181,20 @@ class MemberSignInService
         );
 
         return $this->passwordReset->requestReset($account->email, $actorId);
+    }
+
+    /**
+     * Every session, and every lasting way back in: passkeys, device
+     * credentials and push devices (AccountAccessRevoker). Someone who held
+     * the lost phone's session long enough to register a passkey would
+     * otherwise sign straight back in with it, needing neither the password
+     * nor the app (issue #1115). Nothing is kept: the staff cannot ask the
+     * holder which ones are theirs, and the holder adds their own again.
+     */
+    private function endEveryAccess(int $accountId, int $actorId): void
+    {
+        $this->accounts->revokeSessions($accountId);
+        $this->accessRevoker->revoke($accountId, [], [], AccountAccessRevoker::REASON_STAFF_RECOVERY, $actorId);
     }
 
     /** @throws MemberSignInRefusedException */

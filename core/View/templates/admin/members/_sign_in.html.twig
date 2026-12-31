@@ -57,7 +57,7 @@
                             <form method="post" class="d-inline"
                                   action="/admin/members/{{ member.memberYearId }}/connexion/{{ row.account_id }}/reinitialiser-mot-de-passe"
                                   data-confirm-title="Réinitialiser le mot de passe de {{ member_name }} ?"
-                                  data-confirm="{{ row.has_password ? 'Son mot de passe actuel cesse de fonctionner et ses sessions sont fermées. ' : 'Ses sessions sont fermées. ' }}Un lien lui est envoyé pour en choisir un nouveau ; le code de son application lui sera ensuite demandé, s'il est toujours configuré."
+                                  data-confirm="{{ row.has_password ? 'Son mot de passe actuel cesse de fonctionner, ses sessions sont fermées' : 'Ses sessions sont fermées' }} et ses clés numériques et appareils synchronisés sont retirés. Un lien lui est envoyé pour en choisir un nouveau ; le code de son application lui sera ensuite demandé, s'il est toujours configuré."
                                   data-confirm-label="Envoyer le lien">
                                 {{ csrf_field()|raw }}
                                 <button type="submit" class="btn btn-sm btn-outline-secondary">Réinitialiser le mot de passe</button>
@@ -73,7 +73,7 @@
                                 <form method="post" class="d-inline"
                                       action="/admin/members/{{ member.memberYearId }}/connexion/{{ row.account_id }}/retirer-application"
                                       data-confirm-title="Retirer l'application de {{ member_name }} ?"
-                                      data-confirm="Ses sessions ouvertes sont fermées. {{ effect }} Faites-le seulement après avoir vérifié que c'est bien la personne qui le demande (de vive voix, par exemple). Elle recevra un e-mail qui dit que vous l'avez fait."
+                                      data-confirm="Ses sessions ouvertes sont fermées, et ses clés numériques et appareils synchronisés sont retirés. {{ effect }} Faites-le seulement après avoir vérifié que c'est bien la personne qui le demande (de vive voix, par exemple). Elle recevra un e-mail qui dit que vous l'avez fait."
                                       data-confirm-label="Retirer l'application">
                                     {{ csrf_field()|raw }}
                                     <button type="submit" class="btn btn-sm btn-outline-danger">Retirer l'application d'authentification</button>

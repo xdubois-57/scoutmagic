@@ -8349,6 +8349,7 @@ $memberSignInService = new \Core\Security\MemberSignInService(
     $authenticatorAppService,
     $webAuthnCredentialRepo,
     $passwordResetService,
+    $accountAccessRevoker,
     $connection->getPdo(),
     $accountRoleOf,
     $accountSecurityAlertService,

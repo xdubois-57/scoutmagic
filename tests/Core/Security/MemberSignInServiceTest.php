@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Core\Security;
 
+use Core\Contact\Device\DeviceCredentialRepository;
 use Core\Database\Connection;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Member\MemberAccountResolver;
+use Core\Security\AccountAccessRevoker;
 use Core\Security\AccountSecurityAlertService;
 use Core\Security\AccountSecurityChange;
 use Core\Security\AuthenticatorAppRepository;
@@ -121,12 +123,14 @@ final class MemberSignInServiceTest extends TestCase
     {
         $this->required = 'chief';
         $account = $this->memberAccount('claire.lambert@example.org', Role::CHIEF, password: true, app: true);
+        $this->giveLastingAccesses($account);
 
         $outcome = $this->service()->removeApp(self::MEMBER, $account, $this->actor, false);
 
         $this->assertSame(MemberSignInOutcome::GuidedToTheApp, $outcome);
         $this->assertFalse($this->apps->exists($account));
         $this->assertNotNull($this->accounts->findById($account)?->sessionsValidFrom, 'every session is ended');
+        $this->assertNoLastingAccessLeft($account);
         $this->assertSame(
             [[$account, AccountSecurityChange::AuthenticatorAppRemovedByStaff, 'Akela Synthétique']],
             $this->reported
@@ -178,6 +182,7 @@ final class MemberSignInServiceTest extends TestCase
     public function testAFailedRemovalLeavesTheAppSoItCanBeRetried(): void
     {
         $account = $this->memberAccount('claire.lambert@example.org', Role::CHIEF, password: true, app: true);
+        $this->giveLastingAccesses($account);
         $this->failSessionRevocation = true;
 
         try {
@@ -188,6 +193,7 @@ final class MemberSignInServiceTest extends TestCase
         }
 
         $this->assertTrue($this->apps->exists($account), 'rolled back');
+        $this->assertCount(1, (new WebAuthnCredentialRepository($this->pdo))->findByUserAccountId($account));
         $this->assertSame([], $this->reported, 'nothing announced for a removal that did not happen');
     }
 
@@ -202,12 +208,14 @@ final class MemberSignInServiceTest extends TestCase
     public function testResettingTakesThePasswordAwayAndSendsTheLink(): void
     {
         $account = $this->memberAccount('claire.lambert@example.org', Role::CHIEF, password: true, app: true);
+        $this->giveLastingAccesses($account);
 
         $this->assertTrue($this->service()->resetPassword(self::MEMBER, $account, $this->actor, false));
 
         $after = $this->accounts->findById($account);
         $this->assertNull($after?->passwordHash, 'the old password no longer opens the account');
         $this->assertNotNull($after?->sessionsValidFrom);
+        $this->assertNoLastingAccessLeft($account);
         $this->assertTrue($this->apps->exists($account), 'the code is still asked after the new password');
         $this->assertSame([['claire.lambert@example.org', $this->actor]], $this->resetLinks);
         $this->assertSame([[$account, AccountSecurityChange::PasswordResetByStaff, 'Akela Synthétique']], $this->reported);
@@ -297,6 +305,25 @@ final class MemberSignInServiceTest extends TestCase
         $this->assertFalse($this->apps->exists($super));
     }
 
+    /** A passkey and a device credential, as someone holding a stolen session could have added. */
+    private function giveLastingAccesses(int $account): void
+    {
+        (new WebAuthnCredentialRepository($this->pdo))->create($account, 'synthetic-credential', 'synthetic-key', 'Clé ajoutée');
+        (new DeviceCredentialRepository($this->pdo))->create($account, 'Téléphone synthétique', 'synthetic-secret');
+    }
+
+    private function assertNoLastingAccessLeft(int $account): void
+    {
+        $this->assertSame([], (new WebAuthnCredentialRepository($this->pdo))->findByUserAccountId($account), 'passkeys taken back');
+        foreach ((new DeviceCredentialRepository($this->pdo))->findAllForAccount($account) as $device) {
+            $this->assertTrue($device->isRevoked(), 'device credentials taken back');
+        }
+        $line = $this->pdo->query("SELECT context FROM event_log WHERE event_type = 'account_accesses_revoked'")
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($line);
+        $this->assertSame('staff_recovery', json_decode((string) $line['context'], true)['reason']);
+    }
+
     private function assertRefused(\Closure $action): void
     {
         try {
@@ -358,6 +385,11 @@ final class MemberSignInServiceTest extends TestCase
             $appService,
             new WebAuthnCredentialRepository($this->pdo),
             $reset,
+            new AccountAccessRevoker(
+                new WebAuthnCredentialRepository($this->pdo),
+                new DeviceCredentialRepository($this->pdo),
+                $journal
+            ),
             $this->pdo,
             fn(int $id): Role => $this->roles[$id] ?? Role::PUBLIC,
             $alerts,

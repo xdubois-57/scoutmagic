@@ -51,6 +51,10 @@ clés numériques, et s'il est en connexion renforcée.
 - **Mot de passe oublié** : « Réinitialiser le mot de passe ». L'ancien
   cesse de fonctionner et il reçoit un lien pour en choisir un nouveau.
 
+Les deux ferment ses sessions et retirent ses clés numériques et ses
+appareils synchronisés : quelqu'un qui aurait eu son téléphone en main ne
+peut plus revenir par eux. Il les ajoute à nouveau depuis « Mon compte ».
+
 Les deux ferment ses sessions et lui envoient un e-mail qui dit que vous
 l'avez fait. Vérifiez d'abord que c'est bien lui qui le demande, de vive
 voix par exemple.
