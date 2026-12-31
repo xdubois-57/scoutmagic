@@ -770,9 +770,10 @@ class UserAccountRepository
 
     /**
      * The accounts DetachedCredentialsService has to look at: those that
-     * hold a password, a passkey or a live device credential, and those it
-     * marked earlier. Never a super-admin, whose access depends on no
-     * member (issue #2043).
+     * hold a password, a passkey, a live device credential, an
+     * authenticator app or a connexion renforcée chosen (issue #2261), and
+     * those it marked earlier. Never a super-admin, whose access depends
+     * on no member (issue #2043).
      *
      * @return list<array{id: int, email_blind_index: string, unreferenced_since: string|null}>
      */
@@ -784,6 +785,8 @@ class UserAccountRepository
               WHERE u.is_super_admin = 0
                 AND (u.password_hash IS NOT NULL
                      OR u.unreferenced_since IS NOT NULL
+                     OR u.strong_auth_chosen_at IS NOT NULL
+                     OR EXISTS (SELECT 1 FROM account_totp_secrets t WHERE t.user_account_id = u.id)
                      OR EXISTS (SELECT 1 FROM webauthn_credentials w WHERE w.user_account_id = u.id)
                      OR EXISTS (SELECT 1 FROM device_credentials d
                                  WHERE d.user_account_id = u.id AND d.revoked_at IS NULL))

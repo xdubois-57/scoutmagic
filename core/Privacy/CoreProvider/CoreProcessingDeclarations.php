@@ -126,6 +126,10 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                 [DataSubjectCategory::AccountHolder],
                 [
                     'Mot de passe (sous forme protégée), clés d\'accès et mots de passe d\'appareil',
+                    'Application d\'authentification : sa clé secrète (chiffrée), ses dates d\'ajout et de '
+                        . 'dernière utilisation',
+                    'Date à laquelle vous avez choisi la connexion renforcée, effacée si vous la désactivez ; '
+                        . 'quand l\'unité l\'exige pour votre rôle, rien n\'est retenu',
                     'Date depuis laquelle l\'adresse n\'est plus celle d\'un membre',
                 ],
                 'Vous-même ; le site pour la date',
@@ -135,8 +139,9 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                     DetachedCredentialsService::GRACE_DAYS,
                     RetentionUnit::Days,
                     'Tant que le compte existe et que son adresse est celle d\'un membre. {duration} au plus tôt '
-                        . 'après que le site a constaté qu\'elle ne l\'est plus, le mot de passe et les clés sont '
-                        . 'supprimés et les mots de passe d\'appareil révoqués : ils n\'ouvrent plus rien, mais leur '
+                        . 'après que le site a constaté qu\'elle ne l\'est plus, le mot de passe, les clés, '
+                        . 'l\'application d\'authentification et le choix de connexion renforcée sont supprimés et '
+                        . 'les mots de passe d\'appareil révoqués : ils n\'ouvrent plus rien, mais leur '
                         . 'empreinte et le nom de l\'appareil restent avec le compte. Sauf pour un administrateur '
                         . 'du site.'
                 )

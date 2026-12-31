@@ -22,7 +22,7 @@ use Core\Offline\OfflineWhitelist;
 use Core\Security\AuthSession;
 use Core\Security\ProfileCompletionGate;
 use Core\Security\StrongAuthGate;
-use Core\Security\LoginReturn;
+use Core\Security\StrongAuthReturn;
 use Core\Security\RbacGuard;
 use Core\Security\Role;
 use Core\Seo\PrivateLinks;
@@ -176,8 +176,9 @@ class FrontController
         // Then the connexion renforcée, required and incomplete: the session
         // is limited to « Protégez votre compte » (Core\Security\
         // StrongAuthGate), after the name — the assistant is the longer of
-        // the two. The page asked for is kept, like a login's, so that
-        // « C'est fait » leads there — a page the reader navigated to, never
+        // the two. The page asked for is kept, query included and in a slot
+        // of its own (the assistant's recent sign-in spends the login's),
+        // so that « C'est fait » leads there — a page navigated to, never
         // a fetch() of the page or the service worker's, which would
         // otherwise overwrite it with an address nobody asked to read.
         if ($this->strongAuthGate?->blocks($request, $resolvedRoute->roleMin) === true) {
@@ -186,7 +187,7 @@ class FrontController
                 && in_array($request->getServer('HTTP_SEC_FETCH_DEST'), ['document', null], true)
                 && !str_starts_with($request->getPath(), '/api/')
             ) {
-                LoginReturn::remember($request->getPath());
+                StrongAuthReturn::remember($request);
             }
 
             return (new Response('', 302))

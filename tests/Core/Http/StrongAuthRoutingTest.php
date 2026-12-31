@@ -9,9 +9,10 @@ use Core\Http\FrontController;
 use Core\Http\Request;
 use Core\Http\Router;
 use Core\Security\AuthSession;
-use Core\Security\LoginReturn;
+use Core\Security\ProfileCompletionGate;
 use Core\Security\Role;
 use Core\Security\StrongAuthGate;
+use Core\Security\StrongAuthReturn;
 use Core\Security\StrongAuthStatus;
 use PHPUnit\Framework\TestCase;
 use Twig\Environment;
@@ -41,6 +42,7 @@ final class StrongAuthRoutingTest extends TestCase
         $configFile = sys_get_temp_dir() . '/test_app_config_' . uniqid() . '.php';
         file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");
         $this->config = new AppConfig($configFile);
+        unlink($configFile);
         AuthSession::login(4, 'eden@example.org', 'chief');
     }
 
@@ -49,15 +51,21 @@ final class StrongAuthRoutingTest extends TestCase
         $_SESSION = [];
     }
 
-    /** @param array<string, string> $server */
+    /**
+     * @param array<string, string> $server
+     * @param array<string, string> $query
+     */
     private function handle(
         StrongAuthStatus $status,
         string $path,
         string $roleMin = 'chief',
-        array $server = []
+        array $server = [],
+        array $query = [],
+        bool $profileIncomplete = false,
+        string $method = 'GET'
     ): \Core\Http\Response {
         $router = new Router();
-        $router->addRoute('GET', $path, StrongAuthStubController::class, 'index', $roleMin);
+        $router->addRoute($method, $path, StrongAuthStubController::class, 'index', $roleMin);
         $frontController = new FrontController(
             $router,
             $this->twig,
@@ -66,7 +74,7 @@ final class StrongAuthRoutingTest extends TestCase
             null,
             null,
             null,
-            null,
+            new ProfileCompletionGate($profileIncomplete),
             null,
             StrongAuthGate::forStatus($status)
         );
@@ -75,7 +83,7 @@ final class StrongAuthRoutingTest extends TestCase
             new StrongAuthStubController($this->twig)
         );
 
-        return $frontController->handle(new Request('GET', $path, [], [], [], $server));
+        return $frontController->handle(new Request($method, $path, $query, [], [], $server));
     }
 
     public function testAnIncompleteAccountIsSentToTheAssistantAndThePageIsKept(): void
@@ -84,7 +92,7 @@ final class StrongAuthRoutingTest extends TestCase
 
         $this->assertSame(302, $response->getStatusCode());
         $this->assertSame(StrongAuthGate::PATH, $response->getHeaders()['Location']);
-        $this->assertSame('/members', LoginReturn::consume());
+        $this->assertSame('/members', StrongAuthReturn::consume());
     }
 
     /** A fetch() of the page or of the service worker never replaces the page the reader asked for. */
@@ -95,7 +103,7 @@ final class StrongAuthRoutingTest extends TestCase
         $this->handle($status, '/calendar', 'identified', ['HTTP_SEC_FETCH_DEST' => 'empty']);
         $this->handle($status, '/api/notifications', 'identified');
 
-        $this->assertSame('/members', LoginReturn::consume());
+        $this->assertSame('/members', StrongAuthReturn::consume());
     }
 
     public function testACompleteAccountGoesThrough(): void
@@ -105,11 +113,41 @@ final class StrongAuthRoutingTest extends TestCase
         $this->assertSame('stub-ok', $response->getBody());
     }
 
-    public function testAPublicPageIsServedToALimitedSession(): void
+    public function testTheQueryOfThePageAskedIsKeptToo(): void
     {
-        $response = $this->handle(new StrongAuthStatus(false, Role::CHIEF, false, false), '/agenda', 'public');
+        $status = new StrongAuthStatus(false, Role::CHIEF, true, false);
+        $this->handle($status, '/admin/members', 'chief', [], ['q' => 'Martin', 'annees' => '1']);
+
+        $this->assertSame('/admin/members?q=Martin&annees=1', StrongAuthReturn::consume());
+    }
+
+    /** A public route may answer with what the session's role may see: `/files/{file}` does. */
+    public function testAPublicRouteThatMayReadTheSessionIsRefusedToALimitedSession(): void
+    {
+        $response = $this->handle(new StrongAuthStatus(false, Role::CHIEF, false, false), '/files/12', 'public');
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame(StrongAuthGate::PATH, $response->getHeaders()['Location']);
+    }
+
+    public function testTheSignInPageIsServedToALimitedSession(): void
+    {
+        $response = $this->handle(new StrongAuthStatus(false, Role::CHIEF, false, false), '/login', 'public');
 
         $this->assertSame('stub-ok', $response->getBody());
+    }
+
+    /** Both gates at once: the name first, its GET and its POST, then the assistant — never one to the other. */
+    public function testAnIncompleteProfileIsCompletedBeforeTheAssistant(): void
+    {
+        $status = new StrongAuthStatus(false, Role::CHIEF, false, false);
+        $path = ProfileCompletionGate::PATH;
+
+        $this->assertSame('stub-ok', $this->handle($status, $path, 'identified', [], [], true)->getBody());
+        $this->assertSame('stub-ok', $this->handle($status, $path, 'identified', [], [], true, 'POST')->getBody());
+        $toProfile = $this->handle($status, StrongAuthGate::PATH, 'identified', [], [], true);
+        $this->assertSame($path, $toProfile->getHeaders()['Location']);
+        $this->assertSame('stub-ok', $this->handle($status, StrongAuthGate::PATH, 'identified')->getBody());
     }
 
     public function testTheAssistantItselfIsServedToALimitedSession(): void

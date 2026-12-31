@@ -92,6 +92,26 @@ class AuthenticatorAppService
      */
     public function enrol(int $userAccountId, string $secret, string $code, string $ip, ?int $now = null): TotpCodeCheck
     {
+        return $this->enrolAlongside($userAccountId, $secret, $code, $ip, static fn(): bool => true, $now)
+            ?? throw new \LogicException('Nothing written alongside could refuse.');
+    }
+
+    /**
+     * enrol(), with $alongside written in the same transaction as the app —
+     * the assistant's password (issue #2261): both are saved, or neither.
+     * Nothing is reported before both are.
+     *
+     * @param \Closure(): bool $alongside false undoes the app too
+     * @return TotpCodeCheck|null null when the code was right but $alongside refused
+     */
+    public function enrolAlongside(
+        int $userAccountId,
+        string $secret,
+        string $code,
+        string $ip,
+        \Closure $alongside,
+        ?int $now = null
+    ): ?TotpCodeCheck {
         $now ??= time();
         $locked = $this->admit($userAccountId, $ip);
         if ($locked !== null) {
@@ -103,7 +123,10 @@ class AuthenticatorAppService
             return TotpCodeCheck::refused();
         }
 
-        $replaced = $this->apps->save($userAccountId, $secret, $period);
+        $replaced = $this->apps->saveAlongside($userAccountId, $secret, $period, $alongside);
+        if ($replaced === null) {
+            return null;
+        }
         $this->throttler->clearFailures($this->accountKey($userAccountId));
         $this->alerts?->report(
             $userAccountId,

@@ -16,12 +16,18 @@ use Core\Http\Request;
  * a piece since — and that has no password or no authenticator app yet is
  * signed in, but may go nowhere else than « Protégez votre compte ».
  *
- * Modelled on ProfileCompletionGate, for the same three reasons, and run
+ * Modelled on ProfileCompletionGate, with one difference — the first point —, and run
  * after it and after the RBAC guard by the FrontController:
  *
- * - **a public route is never intercepted** — the screen loads the
- *   manifest and the icons, and anything an anonymous visitor reaches
- *   grants nothing new — decided from the route's declared `role_min`;
+ * - **a public route is reached only if it never reads the account** —
+ *   the sign-in pages (the assistant asks for a recent sign-in), the
+ *   manifest and the icons, the cookie choice, the privacy notice. Unlike
+ *   the profile's gate, a public route is not let through on its declared
+ *   `role_min` alone: some answer with what the session's role may see —
+ *   `/files/{file}` serves a file reserved to that role —, and the
+ *   limited session must see no more than an anonymous visitor;
+ * - **the profile's own screen is always reachable**, its gate running
+ *   first: otherwise each would send the account to the other;
  * - **logging out is always possible**;
  * - **adding a digital key is always possible**: the assistant's first,
  *   optional step registers one through the usual two endpoints, and a key
@@ -35,12 +41,34 @@ final class StrongAuthGate
     /** « Protégez votre compte » — its GET and its POST. */
     public const PATH = '/account/strong-auth';
 
-    /** Beyond the public routes, what a limited session may still reach. */
+    /** What a limited session may still reach, whatever the route's role. */
     private const ALWAYS_ALLOWED = [
         self::PATH,
+        ProfileCompletionGate::PATH,
         '/logout',
         '/account/passkey/register-options',
         '/account/passkey/register',
+    ];
+
+    /**
+     * The public routes that answer the same to everybody, signed in or
+     * not, and that a limited session may therefore still reach: exact
+     * paths, and prefixes ending in « / ».
+     */
+    private const PUBLIC_ALLOWED = [
+        '/login',
+        '/login/',
+        '/auth/',
+        '/password-reset/',
+        '/cookies/',
+        '/rgpd',
+        '/rgpd/',
+        '/manifest.webmanifest',
+        '/pwa/',
+        '/favicon.ico',
+        '/offline',
+        '/robots.txt',
+        '/api/version',
     ];
 
     public function __construct(private readonly bool $limited)
@@ -61,10 +89,26 @@ final class StrongAuthGate
     /** Whether this request must be sent to the assistant instead of where it asked. */
     public function blocks(Request $request, string $roleMin): bool
     {
-        if (!$this->limited || $roleMin === Role::PUBLIC->value) {
+        if (!$this->limited) {
+            return false;
+        }
+        $path = $request->getPath();
+        if (in_array($path, self::ALWAYS_ALLOWED, true)) {
             return false;
         }
 
-        return !in_array($request->getPath(), self::ALWAYS_ALLOWED, true);
+        return $roleMin !== Role::PUBLIC->value || !self::isSessionIndependent($path);
+    }
+
+    private static function isSessionIndependent(string $path): bool
+    {
+        foreach (self::PUBLIC_ALLOWED as $allowed) {
+            $isPrefix = str_ends_with($allowed, '/');
+            if ($path === $allowed || ($isPrefix && str_starts_with($path, $allowed))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

@@ -21,6 +21,7 @@ use Core\Security\PendingAuthenticatorEnrolment;
 use Core\Security\StrongAuthGate;
 use Core\Security\StrongAuthPolicy;
 use Core\Security\StrongAuthRepository;
+use Core\Security\StrongAuthReturn;
 use Core\Security\Totp;
 use Core\Security\UserAccountRepository;
 use PHPUnit\Framework\TestCase;
@@ -153,10 +154,40 @@ final class StrongAuthControllerTest extends TestCase
         $response = $this->controller->complete($this->post(self::wrongCode($secret)), []);
 
         $this->assertSame(200, $response->getStatusCode());
-        $this->assertStringContainsString('data-start-step="code"', $response->getBody());
+        // Reopened on the password, typed again, not on a code step whose
+        // form its empty, hidden fields would silently block.
+        $this->assertStringContainsString('data-start-step="password"', $response->getBody());
+        $this->assertStringContainsString('Saisissez de nouveau votre mot de passe', $response->getBody());
         $this->assertFalse($this->hasPassword());
         $this->assertFalse($this->service->isConfigured($this->userId));
         $this->assertFalse($this->isChosen());
+        $this->assertSame([], $this->alerted);
+    }
+
+    /** With a password already there, a wrong code reopens on the code itself. */
+    public function testAWrongCodeWithAPasswordAlreadyThereReopensOnTheCode(): void
+    {
+        $this->givePassword();
+        $secret = $this->openAssistant();
+
+        $response = $this->controller->complete($this->post(self::wrongCode($secret)), []);
+
+        $this->assertStringContainsString('data-start-step="code"', $response->getBody());
+        $this->assertFalse($this->service->isConfigured($this->userId));
+    }
+
+    /** A session closed during the POST undoes the app with the password: both, or neither. */
+    public function testASessionClosedMeanwhileWritesNeitherTheAppNorThePassword(): void
+    {
+        $secret = $this->openAssistant();
+        $this->pdo->prepare('UPDATE user_accounts SET sessions_valid_from = ? WHERE id = ?')
+            ->execute([(new \DateTimeImmutable('+1 hour'))->format('Y-m-d H:i:s'), $this->userId]);
+
+        $response = $this->controller->complete($this->post(Totp::codeAt($secret, Totp::periodAt(time()))), []);
+
+        $this->assertSame('/login', $response->getHeaders()['Location']);
+        $this->assertFalse($this->hasPassword());
+        $this->assertFalse($this->service->isConfigured($this->userId));
         $this->assertSame([], $this->alerted);
     }
 
@@ -205,11 +236,17 @@ final class StrongAuthControllerTest extends TestCase
         $this->assertStringContainsString('href="/account/security#account-strong-auth"', $done);
     }
 
-    /** Imposed: nothing is recorded as chosen — the role is the reason — and « Continuer » goes where they were going. */
+    /**
+     * Imposed: nothing is recorded as chosen — the role is the reason — and
+     * « Continuer » goes where they were going, query included, even though
+     * the assistant's recent sign-in remembered and spent its own return.
+     */
     public function testImposedCompletingRecordsNoChoiceAndContinuesToThePageAsked(): void
     {
         $this->requiredRoles = 'chief';
-        LoginReturn::remember('/members');
+        StrongAuthReturn::remember(new Request('GET', '/members', ['q' => 'Martin'], [], [], []));
+        LoginReturn::remember(StrongAuthGate::PATH);
+        LoginReturn::consume();
         $secret = $this->openAssistant();
 
         $response = $this->controller->complete($this->post(Totp::codeAt($secret, Totp::periodAt(time()))), []);
@@ -217,7 +254,7 @@ final class StrongAuthControllerTest extends TestCase
         $this->assertSame(StrongAuthGate::PATH . '?fait=required', $response->getHeaders()['Location']);
         $this->assertFalse($this->isChosen());
         $done = $this->controller->wizard(self::get('?fait=required', ['fait' => 'required']), [])->getBody();
-        $this->assertStringContainsString('href="/members"', $done);
+        $this->assertStringContainsString('href="/members?q=Martin"', $done);
     }
 
     public function testTheSwitchTurnsItOnWhenNothingIsMissing(): void

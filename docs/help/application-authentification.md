@@ -53,14 +53,15 @@ Connectez-vous avec une clé numérique ou le lien reçu par e-mail : ils
 ne demandent pas ce code. Puis « Retirer » sur la carte, et
 reconfigurez-la avec un autre téléphone. En connexion renforcée, le lien
 ne fonctionne pas : entrez avec une clé numérique puis « Changer de
-téléphone », ou demandez à un membre du staff d'unité de retirer
-l'application de votre compte.
+téléphone ». C'est pourquoi une clé numérique est recommandée avant de
+l'activer ; sans elle, contactez le staff d'unité.
 
 ## Quand le code est demandé
 
 Seulement après le mot de passe. Une clé numérique se suffit à
 elle-même, et le lien reçu par e-mail prouve déjà que l'adresse est la
-vôtre — sauf en connexion renforcée, où ce lien ne fonctionne plus. Un
+vôtre — sauf en connexion renforcée, où ce lien ne fonctionne plus dès
+que votre mot de passe et votre application sont configurés. Un
 même code ne sert qu'une fois ; après plusieurs codes faux, le site vous
 fait patienter quelques minutes.
 

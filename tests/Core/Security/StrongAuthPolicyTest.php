@@ -97,8 +97,9 @@ final class StrongAuthPolicyTest extends TestCase
         $this->assertTrue($this->choices->unchoose($this->userId));
         $this->assertFalse($this->choices->unchoose($this->userId));
 
-        $stored = $this->pdo->query('SELECT strong_auth_chosen_at FROM user_accounts WHERE id = ' . $this->userId);
-        $this->assertNull($stored !== false ? $stored->fetchColumn() : 'unread');
+        $stored = $this->pdo->prepare('SELECT strong_auth_chosen_at FROM user_accounts WHERE id = ?');
+        $stored->execute([$this->userId]);
+        $this->assertNull($stored->fetchColumn());
     }
 
     /** Required by the role, with a piece missing: on, incomplete, the link still opens a limited session. */

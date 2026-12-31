@@ -15,7 +15,7 @@ use Core\Security\AccountSecurityAlertService;
 use Core\Security\AccountSecurityChange;
 use Core\Security\AuthenticatorAppService;
 use Core\Security\AuthSession;
-use Core\Security\LoginReturn;
+use Core\Security\StrongAuthReturn;
 use Core\Security\PasswordPolicy;
 use Core\Security\PendingAuthenticatorEnrolment;
 use Core\Security\RecentAuthentication;
@@ -53,6 +53,10 @@ class StrongAuthController extends AbstractController
     /** « C'est fait », with the entry it was reached from. */
     private const DONE = StrongAuthGate::PATH . '?fait=';
 
+    /** After a refused code, when the password typed with it was not kept. */
+    private const RETYPE_PASSWORD
+        = 'Saisissez de nouveau votre mot de passe, deux fois : il n\'a pas été enregistré.';
+
     public function __construct(
         protected Environment $twig,
         private StrongAuthPolicy $policy,
@@ -83,7 +87,7 @@ class StrongAuthController extends AbstractController
             return $this->renderPage('done', $status, [
                 // Imposed at sign-in: on to the page asked for at the start,
                 // which the gate kept. Chosen: back to « Mon compte ».
-                'continue_to' => $done === 'required' ? LoginReturn::consume() : self::SECURITY_CARD,
+                'continue_to' => $done === 'required' ? StrongAuthReturn::consume() : self::SECURITY_CARD,
             ]);
         }
 
@@ -157,34 +161,47 @@ class StrongAuthController extends AbstractController
                 );
                 return $this->redirect(StrongAuthGate::PATH);
             }
-            $check = $this->apps->enrol(
+            // The password, if one is missing, is written in the app's own
+            // transaction: a session closed meanwhile undoes the app too.
+            $stampedAt = null;
+            $check = $this->apps->enrolAlongside(
                 $userId,
                 $secret,
                 (string) $request->getBody('code', ''),
-                (string) $request->getServer('REMOTE_ADDR', '')
+                (string) $request->getServer('REMOTE_ADDR', ''),
+                function () use ($needsPassword, $userId, $password, &$stampedAt): bool {
+                    if (!$needsPassword) {
+                        return true;
+                    }
+                    $stampedAt = $this->stampPassword($userId, $password);
+
+                    return $stampedAt !== null;
+                }
             );
-            if ($check->isLocked()) {
-                return $this->renderWizard(
-                    $userId,
-                    $email,
-                    $status,
-                    'code',
-                    'Trop de tentatives. Réessayez dans ' . (int) ceil($check->lockedSeconds / 60) . ' minute(s).'
-                );
+            if ($check === null) {
+                return $this->sessionClosed();
             }
-            if (!$check->accepted) {
-                return $this->renderWizard($userId, $email, $status, 'code', AuthController::WRONG_CODE);
+            if ($check->isLocked() || !$check->accepted) {
+                $error = $check->isLocked()
+                    ? 'Trop de tentatives. Réessayez dans ' . (int) ceil($check->lockedSeconds / 60) . ' minute(s).'
+                    : AuthController::WRONG_CODE;
+                // The password typed is never sent back: when one is missing,
+                // the page reopens on it, for it to be typed again, rather
+                // than on a code step whose form its empty fields would block.
+                return $needsPassword
+                    ? $this->renderWizard($userId, $email, $status, 'password', $error . ' ' . self::RETYPE_PASSWORD)
+                    : $this->renderWizard($userId, $email, $status, 'code', $error);
             }
             PendingAuthenticatorEnrolment::forget();
-        }
-
-        if ($needsPassword && !$this->writePassword($userId, $password)) {
-            AuthSession::logout();
-            FlashMessage::set(
-                'error',
-                'Votre session a été fermée pendant cette opération : le mot de passe n\'a pas été enregistré.'
-            );
-            return $this->redirect('/login');
+            if ($stampedAt !== null) {
+                $this->passwordWritten($userId, $stampedAt);
+            }
+        } elseif ($needsPassword) {
+            $stampedAt = $this->stampPassword($userId, $password);
+            if ($stampedAt === null) {
+                return $this->sessionClosed();
+            }
+            $this->passwordWritten($userId, $stampedAt);
         }
 
         return $this->finish($userId, $this->statusOf($userId), $entry);
@@ -302,20 +319,32 @@ class StrongAuthController extends AbstractController
      * other session of the account is closed, this one is re-stamped. False
      * when this very session was closed meanwhile.
      */
-    private function writePassword(int $userId, string $password): bool
+    /** The password's row, written; null when this session was closed meanwhile. */
+    private function stampPassword(int $userId, string $password): ?int
     {
-        $stampedAt = $this->accounts->updatePasswordHashFromSession(
+        return $this->accounts->updatePasswordHashFromSession(
             $userId,
             password_hash($password, PASSWORD_DEFAULT),
             AuthSession::getIssuedAt()
         );
-        if ($stampedAt === null) {
-            return false;
-        }
+    }
+
+    /** After the write is committed: this session follows it, and the alert goes. */
+    private function passwordWritten(int $userId, int $stampedAt): void
+    {
         AuthSession::refreshIssuedAt($stampedAt);
         $this->alerts?->report($userId, AccountSecurityChange::PasswordSet);
+    }
 
-        return true;
+    private function sessionClosed(): Response
+    {
+        AuthSession::logout();
+        FlashMessage::set(
+            'error',
+            'Votre session a été fermée pendant cette opération : rien n\'a été enregistré.'
+        );
+
+        return $this->redirect('/login');
     }
 
     private function renderWizard(

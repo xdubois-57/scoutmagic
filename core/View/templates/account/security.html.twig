@@ -22,7 +22,13 @@
     <div class="card mb-3" id="account-strong-auth">
         <div class="card-body">
             <h2 class="h5 mb-2">Connexion renforcée</h2>
-            <p class="small text-body-secondary mb-3">Sans clé numérique, la connexion demande votre mot de passe <strong>et</strong> le code de votre application d'authentification. Le lien de connexion par e-mail ne fonctionne plus pour votre compte.</p>
+            {% if strong_auth.isEnforced %}
+                <p class="small text-body-secondary mb-3">Sans clé numérique, la connexion demande votre mot de passe <strong>et</strong> le code de votre application d'authentification. Le lien de connexion par e-mail ne fonctionne plus pour votre compte.</p>
+            {% elseif strong_auth.isOn %}
+                <p class="small text-body-secondary mb-3">Sans clé numérique, la connexion demandera votre mot de passe <strong>et</strong> le code de votre application d'authentification. Le lien de connexion par e-mail fonctionne encore, le temps de les configurer tous les deux.</p>
+            {% else %}
+                <p class="small text-body-secondary mb-3">Une fois activée, la connexion sans clé numérique demande votre mot de passe <strong>et</strong> le code de votre application d'authentification, et le lien de connexion par e-mail ne fonctionne plus pour votre compte.</p>
+            {% endif %}
             {% if strong_auth.requiredBy %}
                 <div class="form-check form-switch mb-1">
                     <input class="form-check-input" type="checkbox" role="switch" id="strong-auth-switch" checked disabled aria-describedby="strong-auth-why">
@@ -258,8 +264,14 @@
                 Ferme toutes vos sessions ouvertes, sur tous vos appareils, retire toutes vos clés
                 numériques{% if has_password %}, votre mot de passe{% endif %}, les appareils qui reçoivent
                 vos notifications et coupe la synchronisation de vos contacts. À utiliser si vous avez reçu
-                une alerte pour un ajout que vous n'avez pas fait. Vous pourrez toujours vous reconnecter
-                avec le lien envoyé par e-mail.
+                une alerte pour un ajout que vous n'avez pas fait.
+                {% if strong_auth is defined and strong_auth and strong_auth.isEnforced %}
+                    Si vous conservez votre mot de passe, vous vous reconnecterez avec lui et le code de votre
+                    application d'authentification ; sinon, avec le lien envoyé par e-mail, le temps d'en
+                    choisir un nouveau.
+                {% else %}
+                    Vous pourrez toujours vous reconnecter avec le lien envoyé par e-mail.
+                {% endif %}
             </p>
             {# Issue #1915: accepted and said — the personal calendar feed has
                a token of its own, which the gesture below does not revoke. #}
@@ -301,7 +313,7 @@
                 {% endfor %}
             {% endif %}
             <form method="post" action="/account/sign-out-everywhere"
-                  data-confirm="Déconnecter partout ? Toutes vos sessions seront fermées, y compris celle-ci, vos clés numériques retirées{% if has_password %}, votre mot de passe supprimé, sauf si vous avez coché « Conserver mon mot de passe »,{% endif %} et vos appareils synchronisés et de notification déconnectés. Le lien de votre calendrier personnel reste valable (renouvelable depuis la page Calendrier). Vous vous reconnecterez avec le lien envoyé par e-mail.">
+                  data-confirm="Déconnecter partout ? Toutes vos sessions seront fermées, y compris celle-ci, vos clés numériques retirées{% if has_password %}, votre mot de passe supprimé, sauf si vous avez coché « Conserver mon mot de passe »,{% endif %} et vos appareils synchronisés et de notification déconnectés. Le lien de votre calendrier personnel reste valable (renouvelable depuis la page Calendrier). {% if strong_auth is defined and strong_auth and strong_auth.isEnforced %}Vous vous reconnecterez avec votre mot de passe et le code de votre application si vous le conservez, avec le lien envoyé par e-mail sinon.{% else %}Vous vous reconnecterez avec le lien envoyé par e-mail.{% endif %}">
                 {{ csrf_field()|raw }}
                 {% if has_password %}
                     <div class="form-check mb-3">

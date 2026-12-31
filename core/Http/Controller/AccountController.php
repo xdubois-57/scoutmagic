@@ -713,6 +713,9 @@ class AccountController extends AbstractController
         }
 
         $keepPassword = (string) $request->getBody('keep_password', '') === '1';
+        // Read before anything is removed: a connexion renforcée enforced,
+        // with its password kept, refuses the e-mail link (issue #2261).
+        $enforced = $this->strongAuthContext($userId)['strong_auth']?->isEnforced() === true;
         // Sessions first, password second: another session of the account that
         // is setting a password right now either wrote it before this stamp —
         // and the removal below finds it — or is refused by it
@@ -740,9 +743,12 @@ class AccountController extends AbstractController
                 . ($removePassword ? ', mot de passe retiré' : '')
                 . ', appareils synchronisés et appareils de notification déconnectés. '
                 . 'Le lien de votre calendrier personnel reste valable : renouvelez-le depuis la page '
-                . 'Calendrier. Reconnectez-vous avec le lien envoyé par e-mail'
-                . ($removePassword ? ' (vous pourrez ensuite définir un nouveau mot de passe)' : '')
-                . '.'
+                . 'Calendrier. '
+                . ($enforced && !$removePassword
+                    ? 'Reconnectez-vous avec votre mot de passe et le code de votre application d\'authentification.'
+                    : 'Reconnectez-vous avec le lien envoyé par e-mail'
+                        . ($removePassword ? ' (vous pourrez ensuite définir un nouveau mot de passe)' : '')
+                        . '.')
         );
 
         return $this->redirect('/login');

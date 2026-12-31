@@ -445,6 +445,28 @@ class MagicLinkWindowIdentityTest extends TestCase
         $this->assertFalse(AuthSession::isAuthenticated());
     }
 
+    /**
+     * The collection itself refuses (issue #2261): confirmed from another
+     * browser before the connexion renforcée was turned on, the link is
+     * still waiting to be collected — the poll of the browser that asked,
+     * afterwards, opens no session.
+     */
+    public function testALinkConfirmedElsewhereBeforeTheConnexionRenforceeIsNotCollected(): void
+    {
+        $this->startTestSession();
+        $magicLinkId = $this->requestLink(self::EMAIL);
+        $code = (string) $this->matchCode;
+        $requestingSession = $_SESSION;
+
+        $_SESSION = [];
+        $this->confirm($magicLinkId, $code);
+        $this->turnOnStrongAuth(chosen: true);
+
+        $_SESSION = $requestingSession;
+        $this->poll($magicLinkId);
+        $this->assertFalse(AuthSession::isAuthenticated());
+    }
+
     /** D4: an app without the connexion renforcée changes nothing for the link. */
     public function testAnAppAloneLeavesTheLinkWorking(): void
     {

@@ -1224,6 +1224,25 @@ class AccountControllerTest extends TestCase
         $this->assertStringContainsString('mot de passe retiré', $this->flashedMessage());
     }
 
+    /** Issue #2261: enforced, the password kept, the way back is that password and the app — the link is refused. */
+    public function testSignOutEverywhereKeepingThePasswordOfAnEnforcedAccountNamesThePasswordAndTheCode(): void
+    {
+        $this->userRepo->updatePasswordHash($this->userId, password_hash('Synthetique-2026!', PASSWORD_DEFAULT));
+        (new \Core\Security\AuthenticatorAppRepository($this->pdo, new \Core\Security\EncryptionService(
+            str_repeat('a', 32),
+            str_repeat('b', 32)
+        )))->save($this->userId, random_bytes(\Core\Security\Totp::SECRET_BYTES), 1);
+        $choices = new \Core\Security\StrongAuthRepository($this->pdo);
+        $choices->choose($this->userId, new \DateTimeImmutable());
+        $controller = $this->controllerWithRevoker(new \Core\Contact\Device\DeviceCredentialRepository($this->pdo));
+        $controller->setStrongAuth(new \Core\Security\StrongAuthPolicy($choices, static fn(): string => ''));
+
+        $controller->signOutEverywhere($this->signOutRequest(['keep_password' => '1']), []);
+
+        $this->assertStringContainsString('avec votre mot de passe et le code', $this->flashedMessage());
+        $this->assertStringNotContainsString('lien envoyé par e-mail', $this->flashedMessage());
+    }
+
     /**
      * Issue #1932: the session closed under a password change is one more way
      * out of the temporary member mode, journaled with its cause and dropped

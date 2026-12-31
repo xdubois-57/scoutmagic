@@ -349,6 +349,28 @@ final class AccountSubPagesTest extends TestCase
         $this->assertStringNotContainsString('<form', $card);
     }
 
+    /** What the card says of the e-mail link follows the state: off, on and incomplete, enforced. */
+    public function testTheCardSaysWhatBecomesOfTheLinkInEachState(): void
+    {
+        $this->assertStringContainsString(
+            'Une fois activée',
+            self::strongAuthCard($this->page('/account/security'))
+        );
+
+        $choices = new \Core\Security\StrongAuthRepository($this->pdo);
+        $choices->choose($this->userId, new \DateTimeImmutable());
+        $this->assertStringContainsString(
+            'Le lien de connexion par e-mail fonctionne encore',
+            self::strongAuthCard($this->page('/account/security'))
+        );
+
+        $this->givePasswordAndApp();
+        $html = $this->page('/account/security');
+        $this->assertStringContainsString('ne fonctionne plus pour votre compte', self::strongAuthCard($html));
+        // « Déconnecter partout » says how to come back: the password kept, with the app's code.
+        $this->assertStringContainsString('vous vous reconnecterez avec lui et le code', $html);
+    }
+
     private function givePasswordAndApp(): void
     {
         $this->pdo->prepare('UPDATE user_accounts SET password_hash = ? WHERE id = ?')
