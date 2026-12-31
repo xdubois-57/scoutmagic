@@ -98,8 +98,11 @@ enum AccountSecurityChange: string
                 . 'connexion par e-mail fonctionne de nouveau',
             self::StrongAuthNoLongerRequired => 'L\'unité n\'exige plus la connexion renforcée pour votre rôle : '
                 . 'le lien de connexion par e-mail fonctionne de nouveau sur votre compte',
+            // Never « a link was sent »: the reset link may hit its hourly cap
+            // after this alert is decided, and the alert would then promise it.
             self::PasswordResetByStaff => 'Le mot de passe de votre compte a été réinitialisé par le staff '
-                . 'd\'unité : l\'ancien ne fonctionne plus, un lien vous a été envoyé pour en choisir un nouveau',
+                . 'd\'unité : l\'ancien ne fonctionne plus. Choisissez-en un nouveau avec le lien de '
+                . 'réinitialisation reçu par e-mail ou, sans lien, avec « Mot de passe oublié »',
         };
     }
 

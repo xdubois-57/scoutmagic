@@ -173,6 +173,8 @@ class MemberSignInService
         } catch (\Throwable) {
             // The password is gone; a journal hiccup must not turn that into an error page.
         }
+        // The link first, so its own e-mail precedes the alert.
+        $sent = $this->passwordReset->requestReset($account->email, $actorId);
         $this->alerts?->report(
             $account->id,
             AccountSecurityChange::PasswordResetByStaff,
@@ -180,7 +182,7 @@ class MemberSignInService
             $this->actorName($actorId)
         );
 
-        return $this->passwordReset->requestReset($account->email, $actorId);
+        return $sent;
     }
 
     /**

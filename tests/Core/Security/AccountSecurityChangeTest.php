@@ -172,7 +172,8 @@ final class AccountSecurityChangeTest extends TestCase
         $reset = AccountSecurityChange::PasswordResetByStaff;
 
         $this->assertStringContainsString('fonctionne de nouveau', $lifted->label());
-        $this->assertStringContainsString('un lien vous a été envoyé', $reset->label());
+        $this->assertStringContainsString('Mot de passe oublié', $reset->label());
+        $this->assertStringNotContainsString('a été envoyé', $reset->label(), 'the link may not have left');
         $this->assertNull($lifted->detailLabel());
         $this->assertSame('Réinitialisé par', $reset->detailLabel());
         $this->assertNull($lifted->journalEntry());
