@@ -40,6 +40,9 @@ use Core\Security\RecentAuthentication;
 use Core\Security\Role;
 use Core\Security\RoleResolver;
 use Core\Security\SessionGeneration;
+use Core\Security\PasskeyOffer;
+use Core\Security\ProfileCompletionGate;
+use Core\Security\PasskeyOfferCookie;
 use Core\Security\PasskeyVerifyThrottle;
 use Core\Security\WebAuthnChallengeExpired;
 use Core\Security\WebAuthnMalformedRequest;
@@ -472,7 +475,9 @@ class AuthController extends AbstractController
             'signed_in_here' => $isRequestingSession,
             // Read, not spent: the tab polling for this link is in the
             // same session and is the one that consumes it.
-            'continue_to' => $isRequestingSession ? LoginReturn::target() : '/',
+            'continue_to' => $isRequestingSession
+                ? (PasskeyOffer::isArmed() ? PasskeyOffer::PATH : LoginReturn::target())
+                : '/',
             // The global was read before the sign-in this request may have
             // made: login() sent a new 30-day cookie and dropped the
             // installed application's extension (issue #2261).
@@ -626,7 +631,7 @@ class AuthController extends AbstractController
 
         return $this->json([
             'confirmed' => true,
-            'redirect' => AuthSession::isAuthenticated() ? LoginReturn::consume() : '/',
+            'redirect' => AuthSession::isAuthenticated() ? $this->afterSignIn() : '/',
         ]);
     }
 
@@ -715,7 +720,7 @@ class AuthController extends AbstractController
 
         $this->rememberLoginMethod('password');
 
-        return $this->json(['success' => true, 'redirect' => LoginReturn::consume()]);
+        return $this->json(['success' => true, 'redirect' => $this->afterSignIn()]);
     }
 
     /**
@@ -785,7 +790,7 @@ class AuthController extends AbstractController
 
         $this->rememberLoginMethod('password');
 
-        return $this->json(['success' => true, 'redirect' => LoginReturn::consume()]);
+        return $this->json(['success' => true, 'redirect' => $this->afterSignIn()]);
     }
 
     /**
@@ -866,7 +871,7 @@ class AuthController extends AbstractController
 
         $this->rememberLoginMethod('passkey');
 
-        return $this->json(['success' => true, 'redirect' => LoginReturn::consume()]);
+        return $this->json(['success' => true, 'redirect' => $this->afterSignIn()]);
     }
 
     /**
@@ -988,6 +993,7 @@ class AuthController extends AbstractController
             $role = $this->resolveRole($email, $accountId);
             AuthSession::login($accountId, $email, $role, $this->installationGeneration, $credentialsReadAt);
             $this->storeLinkedMembers($email);
+            $this->armPasskeyOffer($accountId, $method);
         }
 
         $this->bestEffort(fn() => $this->authService->recordLogin($accountId, $method), 'login');
@@ -997,6 +1003,42 @@ class AuthController extends AbstractController
         );
 
         return true;
+    }
+
+    /**
+     * « Connectez-vous d'un geste » (issue #2261, decision D15): offered
+     * after a sign-in by link or password — never by a key, which already
+     * is one —, when passkeys are on, when this browser has not answered
+     * (PasskeyOfferCookie), once the profile is complete, and never during a
+     * session limited to « Protégez votre compte », whose assistant proposes
+     * a key itself (D13, D14).
+     * Whether the device can create one is asked by the page.
+     */
+    private function armPasskeyOffer(int $accountId, LoginMethod $method): void
+    {
+        PasskeyOffer::forget();
+        if ($method === LoginMethod::Passkey || $this->webAuthnService === null) {
+            return;
+        }
+        if (!PasskeyOfferCookie::allowsOffer(PasskeyOfferCookie::read(), time())) {
+            return;
+        }
+        if ($this->strongAuth?->statusOf($accountId, Role::fromString(AuthSession::getRole()))->isIncomplete()) {
+            return;
+        }
+        // The mandatory steps first (D15): an account that has not given its
+        // name yet meets « Complétez votre profil », never this.
+        $account = $this->authService->getUserById($accountId);
+        if ($account !== null && !ProfileCompletionGate::isComplete($account)) {
+            return;
+        }
+        PasskeyOffer::arm();
+    }
+
+    /** Where a sign-in goes next: the key's offer when it is due, else the page asked for. */
+    private function afterSignIn(): string
+    {
+        return PasskeyOffer::isArmed() ? PasskeyOffer::PATH : LoginReturn::consume();
     }
 
     /**

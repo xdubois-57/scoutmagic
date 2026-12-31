@@ -771,6 +771,38 @@ class AccountControllerTest extends TestCase
         );
     }
 
+    /**
+     * Issue #2261 (D13, D15): a key made from this browser, from whichever
+     * surface, stops both the offer after sign-in and the assistant's first
+     * step from proposing another here; a refused one changes nothing.
+     */
+    public function testARegisteredKeyIsRememberedOnThisBrowserARefusedOneIsNot(): void
+    {
+        $written = [];
+        \Core\Cookie\CookieHelper::recordWith(static function (string $name, string $value) use (&$written): void {
+            $written[] = $name . '=' . $value;
+        });
+        try {
+            $refused = $this->createStub(WebAuthnService::class);
+            $refused->method('verifyRegistration')->willThrowException(new \RuntimeException('bad attestation'));
+            $this->controllerWithAlerts($refused)->passkeyRegister($this->makeJsonRequest(
+                ['device_label' => 'Clé USB bleue'],
+                ['HTTP_X_CSRF_TOKEN' => CsrfGuard::generateToken()]
+            ), []);
+            $this->assertSame([], $written);
+
+            $accepted = $this->createStub(WebAuthnService::class);
+            $accepted->method('verifyRegistration')->willReturn(42);
+            $this->controllerWithAlerts($accepted)->passkeyRegister($this->makeJsonRequest(
+                ['device_label' => 'Clé USB bleue'],
+                ['HTTP_X_CSRF_TOKEN' => CsrfGuard::generateToken()]
+            ), []);
+            $this->assertSame(['sm_passkey_offer=created'], $written);
+        } finally {
+            \Core\Cookie\CookieHelper::recordWith(null);
+        }
+    }
+
     public function testARefusedPasskeyRegistrationAlertsNobody(): void
     {
         $webAuthn = $this->createStub(WebAuthnService::class);

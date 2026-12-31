@@ -8,7 +8,7 @@ discovery: off
 question: Comment définir un mot de passe pour me connecter ?
 question: Comment se connecter avec l'empreinte ou le visage ?
 question: Comment supprimer une clé numérique ?
-paths: /account/security
+paths: /account/security, /connexion/cle-numerique
 related: mon-compte, se-connecter, alerte-securite-compte, application-authentification, connexion-renforcee
 ---
 
@@ -50,6 +50,11 @@ l'empreinte, le visage ou une clé de sécurité, sans rien taper. « Ajouter un
 un nom, obligatoire (« Téléphone de Marie »), puis suivez la demande de
 votre appareil. Chaque appareil enregistre la sienne. Supprimer une clé
 empêche définitivement de se connecter avec.
+
+Après une connexion par lien ou par mot de passe, le site peut proposer
+« Connectez-vous d'un geste » : créer la clé de cet appareil. « Plus
+tard » la repropose dans 30 jours, « Ne plus me demander sur cet
+appareil » l'arrête sur ce navigateur.
 
 Pour ajouter une clé ou définir un premier mot de passe, il faut vous
 être connecté il y a moins de dix minutes : sinon, le site vous fait

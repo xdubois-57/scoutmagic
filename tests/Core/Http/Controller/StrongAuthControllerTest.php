@@ -103,6 +103,20 @@ final class StrongAuthControllerTest extends TestCase
         unset($_SERVER['REMOTE_ADDR']);
     }
 
+    /** D13: where a key was already created from this browser, no step proposes another. */
+    public function testTheKeyStepIsLeftOutWhereAKeyWasCreatedFromThisBrowser(): void
+    {
+        $_COOKIE[\Core\Security\PasskeyOfferCookie::NAME] = 'created';
+        try {
+            $html = $this->controller->wizard(self::get(), [])->getBody();
+        } finally {
+            unset($_COOKIE[\Core\Security\PasskeyOfferCookie::NAME]);
+        }
+
+        $this->assertStringNotContainsString('data-key-step', $html);
+        $this->assertStringContainsString('data-setup-step="code"', $html);
+    }
+
     public function testTheAssistantNeedsARecentSignIn(): void
     {
         $_SESSION['_auth']['authenticated_at'] = time() - 3600;

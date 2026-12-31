@@ -5065,6 +5065,25 @@ $router->addRoute(
     'disable',
     'identified'
 );
+// « Connectez-vous d'un geste » (issue #2261, D15): the page between a
+// sign-in by link or password and the page asked for, proposing a digital
+// key for this device. Shown once per sign-in that armed it
+// (Core\Security\PasskeyOffer); its answer is a strictly necessary cookie.
+$router->addRoute(
+    'GET',
+    '/connexion/cle-numerique',
+    \Core\Http\Controller\PasskeyOfferController::class,
+    'show',
+    'identified',
+    ['label' => 'Connectez-vous d\'un geste', 'parents' => []]
+);
+$router->addRoute(
+    'POST',
+    '/connexion/cle-numerique',
+    \Core\Http\Controller\PasskeyOfferController::class,
+    'answer',
+    'identified'
+);
 // « Déconnecter partout » (issue #1115): sessions, passkeys and devices.
 $router->addRoute(
     'POST',
@@ -7794,6 +7813,11 @@ $frontController->registerController(
         $passkeyInvitationRepository,
         $helpDiscoveryService
     )
+);
+
+$frontController->registerController(
+    \Core\Http\Controller\PasskeyOfferController::class,
+    new \Core\Http\Controller\PasskeyOfferController($twig)
 );
 
 // Fréquentation (ARCHITECTURE.md §8.93). This block sits here,

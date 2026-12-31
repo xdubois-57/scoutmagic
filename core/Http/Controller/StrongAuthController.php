@@ -21,6 +21,7 @@ use Core\Security\PendingAuthenticatorEnrolment;
 use Core\Security\RecentAuthentication;
 use Core\Security\Role;
 use Core\Security\StrongAuthGate;
+use Core\Security\PasskeyOfferCookie;
 use Core\Security\StrongAuthPolicy;
 use Core\Security\StrongAuthRepository;
 use Core\Security\StrongAuthStatus;
@@ -380,6 +381,9 @@ class StrongAuthController extends AbstractController
             'required_by' => $status->requiredBy !== null
                 ? StrongAuthPolicy::REQUIRABLE_ROLES[$status->requiredBy->value]
                 : null,
+            // D13: the first, optional step is left out where a key was
+            // already created from this browser (PasskeyOfferCookie).
+            'key_created_here' => PasskeyOfferCookie::keyCreatedHere(PasskeyOfferCookie::read()),
         ])->setHeader('Cache-Control', 'private, no-store');
     }
 }

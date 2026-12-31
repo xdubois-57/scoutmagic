@@ -70,7 +70,13 @@ export async function loginWithCredentials(page, email, password) {
  * @param {string} password
  */
 async function signIn(page, email, password) {
+    // This browser has already answered « Connectez-vous d'un geste »
+    // (issue #2261, D15; Core\Security\PasskeyOfferCookie): a scenario
+    // that adds a virtual authenticator would otherwise be stopped by the
+    // key's offer between the sign-in and the page asked for. The offer
+    // itself is walked through in specs/auth-methods.spec.js.
     await page.goto('/login', { waitUntil: 'domcontentloaded' });
+    await page.context().addCookies([{ name: 'sm_passkey_offer', value: 'never', url: page.url() }]);
     await fillPasswordForm(page, email, password);
 
     // auth.js redirects to / on success and reveals an inline error
