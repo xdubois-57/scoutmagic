@@ -64,7 +64,7 @@ deux autres avec leur empreinte SHA-256.
 | `scout_year` | chaîne | oui | L'année scoute, `AAAA-AAAA` : `"2026-2027"`. |
 | `account_iban` | chaîne | oui | L'IBAN du compte de l'unité qui encaisse, avec ou sans espaces. |
 | `reconcile_from` | chaîne | oui | Le premier jour de la campagne, `AAAA-MM-JJ`. **Aucun virement antérieur ne la paie.** |
-| `merge_columns` | liste de chaînes | non | Les noms des autres colonnes du fichier d'origine, proposés dans le brouillon de rappel. 60 000 octets au plus en tout. |
+| `merge_columns` | liste de chaînes | non | Les noms des autres colonnes du fichier d'origine, proposés dans le brouillon de rappel. Une colonne présente dans `merge_fields` et absente d'ici est ajoutée. 60 000 octets au plus en tout, colonnes ajoutées comprises : une ligne qui ferait dépasser cette taille est écartée. |
 
 **`reconcile_from` se prend sur `FROM_DATE`, jamais sur `TO_DATE`.**
 L'ancien site réécrit `TO_DATE` : quatorze jours après la clôture, sept jours

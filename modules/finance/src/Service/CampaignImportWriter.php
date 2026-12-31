@@ -126,7 +126,11 @@ final class CampaignImportWriter extends ImportTargets implements CampaignImport
         // announces would be kept for ever.
         $unannounced = array_diff(array_map('strval', array_keys($row->mergeFields)), $campaign->mergeColumns);
         if ($unannounced !== []) {
-            $this->campaigns->setMergeColumns($campaign->id, [...$campaign->mergeColumns, ...$unannounced]);
+            $columns = [...$campaign->mergeColumns, ...array_values($unannounced)];
+            if (strlen((string) json_encode($columns, JSON_UNESCAPED_UNICODE)) > self::MAX_MERGE_BYTES) {
+                throw new FinanceException('Les lignes de cette campagne ont trop de colonnes différentes.');
+            }
+            $this->campaigns->setMergeColumns($campaign->id, $columns);
         }
 
         $rowId = $this->rows->create(

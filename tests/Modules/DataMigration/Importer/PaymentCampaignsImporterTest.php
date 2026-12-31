@@ -271,6 +271,26 @@ final class PaymentCampaignsImporterTest extends TestCase
         $this->assertSame([12], $this->finance->askedOn);
     }
 
+    /** Each line is short enough; together their columns are not. A line bringing none still passes. */
+    public function testALineWhoseColumnsNoLongerFitInItsCampaignIsUnreadable(): void
+    {
+        $rows = [];
+        foreach ([str_repeat('a', 40000), str_repeat('b', 30000), 'Section'] as $i => $column) {
+            $base = 4120000001 + $i;
+            $rows[] = self::row([
+                'id' => (string) $i,
+                'communication' => sprintf('%010d%02d', $base, $base % 97 ?: 97),
+                'merge_fields' => [$column => 'x'],
+            ]);
+        }
+        $verdicts = $this->verdicts($this->source([self::campaign()], $rows));
+
+        $this->assertSame(
+            [null, null, PaymentCampaignsArchive::REASON_TOO_MANY_COLUMNS, null],
+            array_map(static fn (ItemVerdict $v): ?string => $v->reason, $verdicts)
+        );
+    }
+
     public function testALineOfACampaignDeletedSinceIsIgnored(): void
     {
         $this->written = ['412' => 31];

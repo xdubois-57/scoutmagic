@@ -43,6 +43,7 @@ final class PaymentCampaignsArchive
 
     public const REASON_NOT_AN_OBJECT = 'Ligne illisible : pas un objet JSON';
     public const REASON_DUPLICATE_ID = 'Identifiant déjà porté par une ligne précédente du fichier';
+    public const REASON_TOO_MANY_COLUMNS = 'Trop de colonnes différentes dans les lignes de cette campagne';
     private const REASON_FIELD = 'Ligne illisible : champ « %s » absent ou invalide';
 
     /** `finance_campaign_rows.source_line` is an INT UNSIGNED; a file has fewer lines than this. */
@@ -50,6 +51,9 @@ final class PaymentCampaignsArchive
 
     /** @var array<string, array<string, mixed>> campaign id => its fields */
     private array $campaigns = [];
+
+    /** @var array<string, list<string>> campaign id => its columns, with those its lines add */
+    private array $columns = [];
 
     /** @var array<string, int> category, folded as the finance module compares it => campaigns naming it */
     private array $categories = [];
@@ -74,16 +78,45 @@ final class PaymentCampaignsArchive
             }
             if (!$item->isUnreadable()) {
                 $this->campaigns[$item->sourceId] = $item->data;
+                $this->columns[$item->sourceId] = $item->data['merge_columns'];
             }
         }
 
         $seen = [];
         foreach (self::lines($source, self::ROWS, self::MAX_ROWS) as $position => $line) {
-            $this->items[] = $item = self::item(self::KIND_ROW, 'ligne', $position, $line, $seen);
+            $item = self::item(self::KIND_ROW, 'ligne', $position, $line, $seen);
+            if (!$item->isUnreadable() && !$this->takesColumnsOf($item)) {
+                $item = SourceItem::unreadable(self::KIND_ROW, $item->shownReference(), self::REASON_TOO_MANY_COLUMNS);
+            }
+            $this->items[] = $item;
             if ($item->unreadableReason !== self::REASON_DUPLICATE_ID) {
                 self::count($this->communications, self::communicationKey($line['communication'] ?? null));
             }
         }
+    }
+
+    /**
+     * The finance module adds to a campaign the columns its lines bring
+     * without its announcing them: false when they no longer fit.
+     */
+    private function takesColumnsOf(SourceItem $row): bool
+    {
+        $campaignId = $row->data['campaign_id'];
+        $known = $this->columns[$campaignId] ?? null;
+        if ($known === null) {
+            return true;
+        }
+        $new = array_diff(array_map('strval', array_keys($row->data['merge_fields'])), $known);
+        if ($new === []) {
+            return true;
+        }
+        $all = [...$known, ...array_values($new)];
+        if (!self::isStorable($all)) {
+            return false;
+        }
+        $this->columns[$campaignId] = $all;
+
+        return true;
     }
 
     /** @return list<SourceItem> every campaign, then every line */
