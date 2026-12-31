@@ -154,6 +154,11 @@ final class PasskeyOfferControllerTest extends TestCase
 
         $this->assertStringContainsString('data-continue-to="/"', $html);
         $this->assertSame('/', $again->getHeaders()['Location']);
+
+        $_SESSION = [];
+        AuthSession::login(7, 'camille@example.com', 'identified');
+        LoginReturn::remember(PasskeyOffer::PATH);
+        $this->assertSame('/', $this->controller->show(self::get(), [])->getHeaders()['Location'], 'not armed either');
     }
 
     /** Answered in one tab, the offer still sends another tab of the same sign-in on. */

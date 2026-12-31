@@ -38,7 +38,9 @@ class PasskeyOfferController extends AbstractController
     public function show(Request $request, array $params): Response
     {
         if (!PasskeyOffer::isArmed()) {
-            return $this->redirect(PasskeyOffer::keptTarget() ?? LoginReturn::consume());
+            $asked = LoginReturn::consume();
+
+            return $this->redirect(PasskeyOffer::keptTarget() ?? (PasskeyOffer::isThisPage($asked) ? '/' : $asked));
         }
         PasskeyOffer::take(LoginReturn::consume());
 
