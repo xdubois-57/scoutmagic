@@ -41,6 +41,8 @@ final class StrongAuthRequirementServiceTest extends TestCase
     /** @var list<array{string, string, array<string, mixed>, ?int}> */
     private array $scheduled = [];
 
+    private bool $failScheduling = false;
+
     protected function setUp(): void
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
@@ -48,6 +50,9 @@ final class StrongAuthRequirementServiceTest extends TestCase
         $this->accounts = new UserAccountRepository($this->pdo, $encryption);
         $this->apps = new AuthenticatorAppRepository($this->pdo, $encryption);
         $this->repository = new StrongAuthRepository($this->pdo);
+        // Where the stubbed SettingService writes too, on the same connection,
+        // so a rolled-back save can be seen.
+        $this->pdo->exec('CREATE TABLE test_strong_auth_setting (value TEXT NOT NULL)');
     }
 
     public function testNothingIsRequiredByDefaultAndTheCounterIsRoleByRole(): void
@@ -136,11 +141,36 @@ final class StrongAuthRequirementServiceTest extends TestCase
         $this->assertTrue($policy->statusOf($other, Role::ADMIN)->isEnforced(), 'a role still ticked is untouched');
         $this->assertTrue($this->apps->exists($required), 'D4: the app stays');
         $this->assertSame(
-            [['core', StrongAuthRequirementService::TASK_NOTIFY_LIFTED, ['user_account_ids' => [$required]], $actor]],
+            [[
+                'core',
+                StrongAuthRequirementService::TASK_NOTIFY_LIFTED,
+                ['accounts' => [['id' => $required, 'role' => 'chief']]],
+                $actor,
+            ]],
             $this->scheduled,
-            'the e-mails go out from a task, with account ids only'
+            'the e-mails go out from a task, with account ids and roles only'
         );
         $this->assertSame(['chief'], json_decode((string) $this->journalLine()['context'], true)['removed']);
+    }
+
+    /** A task that cannot be queued leaves the setting as it was: saving again retries both. */
+    public function testASaveWhoseNoticesCannotBeQueuedChangesNothing(): void
+    {
+        $this->stored = 'chief';
+        $this->pdo->exec("INSERT INTO test_strong_auth_setting (value) VALUES ('chief')");
+        $required = $this->account('chef@example.org', Role::CHIEF);
+        $this->failScheduling = true;
+
+        try {
+            $this->service()->save([], $this->account('akela@example.org', Role::ADMIN));
+            $this->fail('the failure should have reached the caller');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('queue unavailable', $e->getMessage());
+        }
+
+        $this->assertSame('chief', $this->storedInDatabase(), 'rolled back with the task');
+        $this->assertFalse($this->journalHas('strong_auth_requirement_changed'));
+        $this->assertGreaterThan(0, $required);
     }
 
     private function service(): StrongAuthRequirementService
@@ -149,10 +179,15 @@ final class StrongAuthRequirementServiceTest extends TestCase
         $settings->method('setInternal')->willReturnCallback(function (string $key, string $value): void {
             $this->assertSame(StrongAuthPolicy::SETTING_REQUIRED_ROLES, $key);
             $this->stored = $value;
+            $this->pdo->exec('DELETE FROM test_strong_auth_setting');
+            $this->pdo->prepare('INSERT INTO test_strong_auth_setting (value) VALUES (?)')->execute([$value]);
         });
         $scheduler = $this->createStub(SchedulerService::class);
         $scheduler->method('schedule')->willReturnCallback(
             function (string $module, string $key, \DateTimeInterface $at, array $payload, ?string $ref, ?int $by): int {
+                if ($this->failScheduling) {
+                    throw new \RuntimeException('queue unavailable');
+                }
                 $this->scheduled[] = [$module, $key, $payload, $by];
 
                 return 1;
@@ -165,8 +200,24 @@ final class StrongAuthRequirementServiceTest extends TestCase
             $settings,
             fn(int $id): Role => $this->roles[$id] ?? Role::PUBLIC,
             new JournalService(new JournalRepository($this->pdo)),
-            $scheduler
+            $scheduler,
+            $this->pdo
         );
+    }
+
+    private function storedInDatabase(): ?string
+    {
+        $value = $this->pdo->query('SELECT value FROM test_strong_auth_setting')->fetchColumn();
+
+        return is_string($value) ? $value : null;
+    }
+
+    private function journalHas(string $event): bool
+    {
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM event_log WHERE event_type = ?');
+        $stmt->execute([$event]);
+
+        return (int) $stmt->fetchColumn() > 0;
     }
 
     private function policy(): StrongAuthPolicy

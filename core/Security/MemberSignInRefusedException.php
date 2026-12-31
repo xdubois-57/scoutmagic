@@ -8,10 +8,13 @@ declare(strict_types=1);
 
 namespace Core\Security;
 
+use Core\Exception\UserFacingException;
+
 /**
  * A staff action on a member's sign-in that was not done (issue #2261,
- * MemberSignInService). The message is the French sentence the page shows.
+ * MemberSignInService). The message is the French sentence the page shows,
+ * always a whole sentence written for the unit staff.
  */
-final class MemberSignInRefused extends \RuntimeException
+final class MemberSignInRefusedException extends \RuntimeException implements UserFacingException
 {
 }

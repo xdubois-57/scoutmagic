@@ -8349,6 +8349,7 @@ $memberSignInService = new \Core\Security\MemberSignInService(
     $authenticatorAppService,
     $webAuthnCredentialRepo,
     $passwordResetService,
+    $connection->getPdo(),
     $accountRoleOf,
     $accountSecurityAlertService,
     $journalService
@@ -8363,7 +8364,8 @@ $frontController->registerController(
             $settingService,
             $accountRoleOf,
             $journalService,
-            $schedulerService
+            $schedulerService,
+            $connection->getPdo()
         ),
         $memberSignInService,
         $memberYearRepo

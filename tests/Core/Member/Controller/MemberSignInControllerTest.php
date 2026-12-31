@@ -10,7 +10,8 @@ use Core\Import\MemberYearRepository;
 use Core\Member\Controller\MemberSignInController;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
-use Core\Security\MemberSignInRefused;
+use Core\Security\MemberSignInOutcome;
+use Core\Security\MemberSignInRefusedException;
 use Core\Security\MemberSignInService;
 use Core\Security\StrongAuthRequirementService;
 use PHPUnit\Framework\TestCase;
@@ -38,6 +39,8 @@ final class MemberSignInControllerTest extends TestCase
 
     private ?int $savedAnswer = 0;
     private ?string $refusal = null;
+    private MemberSignInOutcome $outcome = MemberSignInOutcome::Unchanged;
+    private bool $linkSent = true;
 
     protected function setUp(): void
     {
@@ -132,6 +135,40 @@ final class MemberSignInControllerTest extends TestCase
         $this->assertStringContainsString('sessions fermées', $flash['message']);
     }
 
+    /** Read after the removal: a role that still requires it guides; never « the link comes back ». */
+    public function testTheMessageSaysWhatTheNextSignInWillBe(): void
+    {
+        $this->outcome = MemberSignInOutcome::GuidedToTheApp;
+        $this->controller()->removeApp(
+            $this->post('/admin/members/12/connexion/30/retirer-application'),
+            ['id' => '12', 'account_id' => '30']
+        );
+        $guided = (string) FlashMessage::get()['message'];
+        $this->assertStringContainsString('elle sera guidée pour ajouter une application', $guided);
+        $this->assertStringNotContainsString('le lien de connexion revient', $guided);
+
+        $this->outcome = MemberSignInOutcome::LinkBack;
+        $this->controller()->removeApp(
+            $this->post('/admin/members/12/connexion/30/retirer-application'),
+            ['id' => '12', 'account_id' => '30']
+        );
+        $this->assertStringContainsString('le lien de connexion revient', (string) FlashMessage::get()['message']);
+    }
+
+    public function testALinkThatCouldNotLeaveIsSaidSo(): void
+    {
+        $this->linkSent = false;
+
+        $this->controller()->resetPassword(
+            $this->post('/admin/members/12/connexion/30/reinitialiser-mot-de-passe'),
+            ['id' => '12', 'account_id' => '30']
+        );
+
+        $message = (string) FlashMessage::get()['message'];
+        $this->assertStringContainsString('Le lien n\'a pas pu partir', $message);
+        $this->assertStringNotContainsString('a été envoyé', $message);
+    }
+
     public function testASuperadminActsAsOne(): void
     {
         AuthSession::login(7, 'akela@example.org', 'superadmin');
@@ -202,21 +239,24 @@ final class MemberSignInControllerTest extends TestCase
         });
 
         $signIn = $this->createStub(MemberSignInService::class);
-        $act = function (string $what): \Closure {
-            return function (int $member, int $account, int $actor, bool $super) use ($what): bool {
-                if ($this->refusal !== null) {
-                    throw new MemberSignInRefused($this->refusal);
-                }
-                $this->acted[] = [$what, $member, $account, $actor, $super];
-
-                return false;
-            };
+        $record = function (string $what, int $member, int $account, int $actor, bool $super): void {
+            if ($this->refusal !== null) {
+                throw new MemberSignInRefusedException($this->refusal);
+            }
+            $this->acted[] = [$what, $member, $account, $actor, $super];
         };
-        $signIn->method('removeApp')->willReturnCallback($act('removeApp'));
-        $reset = $act('resetPassword');
+        $signIn->method('removeApp')->willReturnCallback(
+            function (int $member, int $account, int $actor, bool $super) use ($record): MemberSignInOutcome {
+                $record('removeApp', $member, $account, $actor, $super);
+
+                return $this->outcome;
+            }
+        );
         $signIn->method('resetPassword')->willReturnCallback(
-            static function (int $member, int $account, int $actor, bool $super) use ($reset): void {
-                $reset($member, $account, $actor, $super);
+            function (int $member, int $account, int $actor, bool $super) use ($record): bool {
+                $record('resetPassword', $member, $account, $actor, $super);
+
+                return $this->linkSent;
             }
         );
 

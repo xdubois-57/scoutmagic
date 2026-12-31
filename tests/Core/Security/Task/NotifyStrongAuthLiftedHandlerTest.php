@@ -15,6 +15,8 @@ use Core\Scheduler\TaskContext;
 use Core\Security\AccountSecurityAlertService;
 use Core\Security\AccountSecurityChange;
 use Core\Security\EncryptionService;
+use Core\Security\StrongAuthPolicy;
+use Core\Security\StrongAuthRepository;
 use Core\Security\StrongAuthRequirementService;
 use Core\Security\Task\NotifyStrongAuthLiftedHandler;
 use Core\Security\UserAccountRepository;
@@ -61,10 +63,16 @@ final class NotifyStrongAuthLiftedHandlerTest extends TestCase
 
     public function testEveryAccountIsToldOnce(): void
     {
-        $this->handler(static fn(): bool => true)->handle(['user_account_ids' => [3, 5, 3]], $this->context);
+        [$a, $b] = [$this->account('a@example.org'), $this->account('b@example.org')];
+
+        $this->handler(static fn(): bool => true)->handle(['accounts' => [
+            ['id' => $a, 'role' => 'chief'],
+            ['id' => $b, 'role' => 'chief'],
+            ['id' => $a, 'role' => 'chief'],
+        ]], $this->context);
 
         $this->assertSame(
-            [[3, AccountSecurityChange::StrongAuthNoLongerRequired], [5, AccountSecurityChange::StrongAuthNoLongerRequired]],
+            [[$a, AccountSecurityChange::StrongAuthNoLongerRequired], [$b, AccountSecurityChange::StrongAuthNoLongerRequired]],
             $this->reported
         );
         $this->assertSame(0, $this->pendingTasks());
@@ -72,22 +80,46 @@ final class NotifyStrongAuthLiftedHandlerTest extends TestCase
 
     public function testWhatTheBudgetLeavesIsRescheduled(): void
     {
+        $ids = [$this->account('a@example.org'), $this->account('b@example.org'), $this->account('c@example.org')];
         $runs = 0;
         $this->handler(static function () use (&$runs): bool {
             return ++$runs <= 1;
-        })->handle(['user_account_ids' => [3, 5, 8]], $this->context);
+        })->handle(['accounts' => array_map(static fn(int $id): array => ['id' => $id, 'role' => 'chief'], $ids)], $this->context);
 
-        $this->assertSame([[3, AccountSecurityChange::StrongAuthNoLongerRequired]], $this->reported);
+        $this->assertSame([[$ids[0], AccountSecurityChange::StrongAuthNoLongerRequired]], $this->reported);
         $row = $this->pdo->query("SELECT task_key, payload FROM scheduled_actions WHERE status = 'pending'")
             ->fetch(\PDO::FETCH_ASSOC);
         $this->assertIsArray($row);
         $this->assertSame(StrongAuthRequirementService::TASK_NOTIFY_LIFTED, $row['task_key']);
-        $this->assertSame(['user_account_ids' => [5, 8]], json_decode((string) $row['payload'], true));
+        $this->assertSame(
+            ['accounts' => [['id' => $ids[1], 'role' => 'chief'], ['id' => $ids[2], 'role' => 'chief']]],
+            json_decode((string) $row['payload'], true)
+        );
     }
 
-    public function testAnEmptyPayloadDoesNothing(): void
+    /** Checked again at sending: chosen since, or the role ticked again, and nobody is told it was lifted. */
+    public function testNobodyIsToldOfARequirementThatHoldsAgain(): void
+    {
+        $chosenSince = $this->account('choisi@example.org');
+        (new StrongAuthRepository($this->pdo))->choose($chosenSince, new \DateTimeImmutable());
+        $retickedRole = $this->account('reticked@example.org');
+        $stillLifted = $this->account('lifted@example.org');
+        $this->requireRoles('chief');
+
+        $this->handler(static fn(): bool => true)->handle(['accounts' => [
+            ['id' => $chosenSince, 'role' => 'identified'],
+            ['id' => $retickedRole, 'role' => 'chief'],
+            ['id' => $stillLifted, 'role' => 'identified'],
+            ['id' => 99999, 'role' => 'identified'],
+        ]], $this->context);
+
+        $this->assertSame([[$stillLifted, AccountSecurityChange::StrongAuthNoLongerRequired]], $this->reported);
+    }
+
+    public function testAnEmptyOrMalformedPayloadDoesNothing(): void
     {
         $this->handler(static fn(): bool => true)->handle([], $this->context);
+        $this->handler(static fn(): bool => true)->handle(['accounts' => ['x', ['id' => '3'], ['role' => 'chief']]], $this->context);
 
         $this->assertSame([], $this->reported);
     }
@@ -95,9 +127,32 @@ final class NotifyStrongAuthLiftedHandlerTest extends TestCase
     /** Built without the seam, the real alert service comes from what the context holds. */
     public function testTheRealAlertServiceIsBuiltFromTheContext(): void
     {
-        (new NotifyStrongAuthLiftedHandler())->handle(['user_account_ids' => [999]], $this->context);
+        $account = $this->account('reel@example.org');
 
-        $this->assertSame(0, $this->pendingTasks(), 'an unknown account is skipped by the alert service, never retried');
+        (new NotifyStrongAuthLiftedHandler())->handle(['accounts' => [['id' => $account, 'role' => 'chief']]], $this->context);
+
+        $this->assertSame(0, $this->pendingTasks(), 'told once, never retried');
+    }
+
+    private function account(string $email): int
+    {
+        return $this->context->userAccounts->create($email)->id;
+    }
+
+    private function requireRoles(string $roles): void
+    {
+        $this->pdo->prepare(
+            'INSERT INTO settings (module_id, setting_key, core_setting_key, setting_value, label, description, editable)
+             VALUES (NULL, ?, ?, ?, ?, ?, 0)'
+        )->execute([
+            StrongAuthPolicy::SETTING_REQUIRED_ROLES,
+            StrongAuthPolicy::SETTING_REQUIRED_ROLES,
+            $roles,
+            'Connexion renforcée exigée',
+            'Rôles',
+        ]);
+        $this->context->settings->clearCache();
+        $this->assertSame($roles, $this->context->settings->get(StrongAuthPolicy::SETTING_REQUIRED_ROLES));
     }
 
     /** @param \Closure(): bool $timeLeft */

@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Security;
 
 use Core\Config\SettingService;
+use Core\Database\TransactionScope;
 use Core\Journal\JournalService;
 use Core\Scheduler\SchedulerService;
 
@@ -51,7 +52,9 @@ class StrongAuthRequirementService
         private SettingService $settings,
         \Closure $roleOf,
         private ?JournalService $journal = null,
-        private ?SchedulerService $scheduler = null
+        private ?SchedulerService $scheduler = null,
+        /** The setting and the notices' task commit together; null only in degraded wiring. */
+        private ?\PDO $pdo = null
     ) {
         $this->roleOf = $roleOf;
     }
@@ -130,29 +133,47 @@ class StrongAuthRequirementService
         $removed = array_values(array_diff($old, $new));
         $lifted = $removed === [] ? [] : $this->liftedFrom($removed);
 
-        $this->settings->setInternal(StrongAuthPolicy::SETTING_REQUIRED_ROLES, implode(',', $new));
+        // The setting and the task that tells the accounts commit together:
+        // a task that could not be queued leaves the setting as it was, so
+        // saving again retries both, and nobody is promised an e-mail that
+        // is not coming.
+        $write = function () use ($new, $lifted, $actorAccountId): void {
+            $this->settings->setInternal(StrongAuthPolicy::SETTING_REQUIRED_ROLES, implode(',', $new));
+            if ($lifted !== []) {
+                $this->scheduler?->schedule(
+                    'core',
+                    self::TASK_NOTIFY_LIFTED,
+                    new \DateTimeImmutable(),
+                    ['accounts' => $lifted],
+                    null,
+                    $actorAccountId
+                );
+            }
+        };
+        $this->pdo !== null ? TransactionScope::run($this->pdo, $write) : $write();
         $this->journalBestEffort($new, $old, $removed, count($lifted), $actorAccountId);
-        if ($lifted !== []) {
-            $this->scheduleNotices($lifted, $actorAccountId);
-        }
 
         return count($lifted);
     }
 
     /**
+     * The accounts holding one of $removed that had not chosen it, each with
+     * the role it was required by — which the task checks again before it
+     * sends anything (NotifyStrongAuthLiftedHandler).
+     *
      * @param list<string> $removed
-     * @return list<int> the accounts holding one of $removed that had not chosen it
+     * @return list<array{id: int, role: string}>
      */
     private function liftedFrom(array $removed): array
     {
-        $ids = [];
+        $lifted = [];
         foreach ($this->census() as $id => $entry) {
             if (in_array($entry['role'], $removed, true) && !$entry['facts']['chosen']) {
-                $ids[] = $id;
+                $lifted[] = ['id' => $id, 'role' => $entry['role']];
             }
         }
 
-        return $ids;
+        return $lifted;
     }
 
     /**
@@ -196,25 +217,6 @@ class StrongAuthRequirementService
             );
         } catch (\Throwable) {
             // The setting is saved; a journal hiccup must not turn it into an error page.
-        }
-    }
-
-    /** @param list<int> $accountIds */
-    private function scheduleNotices(array $accountIds, int $actorId): void
-    {
-        try {
-            $this->scheduler?->schedule(
-                'core',
-                self::TASK_NOTIFY_LIFTED,
-                new \DateTimeImmutable(),
-                ['user_account_ids' => $accountIds],
-                null,
-                $actorId
-            );
-        } catch (\Throwable $e) {
-            // The setting is saved and is what decides; only the e-mails
-            // would be missing, which the journal says.
-            error_log('ScoutMagic: the strong-auth lifted notices could not be scheduled (' . $e::class . ').');
         }
     }
 }

@@ -14,7 +14,8 @@ use Core\Http\Request;
 use Core\Http\Response;
 use Core\Import\MemberYearRepository;
 use Core\Security\AuthSession;
-use Core\Security\MemberSignInRefused;
+use Core\Security\MemberSignInOutcome;
+use Core\Security\MemberSignInRefusedException;
 use Core\Security\MemberSignInService;
 use Core\Security\RecentAuthentication;
 use Core\Security\Role;
@@ -81,9 +82,10 @@ class MemberSignInController extends AbstractController
         } elseif ($lifted === 0) {
             FlashMessage::set('success', 'Rôles enregistrés.');
         } else {
-            FlashMessage::set('success', 'Rôles enregistrés. ' . $lifted . ' '
-                . ($lifted === 1 ? 'compte repasse' : 'comptes repassent')
-                . ' en connexion normale et ' . ($lifted === 1 ? 'reçoit' : 'reçoivent') . ' un e-mail.');
+            $lines = $lifted === 1
+                ? '1 compte repasse en connexion normale et reçoit un e-mail.'
+                : $lifted . ' comptes repassent en connexion normale et reçoivent un e-mail.';
+            FlashMessage::set('success', 'Rôles enregistrés. ' . $lines);
         }
 
         return $this->redirect(self::REQUIREMENT_PATH);
@@ -93,12 +95,16 @@ class MemberSignInController extends AbstractController
     public function removeApp(Request $request, array $params): Response
     {
         return $this->act($request, $params, function (int $memberId, int $accountId, int $actorId): string {
-            $choiceForgotten = $this->signIn->removeApp($memberId, $accountId, $actorId, $this->actorIsSuperAdmin());
+            $outcome = $this->signIn->removeApp($memberId, $accountId, $actorId, $this->actorIsSuperAdmin());
 
             return 'Application d\'authentification retirée, sessions fermées. '
-                . ($choiceForgotten
-                    ? 'La connexion renforcée qu\'elle avait choisie est désactivée : le lien de connexion revient. '
-                    : '')
+                . match ($outcome) {
+                    MemberSignInOutcome::LinkBack => 'La connexion renforcée qu\'elle avait choisie est désactivée : '
+                        . 'le lien de connexion revient. ',
+                    MemberSignInOutcome::GuidedToTheApp => 'Son rôle exige la connexion renforcée : à sa prochaine '
+                        . 'connexion, elle sera guidée pour ajouter une application. ',
+                    MemberSignInOutcome::Unchanged => 'Aucun code ne lui sera plus demandé après son mot de passe. ',
+                }
                 . 'Un e-mail lui a été envoyé.';
         });
     }
@@ -107,9 +113,13 @@ class MemberSignInController extends AbstractController
     public function resetPassword(Request $request, array $params): Response
     {
         return $this->act($request, $params, function (int $memberId, int $accountId, int $actorId): string {
-            $this->signIn->resetPassword($memberId, $accountId, $actorId, $this->actorIsSuperAdmin());
+            $sent = $this->signIn->resetPassword($memberId, $accountId, $actorId, $this->actorIsSuperAdmin());
 
-            return 'Mot de passe réinitialisé, sessions fermées. Un lien pour en choisir un nouveau a été envoyé.';
+            return 'Mot de passe réinitialisé, sessions fermées. '
+                . ($sent
+                    ? 'Un lien pour en choisir un nouveau a été envoyé.'
+                    : 'Le lien n\'a pas pu partir : trop de liens ont été demandés pour ce compte dans la dernière '
+                        . 'heure. Elle peut en demander un elle-même plus tard, depuis « Mot de passe oublié ».');
         });
     }
 
@@ -142,7 +152,7 @@ class MemberSignInController extends AbstractController
         try {
             $done = $action((int) $row['member_id'], (int) ($params['account_id'] ?? 0), $actorId);
             FlashMessage::set('success', $done);
-        } catch (MemberSignInRefused $refused) {
+        } catch (MemberSignInRefusedException $refused) {
             FlashMessage::set('error', $refused->getMessage());
         }
 

@@ -116,10 +116,24 @@ class PasswordResetService
      * and per hour.
      */
     /**
+     * Whether a request for this address would be past the hourly limit —
+     * asked by the unit staff's reset before it takes the password away.
+     */
+    public function isThrottled(string $email): bool
+    {
+        $blindIndex = $this->encryption->blindIndex(strtolower(trim($email)), 'email');
+
+        return $this->resetRepo->countRecentByEmail($blindIndex) >= self::MAX_REQUESTS_PER_HOUR;
+    }
+
+    /**
      * @param int|null $requestedBy The signed-in account that asked, journaled
      *   as the line's user (issue #1536); null for an anonymous request.
+     * @return bool whether a link was made — false past the hourly limit. The
+     *   anonymous form ignores it (it answers the same either way); the unit
+     *   staff's « Réinitialiser le mot de passe » says so.
      */
-    public function requestReset(string $email, ?int $requestedBy = null): void
+    public function requestReset(string $email, ?int $requestedBy = null): bool
     {
         $normalizedEmail = strtolower(trim($email));
         $blindIndex = $this->encryption->blindIndex($normalizedEmail, 'email');
@@ -131,7 +145,7 @@ class PasswordResetService
                 $blindIndex
             ));
 
-            return;
+            return false;
         }
 
         $rawToken = bin2hex(random_bytes(32));
@@ -170,7 +184,7 @@ class PasswordResetService
                 );
             });
 
-            return;
+            return true;
         }
 
         // The token rides in the URL FRAGMENT, not the query string.
@@ -214,6 +228,8 @@ class PasswordResetService
                 $userId
             );
         });
+
+        return true;
     }
 
     /**

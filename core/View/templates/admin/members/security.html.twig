@@ -32,7 +32,10 @@
                 Pour les rôles cochés : plus de lien de connexion par e-mail, mais mot de passe + code d'une
                 application, ou clé numérique. Chacun peut aussi l'activer pour lui-même dans Mon compte.
             </p>
-            <form method="post" action="/admin/members/securite" data-strong-auth-requirement>
+            <form method="post" action="/admin/members/securite" data-strong-auth-requirement
+                  data-confirm-title="Enregistrer les rôles cochés ?"
+                  data-confirm="Pour les rôles cochés, la connexion renforcée devient obligatoire à la prochaine connexion. Les comptes qui repassent en connexion normale reçoivent un e-mail de sécurité."
+                  data-confirm-label="Enregistrer">
                 {{ csrf_field()|raw }}
                 <fieldset class="d-flex flex-column gap-2 mb-3">
                     <legend class="visually-hidden">Rôles pour lesquels la connexion renforcée est exigée</legend>

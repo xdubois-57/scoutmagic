@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Security;
 
+use Core\Database\TransactionScope;
 use Core\Journal\JournalService;
 use Core\Member\MemberAccountResolver;
 
@@ -50,6 +51,7 @@ class MemberSignInService
         private AuthenticatorAppService $appService,
         private WebAuthnCredentialRepository $passkeys,
         private PasswordResetService $passwordReset,
+        private \PDO $pdo,
         \Closure $roleOf,
         private ?AccountSecurityAlertService $alerts = null,
         private ?JournalService $journal = null
@@ -96,33 +98,67 @@ class MemberSignInService
     }
 
     /**
-     * Remove the account's authenticator app (D16).
+     * Remove the account's authenticator app (D16). The deletion, the
+     * forgotten choice and the closed sessions commit together, or none
+     * does and a retry can finish; the journal line and the e-mail follow
+     * the commit.
      *
-     * @throws MemberSignInRefused with the sentence to show
-     * @return bool whether the holder's own choice of the connexion renforcée went with it
+     * @throws MemberSignInRefusedException with the sentence to show
+     * @return MemberSignInOutcome what the holder's next sign-in will be
      */
-    public function removeApp(int $memberId, int $accountId, int $actorId, bool $actorIsSuperAdmin): bool
-    {
+    public function removeApp(
+        int $memberId,
+        int $accountId,
+        int $actorId,
+        bool $actorIsSuperAdmin
+    ): MemberSignInOutcome {
         $account = $this->target($memberId, $accountId, $actorId, $actorIsSuperAdmin);
-        if (!$this->appService->removeByStaff($accountId, $actorId, $this->actorName($actorId))) {
-            throw new MemberSignInRefused('Ce compte n\'a pas d\'application d\'authentification.');
-        }
-        $choiceForgotten = $this->strongAuthRepository->unchoose($account->id);
-        $this->accounts->revokeSessions($account->id);
+        $wasOn = $this->strongAuth->statusOf($account->id, ($this->roleOf)($account->id))->isOn();
+        $removed = TransactionScope::run($this->pdo, function () use ($account): bool {
+            if (!$this->apps->delete($account->id)) {
+                return false;
+            }
+            $this->strongAuthRepository->unchoose($account->id);
+            $this->accounts->revokeSessions($account->id);
 
-        return $choiceForgotten;
+            return true;
+        });
+        if (!$removed) {
+            throw new MemberSignInRefusedException('Ce compte n\'a pas d\'application d\'authentification.');
+        }
+        $this->appService->announceRemovalByStaff($account->id, $actorId, $this->actorName($actorId));
+
+        // Read after the removal, so a role that still requires it says so
+        // whatever the holder had chosen (cause « both »).
+        if ($this->strongAuth->statusOf($account->id, ($this->roleOf)($account->id))->isOn()) {
+            return MemberSignInOutcome::GuidedToTheApp;
+        }
+
+        return $wasOn ? MemberSignInOutcome::LinkBack : MemberSignInOutcome::Unchanged;
     }
 
     /**
-     * Take the password away and send the reset link (D16).
+     * Take the password away and send the reset link (D16). Refused before
+     * anything changes when the address is past the reset link's hourly
+     * limit: the password would be gone with no link to choose another.
      *
-     * @throws MemberSignInRefused with the sentence to show
+     * @throws MemberSignInRefusedException with the sentence to show
+     * @return bool whether the link was sent — false only when the limit was
+     *         reached between the check and the request
      */
-    public function resetPassword(int $memberId, int $accountId, int $actorId, bool $actorIsSuperAdmin): void
+    public function resetPassword(int $memberId, int $accountId, int $actorId, bool $actorIsSuperAdmin): bool
     {
         $account = $this->target($memberId, $accountId, $actorId, $actorIsSuperAdmin);
-        $this->accounts->clearPassword($account->id);
-        $this->accounts->revokeSessions($account->id);
+        if ($this->passwordReset->isThrottled($account->email)) {
+            throw new MemberSignInRefusedException(
+                'Trop de liens de réinitialisation ont été demandés pour ce compte dans la dernière heure. '
+                . 'Rien n\'a été changé : réessayez plus tard.'
+            );
+        }
+        TransactionScope::run($this->pdo, function () use ($account): void {
+            $this->accounts->clearPassword($account->id);
+            $this->accounts->revokeSessions($account->id);
+        });
 
         try {
             $this->journal?->log(
@@ -142,21 +178,22 @@ class MemberSignInService
             null,
             $this->actorName($actorId)
         );
-        $this->passwordReset->requestReset($account->email, $actorId);
+
+        return $this->passwordReset->requestReset($account->email, $actorId);
     }
 
-    /** @throws MemberSignInRefused */
+    /** @throws MemberSignInRefusedException */
     private function target(int $memberId, int $accountId, int $actorId, bool $actorIsSuperAdmin): UserAccount
     {
         $account = in_array($accountId, $this->memberAccounts->accountIdsForMember($memberId), true)
             ? $this->accounts->findById($accountId)
             : null;
         if ($account === null) {
-            throw new MemberSignInRefused('Ce compte n\'ouvre pas la fiche de ce membre.');
+            throw new MemberSignInRefusedException('Ce compte n\'ouvre pas la fiche de ce membre.');
         }
         $refusal = $this->refusal($account, $actorId, $actorIsSuperAdmin);
         if ($refusal !== null) {
-            throw new MemberSignInRefused($refusal);
+            throw new MemberSignInRefusedException($refusal);
         }
 
         return $account;

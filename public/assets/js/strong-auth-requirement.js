@@ -10,17 +10,17 @@
 // saved ticked and now unticked gives the link back to its `lifted` accounts.
 // Without this script the counter shows the roles saved, and saving works.
 (function () {
+    /** @param {HTMLInputElement} box @param {string} key */
+    function count(box, key) {
+        return Number.parseInt(box.dataset[key] || '0', 10) || 0;
+    }
+
     document.querySelectorAll('form[data-strong-auth-requirement]').forEach(function (node) {
         const form = /** @type {HTMLFormElement} */ (node);
         const boxes = /** @type {HTMLInputElement[]} */ (
             Array.from(form.querySelectorAll('input[type="checkbox"][name="roles[]"]'))
         );
         const liftedLine = /** @type {HTMLElement|null} */ (form.querySelector('[data-lifted-line]'));
-
-        /** @param {HTMLInputElement} box @param {string} key */
-        function count(box, key) {
-            return Number.parseInt(box.dataset[key] || '0', 10) || 0;
-        }
 
         /** @param {string} key @param {number} value */
         function show(key, value) {

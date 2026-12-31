@@ -56,12 +56,12 @@ class StrongAuthRepository
      */
     public function factsOfActiveAccounts(): array
     {
-        $stmt = $this->pdo->query(
+        $stmt = $this->pdo->prepare(
             'SELECT a.id, a.strong_auth_chosen_at, a.password_hash,
                     EXISTS (SELECT 1 FROM account_totp_secrets t WHERE t.user_account_id = a.id) AS has_app
              FROM user_accounts a WHERE a.is_active = 1 ORDER BY a.id'
         );
-        \assert($stmt !== false);
+        $stmt->execute();
         $facts = [];
         foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
             $facts[(int) $row['id']] = [

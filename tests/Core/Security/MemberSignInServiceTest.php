@@ -14,8 +14,9 @@ use Core\Security\AuthenticatorAppRepository;
 use Core\Security\AuthenticatorAppService;
 use Core\Security\EncryptionService;
 use Core\Security\LoginThrottler;
-use Core\Security\MemberSignInRefused;
+use Core\Security\MemberSignInRefusedException;
 use Core\Security\MemberSignInService;
+use Core\Security\MemberSignInOutcome;
 use Core\Security\PasswordResetService;
 use Core\Security\Role;
 use Core\Security\StrongAuthPolicy;
@@ -59,11 +60,20 @@ final class MemberSignInServiceTest extends TestCase
 
     private int $actor;
 
+    private EncryptionService $encryption;
+
+    private bool $resetThrottled = false;
+
+    private bool $resetAccepted = true;
+
+    private bool $failSessionRevocation = false;
+
     protected function setUp(): void
     {
         $_SERVER['REMOTE_ADDR'] = '203.0.113.7';
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         $encryption = new EncryptionService(random_bytes(32), random_bytes(32));
+        $this->encryption = $encryption;
         $this->accounts = new UserAccountRepository($this->pdo, $encryption);
         $this->apps = new AuthenticatorAppRepository($this->pdo, $encryption);
         $this->choices = new StrongAuthRepository($this->pdo);
@@ -112,9 +122,9 @@ final class MemberSignInServiceTest extends TestCase
         $this->required = 'chief';
         $account = $this->memberAccount('claire.lambert@example.org', Role::CHIEF, password: true, app: true);
 
-        $choiceForgotten = $this->service()->removeApp(self::MEMBER, $account, $this->actor, false);
+        $outcome = $this->service()->removeApp(self::MEMBER, $account, $this->actor, false);
 
-        $this->assertFalse($choiceForgotten);
+        $this->assertSame(MemberSignInOutcome::GuidedToTheApp, $outcome);
         $this->assertFalse($this->apps->exists($account));
         $this->assertNotNull($this->accounts->findById($account)?->sessionsValidFrom, 'every session is ended');
         $this->assertSame(
@@ -134,15 +144,58 @@ final class MemberSignInServiceTest extends TestCase
     {
         $account = $this->memberAccount('cheffe@example.org', Role::CHIEF, password: true, app: true, chosen: true);
 
-        $this->assertTrue($this->service()->removeApp(self::MEMBER, $account, $this->actor, false));
+        $this->assertSame(
+            MemberSignInOutcome::LinkBack,
+            $this->service()->removeApp(self::MEMBER, $account, $this->actor, false)
+        );
         $this->assertFalse($this->policy()->statusOf($account, Role::CHIEF)->isOn());
+    }
+
+    /** Chosen AND required (« both »): the choice goes, the role still guides — never « the link comes back ». */
+    public function testRemovingTheAppOfAnAccountItsRoleStillRequiresSaysItWillBeGuided(): void
+    {
+        $this->required = 'chief';
+        $account = $this->memberAccount('cheffe@example.org', Role::CHIEF, password: true, app: true, chosen: true);
+
+        $this->assertSame(
+            MemberSignInOutcome::GuidedToTheApp,
+            $this->service()->removeApp(self::MEMBER, $account, $this->actor, false)
+        );
+    }
+
+    /** Off already: nothing about the link changes. */
+    public function testRemovingTheAppOfAnAccountWithoutTheConnexionRenforceeChangesNothingElse(): void
+    {
+        $account = $this->memberAccount('parent@example.org', Role::IDENTIFIED, password: true, app: true);
+
+        $this->assertSame(
+            MemberSignInOutcome::Unchanged,
+            $this->service()->removeApp(self::MEMBER, $account, $this->actor, false)
+        );
+    }
+
+    /** All or nothing: a failure after the deletion rolls it back, and a retry can finish. */
+    public function testAFailedRemovalLeavesTheAppSoItCanBeRetried(): void
+    {
+        $account = $this->memberAccount('claire.lambert@example.org', Role::CHIEF, password: true, app: true);
+        $this->failSessionRevocation = true;
+
+        try {
+            $this->service()->removeApp(self::MEMBER, $account, $this->actor, false);
+            $this->fail('the failure should have reached the caller');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('revocation failed', $e->getMessage());
+        }
+
+        $this->assertTrue($this->apps->exists($account), 'rolled back');
+        $this->assertSame([], $this->reported, 'nothing announced for a removal that did not happen');
     }
 
     public function testThereIsNoAppToRemove(): void
     {
         $account = $this->memberAccount('parent@example.org', Role::IDENTIFIED);
 
-        $this->expectException(MemberSignInRefused::class);
+        $this->expectException(MemberSignInRefusedException::class);
         $this->service()->removeApp(self::MEMBER, $account, $this->actor, false);
     }
 
@@ -150,7 +203,7 @@ final class MemberSignInServiceTest extends TestCase
     {
         $account = $this->memberAccount('claire.lambert@example.org', Role::CHIEF, password: true, app: true);
 
-        $this->service()->resetPassword(self::MEMBER, $account, $this->actor, false);
+        $this->assertTrue($this->service()->resetPassword(self::MEMBER, $account, $this->actor, false));
 
         $after = $this->accounts->findById($account);
         $this->assertNull($after?->passwordHash, 'the old password no longer opens the account');
@@ -172,6 +225,28 @@ final class MemberSignInServiceTest extends TestCase
         $this->service()->resetPassword(self::MEMBER, $account, $this->actor, false);
 
         $this->assertSame([['parent@example.org', $this->actor]], $this->resetLinks);
+    }
+
+    /** Past the reset link's hourly limit, nothing is taken away: there would be no link to choose another. */
+    public function testAResetPastTheHourlyLimitIsRefusedBeforeAnythingChanges(): void
+    {
+        $account = $this->memberAccount('claire.lambert@example.org', Role::CHIEF, password: true);
+        $this->resetThrottled = true;
+
+        $this->assertRefused(fn() => $this->service()->resetPassword(self::MEMBER, $account, $this->actor, false));
+
+        $this->assertNotNull($this->accounts->findById($account)?->passwordHash);
+        $this->assertSame([], $this->resetLinks);
+        $this->assertSame([], $this->reported);
+    }
+
+    /** The limit reached between the check and the request: the staff is told no link left. */
+    public function testALinkThatCouldNotLeaveIsReported(): void
+    {
+        $account = $this->memberAccount('claire.lambert@example.org', Role::CHIEF, password: true);
+        $this->resetAccepted = false;
+
+        $this->assertFalse($this->service()->resetPassword(self::MEMBER, $account, $this->actor, false));
     }
 
     public function testNeverOnOnesOwnAccount(): void
@@ -227,7 +302,7 @@ final class MemberSignInServiceTest extends TestCase
         try {
             $action();
             $this->fail('the action should have been refused');
-        } catch (MemberSignInRefused $refused) {
+        } catch (MemberSignInRefusedException $refused) {
             $this->assertNotSame('', $refused->getMessage());
         }
     }
@@ -247,9 +322,12 @@ final class MemberSignInServiceTest extends TestCase
             }
         );
         $reset = $this->createStub(PasswordResetService::class);
-        $reset->method('requestReset')->willReturnCallback(function (string $email, ?int $by = null): void {
+        $reset->method('requestReset')->willReturnCallback(function (string $email, ?int $by = null): bool {
             $this->resetLinks[] = [$email, $by];
+
+            return $this->resetAccepted;
         });
+        $reset->method('isThrottled')->willReturnCallback(fn(): bool => $this->resetThrottled);
         $journal = new JournalService(new JournalRepository($this->pdo));
         $connection = $this->createStub(Connection::class);
         $connection->method('getPdo')->willReturn($this->pdo);
@@ -263,15 +341,24 @@ final class MemberSignInServiceTest extends TestCase
             $journal
         );
 
+        $accounts = $this->failSessionRevocation
+            ? new class ($this->pdo, $this->encryption) extends UserAccountRepository {
+                public function revokeSessions(int $id): void
+                {
+                    throw new \RuntimeException('revocation failed');
+                }
+            }
+            : $this->accounts;
         return new MemberSignInService(
             $resolver,
-            $this->accounts,
+            $accounts,
             $this->policy(),
             $this->choices,
             $this->apps,
             $appService,
             new WebAuthnCredentialRepository($this->pdo),
             $reset,
+            $this->pdo,
             fn(int $id): Role => $this->roles[$id] ?? Role::PUBLIC,
             $alerts,
             $journal
