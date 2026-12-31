@@ -33,6 +33,11 @@ describe('account-anchors.js', () => {
         expect(await load('#account-passkeys')).toHaveBeenCalledWith('/account/security#account-passkeys');
     });
 
+    it('sends the authenticator app card to Sécurité', async () => {
+        expect(await load('#account-authenticator-app'))
+            .toHaveBeenCalledWith('/account/security#account-authenticator-app');
+    });
+
     it('sends the notifications card to Notifications', async () => {
         expect(await load('#account-notifications'))
             .toHaveBeenCalledWith('/account/notifications#account-notifications');

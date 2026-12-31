@@ -11,6 +11,7 @@ namespace Tests\Core\Http\Controller;
 use Core\Http\Controller\AccountController;
 use Core\Http\Request;
 use Core\Http\Response;
+use Core\Security\AuthenticatorAppService;
 use Core\Security\AuthSession;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
@@ -39,7 +40,7 @@ require_once dirname(__DIR__, 4) . '/scripts/authz-support.php';
 final class AccountSubPagesTest extends TestCase
 {
     /** The fragments links pointed at while « Mon compte » was one page (grep of the repository, #2261). */
-    private const OLD_ANCHORS = ['account-passkeys', 'account-notifications'];
+    private const OLD_ANCHORS = ['account-passkeys', 'account-authenticator-app', 'account-notifications'];
 
     private const ACTIONS = [
         '/account' => 'index',
@@ -107,6 +108,8 @@ final class AccountSubPagesTest extends TestCase
             null,
             $signatures ?? $this->signatures()
         );
+        // Wired, with no app configured: the card offers « Configurer ».
+        $controller->setAuthenticatorApps($this->createStub(AuthenticatorAppService::class));
         $action = self::ACTIONS[$path];
         $response = $controller->$action(new Request('GET', $path, [], [], [], []), []);
         $this->assertInstanceOf(Response::class, $response);
@@ -233,6 +236,7 @@ final class AccountSubPagesTest extends TestCase
         $map = self::movedAnchors();
         $this->assertSame(self::OLD_ANCHORS, array_keys($map), 'every known old anchor is forwarded');
         $this->assertSame('/account/security', $map['account-passkeys']);
+        $this->assertSame('/account/security', $map['account-authenticator-app']);
         $this->assertSame('/account/notifications', $map['account-notifications']);
 
         $profile = $this->page('/account');
@@ -268,7 +272,10 @@ final class AccountSubPagesTest extends TestCase
         $html = $this->page('/account/security');
 
         preg_match_all('#<h2 class="h5[^"]*">([^<]+)</h2>#u', $html, $headings);
-        $this->assertSame(['Mot de passe', 'Clés numériques', 'Déconnecter partout'], array_map('trim', $headings[1]));
+        $this->assertSame(
+            ['Mot de passe', "Application d'authentification", 'Clés numériques', 'Déconnecter partout'],
+            array_map('trim', $headings[1])
+        );
         $this->assertStringContainsString('action="/account/password"', $html);
         $this->assertStringContainsString('action="/account/sign-out-everywhere"', $html);
         $this->assertStringContainsString('src="/assets/js/account-passkeys.js', $html);

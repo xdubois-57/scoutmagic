@@ -23,6 +23,7 @@
     /** @type {Record<string, string>} */
     const MOVED = {
         'account-passkeys': '/account/security#account-passkeys',
+        'account-authenticator-app': '/account/security#account-authenticator-app',
         'account-notifications': '/account/notifications#account-notifications',
     };
 
