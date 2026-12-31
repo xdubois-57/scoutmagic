@@ -64,6 +64,17 @@ class AccountSecurityAlertService
     public const PUSH_DEVICE_WINDOW_HOURS = 24;
 
     /**
+     * The connexion renforcée's switch (issue #2261): turned on and off by
+     * a plain POST each, as often as a recent sign-in lasts, so its alerts
+     * have a budget too — four in 24 hours per account, both directions
+     * together. Past it the change is still journaled, only the e-mail and
+     * the notification are withheld (`strong_auth_alert_suppressed`). Same
+     * slot store as the devices', under its own kind; without one, sent.
+     */
+    public const STRONG_AUTH_ALERTS_PER_WINDOW = 4;
+    public const STRONG_AUTH_WINDOW_HOURS = 24;
+
+    /**
      * The budget's atomic store (issue #1531). Without it — a test, a
      * caller that wires none — the budget falls back to counting
      * `push_device_alert_sent` journal lines, which is exact only under
@@ -123,6 +134,12 @@ class AccountSecurityAlertService
                 // into an error page — or, for a device credential, lose
                 // the one copy of its secret — without filling the gap.
             }
+        }
+
+        $isSwitch = $change === AccountSecurityChange::StrongAuthEnabled
+            || $change === AccountSecurityChange::StrongAuthDisabled;
+        if ($isSwitch && !$this->claimStrongAuthSwitchSlot($userAccountId)) {
+            return false;
         }
 
         $emailed = false;
@@ -280,6 +297,48 @@ class AccountSecurityAlertService
         $this->journalPushDeviceAlertSent($userAccountId);
 
         return true;
+    }
+
+    /**
+     * Whether the switch's alert may go: a slot claimed, or no slot store
+     * at all, or a store that failed (fail open, journaled — a broken table
+     * must never silence the holder). Past the budget, journaled.
+     */
+    private function claimStrongAuthSwitchSlot(int $userAccountId): bool
+    {
+        if ($this->pushDeviceAlertSlots === null) {
+            return true;
+        }
+        try {
+            $claimed = $this->pushDeviceAlertSlots->claim(
+                $userAccountId,
+                SecurityAlertSlotRepository::KIND_STRONG_AUTH_SWITCH,
+                self::STRONG_AUTH_ALERTS_PER_WINDOW,
+                (new \DateTimeImmutable('-' . self::STRONG_AUTH_WINDOW_HOURS . ' hours'))->format('Y-m-d H:i:s'),
+                (new \DateTimeImmutable())->format('Y-m-d H:i:s')
+            );
+        } catch (\Throwable $error) {
+            $this->journalSlotFailure(SecurityAlertSlotRepository::KIND_STRONG_AUTH_SWITCH, $userAccountId, $error);
+
+            return true;
+        }
+        if ($claimed !== null) {
+            return true;
+        }
+        try {
+            $this->journal?->log(
+                'core',
+                'strong_auth_alert_suppressed',
+                'warning',
+                'Alerte « connexion renforcée » non envoyée : plafond atteint pour ce compte',
+                ['limit' => self::STRONG_AUTH_ALERTS_PER_WINDOW, 'window_hours' => self::STRONG_AUTH_WINDOW_HOURS],
+                $userAccountId
+            );
+        } catch (\Throwable) {
+            // Nothing to report it to; the switch has moved, and is journaled.
+        }
+
+        return false;
     }
 
     /**
