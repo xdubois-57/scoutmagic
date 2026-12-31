@@ -40,6 +40,17 @@ final class TrackingPageTemplateTest extends TestCase
     private const TOKEN = 'jeton-de-test';
     private const MEMBER = 'xavier@25sv.be';
 
+    protected function setUp(): void
+    {
+        // The unlucky draw, every time (issue #2233).
+        $_SESSION['_csrf_token'] = str_repeat('4321', 16);
+    }
+
+    protected function tearDown(): void
+    {
+        unset($_SESSION['_csrf_token']);
+    }
+
     // ── The thread (D4, D10) ─────────────────────────────────────────────
 
     public function testTheThreadShowsBothSidesInTheMockupsWords(): void
@@ -156,7 +167,7 @@ final class TrackingPageTemplateTest extends TestCase
         $this->assertStringContainsString('id="renter-thread-body-1"', $page);
         $this->assertStringContainsString('id="mail-message-modal"', $page);
         $this->assertStringNotContainsString('<img src=x', $page);
-        $this->assertStringNotContainsString('4321', $page);
+        $this->assertStringNotContainsString('4321', $this->withoutCsrfToken($page));
     }
 
     /** What an e-mail reply quotes of the earlier exchange stays folded. */
@@ -561,6 +572,24 @@ final class TrackingPageTemplateTest extends TestCase
     private function renderFlat(BookingStatus $status, array $context = []): string
     {
         return $this->flat($this->render($status, $context));
+    }
+
+    /**
+     * The page without its CSRF token, in the header's meta tag and in the
+     * form: 64 random hexadecimal characters, which now and then hold
+     * « 4321 », the very id a test above looks for (issue #2233). setUp()
+     * puts it there every time.
+     */
+    private function withoutCsrfToken(string $page): string
+    {
+        $stripped = (string) preg_replace(
+            '/<(?:meta name="csrf-token"|input type="hidden" name="_csrf_token")[^>]*>/',
+            '',
+            $page
+        );
+        $this->assertNotSame($page, $stripped, 'the page carries a CSRF token to strip');
+
+        return $stripped;
     }
 
     private function flat(string $html): string
