@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Connexion renforcée</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<!-- The site's own Bootstrap and icons, from this checkout: open this file from the repository. -->
+<link rel="stylesheet" href="../../../public/assets/vendor/bootstrap/css/bootstrap.min.css">
+<link rel="stylesheet" href="../../../public/assets/vendor/bootstrap-icons/bootstrap-icons.min.css">
+<style>
+/* Mockup chrome only: control bar, phone frame, annotation boxes, inline dialogs. Everything inside .frame is plain Bootstrap 5, as on the site. */
+:root{--mk-bg:#eef0f4;--mk-bar:#f8f9fb;--mk-line:#cfd5df;--mk-note:#fff8e1;--mk-note-line:#e0c26a;--mk-note-fg:#5c4710;--mk-accent:#2f5bd3;--mk-accent-fg:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--mk-bg:#101216;--mk-bar:#1a1d23;--mk-line:#3a3f4a;--mk-note:#2d2612;--mk-note-line:#7a6326;--mk-note-fg:#f0d99a;--mk-accent:#7196f3;--mk-accent-fg:#0e1220;color-scheme:dark}}
+:root[data-theme="dark"]{--mk-bg:#101216;--mk-bar:#1a1d23;--mk-line:#3a3f4a;--mk-note:#2d2612;--mk-note-line:#7a6326;--mk-note-fg:#f0d99a;--mk-accent:#7196f3;--mk-accent-fg:#0e1220;color-scheme:dark}
+body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px}
+.mk-bar{max-width:1080px;margin:0 auto 12px;background:var(--mk-bar);border:1px dashed var(--mk-line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:13px}
+.mk-row{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.mk-lbl{font-weight:700;text-transform:uppercase;letter-spacing:.06em;font-size:11px;opacity:.7;min-width:62px}
+.mk-seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--mk-line);border-radius:6px;overflow:hidden}
+.mk-seg button{border:0;background:transparent;color:inherit;padding:4px 10px;font-size:13px}
+.mk-seg button[aria-pressed="true"]{background:var(--mk-accent);color:var(--mk-accent-fg)}
+.frame{max-width:1080px;margin:0 auto;border:1px solid var(--mk-line);border-radius:10px;overflow:hidden;position:relative;min-height:520px}
+.frame.phone{max-width:390px}
+.frame.phone [class*="col-md-"],.frame.phone [class*="col-sm-"]{flex:0 0 100%;max-width:100%}
+.mk-note{background:var(--mk-note);border:1px dashed var(--mk-note-line);color:var(--mk-note-fg);border-radius:8px;padding:8px 10px;font-size:13px}
+.mk-note b{font-weight:700}
+.mk-note ul{margin:4px 0 0;padding-left:18px}
+.narrow{max-width:460px}
+.medium{max-width:760px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.qr{width:168px;height:168px;background:#fff;padding:6px;border-radius:6px;border:1px solid var(--bs-border-color)}
+.qr svg{width:100%;height:100%}
+.big-number{font-size:3.5rem;font-weight:700;letter-spacing:.05em;line-height:1}
+.choice{font-size:1.6rem;font-weight:700;min-width:5rem}
+.code-input{font-size:1.5rem;letter-spacing:.4em;text-align:center;max-width:14rem}
+.mk-modal-back{position:absolute;inset:0;background:rgb(0 0 0 / .45);z-index:20;display:flex;align-items:flex-start;justify-content:center;padding:40px 16px}
+.mk-modal-back .modal-content{max-width:520px;width:100%}
+.mk-modal-back .modal-header,.mk-modal-back .modal-body,.mk-modal-back .modal-footer{padding:1rem}
+.mk-modal-back .modal-header{border-bottom:1px solid var(--bs-border-color)}
+.mk-modal-back .modal-footer{border-top:1px solid var(--bs-border-color);gap:.5rem}
+.mk-modal-back .modal-footer>*{margin:0}
+[hidden]{display:none!important}
+.step-dots{display:flex;gap:6px;justify-content:center}
+.step-dots span{width:28px;height:4px;border-radius:2px;background:var(--bs-border-color)}
+.step-dots span.on{background:var(--bs-primary)}
+.choice-card{display:flex;gap:.75rem;align-items:flex-start;text-align:left;width:100%}
+.choice-card .bi{font-size:1.6rem}
+.store-badge{font-size:.85rem}
+.frame.phone .mk-modal-back{padding:0}
+.frame.phone .mk-modal-back .modal-content{border-radius:0;max-width:none;min-height:100%}
+.mail{max-width:620px;border:1px solid var(--bs-border-color);border-radius:8px}
+.mail-head{border-bottom:1px solid var(--bs-border-color);padding:.75rem 1rem;font-size:.875rem}
+.form-switch .form-check-input{width:2.6em;height:1.4em}
+.form-switch .form-check-label{padding-left:.4rem;padding-top:.15rem}
+:root{--mk-new:#1f8a4c;--mk-new-bg:#e6f5ec;--mk-old-bg:#eef0f4;--mk-old-fg:#4a5160}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--mk-new:#5fd08e;--mk-new-bg:#13301f;--mk-old-bg:#22262e;--mk-old-fg:#b5bcc8}}
+:root[data-theme="dark"]{--mk-new:#5fd08e;--mk-new-bg:#13301f;--mk-old-bg:#22262e;--mk-old-fg:#b5bcc8}
+.mk-tag{font-size:12px;font-weight:600;border-radius:6px;padding:3px 8px;display:inline-flex;gap:6px;align-items:center;align-self:flex-start;max-width:100%}
+.mk-tag-new{background:var(--mk-new-bg);color:var(--mk-new);border:1px solid var(--mk-new)}
+.mk-tag-old{background:var(--mk-old-bg);color:var(--mk-old-fg);border:1px dashed var(--mk-line)}
+.mk-marks .mk-new{outline:2px dashed var(--mk-new);outline-offset:3px}
+.mk-existing{border:1px dashed var(--mk-line);border-radius:8px;padding:14px;text-align:center;color:var(--mk-old-fg);background:var(--mk-old-bg);font-size:13px}
+</style>
+
+</head>
+<body>
+<div class="mk-bar" role="group" aria-label="Commandes de la maquette">
+  <div class="mk-row"><span class="mk-lbl">Écran</span>
+    <span class="mk-seg" id="seg-screen">
+      <button type="button" data-v="account" aria-pressed="true">Mon compte</button>
+      <button type="button" data-v="login" aria-pressed="false">Connexion</button>
+      <button type="button" data-v="mail" aria-pressed="false">E-mail « lien refusé »</button>
+      <button type="button" data-v="gate" aria-pressed="false">Protégez votre compte</button>
+      <button type="button" data-v="passkey" aria-pressed="false">Proposition de clé</button>
+      <button type="button" data-v="config" aria-pressed="false">Staff d'U — réglage</button>
+      <button type="button" data-v="staff" aria-pressed="false">Staff d'U — fiche du membre</button>
+    </span></div>
+  <div class="mk-row" data-for="account"><span class="mk-lbl">État</span>
+    <span class="mk-seg" data-state="account">
+      <button type="button" data-v="off" aria-pressed="true">Normale</button>
+      <button type="button" data-v="on" aria-pressed="false">Renforcée, choisie</button>
+      <button type="button" data-v="imposed" aria-pressed="false">Renforcée, exigée par le rôle</button>
+    </span></div>
+  <div class="mk-row" data-for="login" hidden><span class="mk-lbl">État</span>
+    <span class="mk-seg" data-state="login">
+      <button type="button" data-v="password" aria-pressed="true">Mot de passe</button>
+      <button type="button" data-v="code" aria-pressed="false">Code demandé</button>
+      <button type="button" data-v="wrong" aria-pressed="false">Code faux</button>
+      <button type="button" data-v="link" aria-pressed="false">Lien demandé</button>
+    </span></div>
+  <div class="mk-row" data-for="gate" hidden><span class="mk-lbl">Cas</span>
+    <span class="mk-seg" data-state="why">
+      <button type="button" data-v="role" aria-pressed="true">Exigée, sans mot de passe</button>
+      <button type="button" data-v="self" aria-pressed="false">Choisie, mot de passe existant</button>
+    </span></div>
+  <div class="mk-row" data-for="gate" hidden><span class="mk-lbl">Étape</span>
+    <span class="mk-seg" data-state="gate">
+      <button type="button" data-v="intro" aria-pressed="true">Accueil</button>
+      <button type="button" data-v="key" aria-pressed="false">Clé</button>
+      <button type="button" data-v="password" aria-pressed="false" data-needs-pw>Mot de passe</button>
+      <button type="button" data-v="install" aria-pressed="false">Installer</button>
+      <button type="button" data-v="add" aria-pressed="false">Ajouter</button>
+      <button type="button" data-v="code" aria-pressed="false">Code</button>
+      <button type="button" data-v="done" aria-pressed="false">Terminé</button>
+    </span></div>
+  <div class="mk-row" data-for="passkey" hidden><span class="mk-lbl">État</span>
+    <span class="mk-seg" data-state="passkey">
+      <button type="button" data-v="ask" aria-pressed="true">Proposition</button>
+      <button type="button" data-v="done" aria-pressed="false">Clé créée</button>
+    </span></div>
+  <div class="mk-row"><span class="mk-lbl">Largeur</span>
+    <span class="mk-seg" id="seg-width">
+      <button type="button" data-v="desk" aria-pressed="true">Ordinateur</button>
+      <button type="button" data-v="phone" aria-pressed="false">Téléphone</button>
+    </span>
+    <span class="mk-lbl" style="min-width:0;margin-left:8px">Notes et repères</span>
+    <span class="mk-seg" id="seg-notes">
+      <button type="button" data-v="on" aria-pressed="true">Visibles</button>
+      <button type="button" data-v="off" aria-pressed="false">Masquées</button>
+    </span></div>
+</div>
+
+<div class="frame bg-body" id="frame">
+
+  <!-- ================= MON COMPTE › SÉCURITÉ ================= -->
+  <section data-screen="account">
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small"><strong>25 SV</strong> <span class="text-body-secondary">Mon compte › Sécurité</span></div>
+    <div class="px-3 pt-3 medium mx-auto">
+      <div class="mk-tag mk-tag-old mb-2" data-note>Page existante « Mon compte » (/account) : aujourd'hui une seule page de cartes</div>
+      <h1 class="h4 mb-3">Mon compte</h1>
+      <div class="mk-tag mk-tag-new mb-2" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouveau sélecteur de six sous-pages (lot A) ; les cartes existantes y sont réparties</div>
+      <nav aria-label="Pages Mon compte" class="border-bottom mk-new">
+        <ul class="nav nav-underline flex-nowrap overflow-auto small">
+          <li class="nav-item"><a class="nav-link text-nowrap" href="#" tabindex="-1">Profil</a></li>
+          <li class="nav-item"><a class="nav-link text-nowrap active" aria-current="page" href="#" tabindex="-1">Sécurité</a></li>
+          <li class="nav-item"><a class="nav-link text-nowrap" href="#" tabindex="-1">Notifications</a></li>
+          <li class="nav-item"><a class="nav-link text-nowrap" href="#" tabindex="-1">Signature</a></li>
+          <li class="nav-item"><a class="nav-link text-nowrap" href="#" tabindex="-1">Carnet d'adresses</a></li>
+          <li class="nav-item"><a class="nav-link text-nowrap" href="#" tabindex="-1">Préférences</a></li>
+        </ul>
+      </nav>
+    </div>
+    <div class="p-3 medium mx-auto d-flex flex-column gap-3">
+
+      <div class="mk-tag mk-tag-new" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouvelle carte, en tête de la sous-page Sécurité</div>
+      <div class="card mk-new"><div class="card-body">
+        <h2 class="h5 mb-2">Connexion renforcée</h2>
+        <p class="small text-body-secondary mb-3">Sans clé numérique, la connexion demande votre mot de passe <strong>et</strong> le code de votre application d'authentification. Le lien de connexion par e-mail ne fonctionne plus pour votre compte.</p>
+        <div data-as="off">
+          <div class="form-check form-switch mb-0">
+            <input class="form-check-input" type="checkbox" role="switch" id="sw-off" data-goto="gate:intro:self">
+            <label class="form-check-label" for="sw-off">Connexion renforcée</label>
+          </div>
+        </div>
+        <div data-as="on">
+          <div class="form-check form-switch mb-0">
+            <input class="form-check-input" type="checkbox" role="switch" id="sw-on" checked data-open="dlg-off">
+            <label class="form-check-label" for="sw-on">Connexion renforcée</label>
+          </div>
+        </div>
+        <div data-as="imposed">
+          <div class="form-check form-switch mb-1">
+            <input class="form-check-input" type="checkbox" role="switch" id="sw-imp" checked disabled aria-describedby="imp-why">
+            <label class="form-check-label" for="sw-imp">Connexion renforcée</label>
+          </div>
+          <p class="small text-body-secondary mb-0" id="imp-why"><i class="bi bi-lock me-1" aria-hidden="true"></i>Exigée par l'unité pour votre rôle d'<strong>animatrice</strong>.</p>
+        </div>
+      </div></div>
+
+      <div class="mk-tag mk-tag-old" data-note>Carte existante « Mot de passe », déplacée ici, inchangée</div>
+      <div class="card"><div class="card-body">
+        <h2 class="h5 mb-2">Mot de passe</h2>
+        <div data-as="off">
+          <p class="small text-body-secondary mb-2">Aucun mot de passe : vous vous connectez avec le lien reçu par e-mail.</p>
+          <button type="button" class="btn btn-sm btn-outline-secondary">Définir un mot de passe</button>
+        </div>
+        <div data-as="on imposed">
+          <p class="small text-body-secondary mb-2">Mot de passe défini · modifié le 30/12/2026</p>
+          <button type="button" class="btn btn-sm btn-outline-secondary">Changer le mot de passe</button>
+        </div>
+      </div></div>
+
+      <div class="mk-tag mk-tag-new" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouvelle carte, entre Mot de passe et Clés numériques</div>
+      <div class="card mk-new"><div class="card-body">
+        <h2 class="h5 mb-2">Application d'authentification</h2>
+        <p class="small text-body-secondary mb-3">Une application de votre téléphone affiche un code à 6 chiffres qui change toutes les 30 secondes. Une fois configurée, ce code vous est demandé après votre mot de passe.</p>
+        <div data-as="off">
+          <button type="button" class="btn btn-sm btn-outline-primary" data-goto="gate:install:self"><i class="bi bi-plus-lg" aria-hidden="true"></i> Configurer</button>
+        </div>
+        <div data-as="on imposed" class="border rounded p-2 d-flex align-items-center justify-content-between gap-2 flex-wrap">
+          <div class="d-flex gap-2 align-items-center"><i class="bi bi-phone text-body-secondary fs-5" aria-hidden="true"></i><div><div class="small fw-semibold">iPhone de Claire</div><div class="text-body-secondary" style="font-size:.75rem">Ajoutée le 30/12/2026 · dernière utilisation aujourd'hui</div></div></div>
+          <div class="d-flex gap-2">
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-goto="gate:install:self">Changer de téléphone</button>
+            <button type="button" class="btn btn-sm btn-outline-danger" disabled title="Nécessaire à la connexion renforcée" aria-label="Retirer : impossible, nécessaire à la connexion renforcée"><i class="bi bi-trash" aria-hidden="true"></i></button>
+          </div>
+        </div>
+        <p data-as="on imposed" class="small text-body-secondary mt-2 mb-0">Nécessaire à la connexion renforcée : elle ne peut pas être retirée tant que celle-ci est active.</p>
+      </div></div>
+
+      <div class="mk-tag mk-tag-old" data-note>Carte existante « Clés numériques », déplacée ici ; seuls le badge « Recommandé » et le texte changent</div>
+      <div class="card"><div class="card-body">
+        <div class="d-flex align-items-center gap-2 flex-wrap mb-2">
+          <h2 class="h5 mb-0">Clés numériques</h2>
+          <span class="badge text-bg-success"><i class="bi bi-star-fill me-1" aria-hidden="true"></i>Recommandé</span>
+        </div>
+        <p class="small text-body-secondary mb-2">Votre empreinte, votre visage ou le code de l'appareil. C'est la connexion la plus simple et la plus sûre : ni mot de passe, ni code, même en connexion renforcée.</p>
+        <div class="border rounded p-2 d-flex align-items-center justify-content-between gap-2 mb-2">
+          <div class="d-flex gap-2 align-items-center"><i class="bi bi-fingerprint text-body-secondary" aria-hidden="true"></i><div><span class="small">MacBook de Claire</span><span class="d-block text-body-secondary" style="font-size:.75rem">Dernière utilisation : 28/12/2026</span></div></div>
+          <button type="button" class="btn btn-sm btn-outline-danger" title="Supprimer" aria-label="Supprimer la clé MacBook de Claire"><i class="bi bi-trash" aria-hidden="true"></i></button>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-primary"><i class="bi bi-plus-lg" aria-hidden="true"></i> Ajouter une clé</button>
+      </div></div>
+
+      <div class="mk-tag mk-tag-old" data-note>Carte existante « Déconnecter partout », déplacée ici, inchangée</div>
+      <div class="card"><div class="card-body">
+        <h2 class="h5 mb-2">Déconnecter partout</h2>
+        <p class="small text-body-secondary mb-2">Ferme toutes vos sessions, y compris celle-ci, par exemple après la perte d'un téléphone.</p>
+        <button type="button" class="btn btn-sm btn-outline-danger">Déconnecter partout</button>
+      </div></div>
+
+      <div class="mk-note" data-note>
+        <b>Mon compte › Sécurité.</b> Quatre cartes, chacune une seule chose, dans cet ordre.
+        <ul>
+          <li><b>Connexion renforcée</b> : le seul paramètre. L'activer quand il manque le mot de passe ou l'application ouvre l'assistant « Protégez votre compte » pour les seules pièces manquantes ; rien ne change tant que le code n'a pas été validé. La désactiver (choisie seulement) demande confirmation et rend le lien magique. Exigée par le rôle : cochée et grisée, avec la raison.</li>
+          <li><b>Mot de passe</b> : comme aujourd'hui. Jamais imposé hors connexion renforcée.</li>
+          <li><b>Application d'authentification</b> : configurable seule. Configurée sans connexion renforcée, son code est demandé après le mot de passe, et le lien magique reste possible. Elle ne peut pas être retirée tant que la connexion renforcée est active ; « Changer de téléphone » reste possible (assistant à 3 étapes, l'ancienne n'est remplacée qu'après un code juste).</li>
+          <li><b>Clés numériques</b> : marquée « Recommandé » ; elle dispense de mot de passe et de code dans tous les cas.</li>
+          <li>Toute modification exige une connexion de moins de 10 minutes, envoie l'e-mail de sécurité habituel et est journalisée.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= CONNEXION ================= -->
+  <section data-screen="login" hidden>
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small"><strong>25 SV</strong> · Connexion</div>
+    <div class="p-3 d-flex flex-column align-items-center gap-3">
+      <div class="narrow w-100 mt-2"><div class="mk-tag mk-tag-old" data-note>Page de connexion existante (/login) : seul le bloc encadré est ajouté</div></div>
+      <div class="card narrow w-100"><div class="card-body">
+        <h1 class="h4 mb-3 text-center">Connexion</h1>
+        <ul class="nav nav-pills nav-fill mb-4" role="tablist">
+          <li class="nav-item" role="presentation"><button class="nav-link" type="button" role="tab" data-ls-tab="link">Lien magique</button></li>
+          <li class="nav-item" role="presentation"><button class="nav-link" type="button" role="tab" data-ls-tab="password">Mot de passe</button></li>
+          <li class="nav-item" role="presentation"><button class="nav-link" type="button" role="tab" tabindex="-1">Clé numérique</button></li>
+        </ul>
+
+        <div data-ls="password code wrong">
+          <label class="form-label" for="l-mail">Adresse email</label>
+          <input class="form-control mb-3" id="l-mail" value="claire.lambert@example.be" autocomplete="username">
+          <label class="form-label" for="l-pw">Mot de passe</label>
+          <input class="form-control mb-1" id="l-pw" type="password" value="motdepasse" autocomplete="current-password">
+          <a href="#" class="small d-inline-block mb-3" tabindex="-1">Mot de passe oublié ?</a>
+
+          <div data-ls="code wrong" class="border-top pt-3 mb-3 mk-new">
+            <div class="mk-tag mk-tag-new" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouveau bloc dans l'onglet « Mot de passe » existant, sous « Mot de passe oublié ? »</div>
+
+            <label class="form-label fw-semibold" for="l-code"><i class="bi bi-phone me-1" aria-hidden="true"></i>Code de votre application</label>
+            <input class="form-control code-input" id="l-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-describedby="l-code-help">
+            <div data-ls="code" class="form-text" id="l-code-help">Ouvrez l'application d'authentification de votre téléphone et recopiez le code de « 25 SV ».</div>
+            <div data-ls="wrong" class="text-danger small mt-1" role="alert">Ce code ne correspond pas. Prenez celui qui est affiché maintenant : il change toutes les 30 secondes.</div>
+          </div>
+
+          <button type="button" class="btn btn-primary w-100" data-ls-submit>Se connecter</button>
+          <p data-ls="code wrong" class="small text-body-secondary mt-3 mb-0">Téléphone perdu ou changé ? Demandez à un membre du staff d'unité de retirer l'application de votre compte.</p>
+        </div>
+
+        <div data-ls="link">
+          <h2 class="h5">Vérifiez vos emails</h2>
+          <p class="small">Un lien de connexion a été envoyé à <strong>claire.lambert@example.be</strong>.</p>
+          <div class="small text-body-secondary mb-1">Code de connexion</div>
+          <div class="mono fs-4 fw-bold mb-3">482 913</div>
+          <div class="d-flex align-items-center gap-2 small text-body-secondary mb-3"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span>En attente de confirmation…</div>
+          <button type="button" class="btn btn-link px-0" data-goto="mail">(maquette : voir l'e-mail reçu en connexion renforcée)</button>
+        </div>
+      </div></div>
+
+      <div class="mk-note narrow w-100" data-note>
+        <b>Connexion.</b>
+        <ul>
+          <li><b>Même carte, pas de nouvelle page</b> : après « Se connecter », si le compte a une application d'authentification (en connexion renforcée ou non), le champ du code apparaît sous le mot de passe, curseur dedans. Sans application, rien ne change.</li>
+          <li>Le champ n'apparaît qu'<b>après</b> un mot de passe juste : il ne révèle rien à qui ne le connaît pas. Mot de passe juste + code faux : la session n'est pas créée, le mot de passe n'est pas redemandé (5 minutes), les essais de code sont freinés comme les mots de passe.</li>
+          <li>Code : tolérance d'une période de 30 s, un code déjà utilisé est refusé. <code>autocomplete="one-time-code"</code> pour le clavier du téléphone.</li>
+          <li><b>Mot de passe oublié</b> : lien par e-mail, nouveau mot de passe, retour à cette page, puis mot de passe + code. La réinitialisation n'ouvre jamais de session à elle seule.</li>
+          <li><b>Lien magique</b> : l'écran est identique pour tous les comptes. En connexion renforcée, l'e-mail ne contient pas de lien de connexion mais une explication (écran suivant). L'onglet ouvert par défaut est la dernière méthode utilisée, donc « Mot de passe » après la première connexion renforcée.</li>
+          <li><b>Durée des sessions</b> : application installée (PWA), 90 jours prolongés à chaque usage ; navigateur, 30 jours depuis la connexion (comme aujourd'hui). Même règle en connexion renforcée.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= E-MAIL « LIEN REFUSÉ » ================= -->
+  <section data-screen="mail" hidden>
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small"><strong>Boîte mail</strong> · claire.lambert@example.be</div>
+    <div class="p-3 d-flex flex-column align-items-center gap-3">
+      <div class="w-100" style="max-width:620px"><div class="mk-tag mk-tag-new" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouvel e-mail, envoyé à la place du lien de connexion</div></div>
+      <div class="mail w-100 bg-body">
+        <div class="mail-head">
+          <div><span class="text-body-secondary">De :</span> 25 SV</div>
+          <div><span class="text-body-secondary">Objet :</span> <strong>Votre connexion à 25 SV</strong></div>
+        </div>
+        <div class="p-3">
+          <p>Bonjour Claire,</p>
+          <p>Vous avez demandé un lien de connexion. Votre compte utilise la <strong>connexion renforcée</strong> : le lien par e-mail n'y fonctionne pas.</p>
+          <p class="mb-1">Pour vous connecter, allez sur <span class="mono">www.25sv.be/login</span> et choisissez :</p>
+          <ul>
+            <li><strong>Mot de passe</strong>, puis le code de votre application d'authentification ;</li>
+            <li>ou <strong>Clé numérique</strong>, si vous en avez une sur cet appareil.</li>
+          </ul>
+          <p>Mot de passe oublié ? Choisissez « Mot de passe oublié ? » sur la page de connexion.</p>
+          <p class="mb-0 small text-body-secondary">Vous n'avez rien demandé ? Vous pouvez ignorer ce message : votre compte n'a pas changé.</p>
+        </div>
+      </div>
+      <div class="mk-note w-100" style="max-width:620px" data-note>
+        <b>E-mail « lien refusé ».</b> Envoyé à la place du lien, avec la même limite d'envois que les liens. L'écran de connexion reste « Vérifiez vos emails », identique pour tous : rien ne révèle quels comptes sont en connexion renforcée. L'adresse du site est écrite en texte, sans lien cliquable (même règle que les e-mails de sécurité, SECURITY.md #1765). Message non modifiable dans Configuration › E-mails.
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= PROTÉGEZ VOTRE COMPTE ================= -->
+  <section data-screen="gate" hidden>
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small d-flex justify-content-between"><strong>25 SV</strong><a href="#" tabindex="-1" class="small" data-why="role">Se déconnecter</a><a href="#" tabindex="-1" class="small" data-why="self" data-goto="account:off">Annuler</a></div>
+    <div class="p-3 d-flex flex-column align-items-center gap-3">
+      <div class="narrow w-100"><div class="mk-tag mk-tag-new" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouvelle page plein écran, sans menu (comme « Compléter mon profil »)</div></div>
+      <div class="card narrow w-100"><div class="card-body">
+
+        <div data-gs="intro">
+          <div class="text-center mb-3">
+            <i class="bi bi-shield-lock text-primary" style="font-size:2.5rem" aria-hidden="true"></i>
+            <h1 class="h4 mt-2 mb-2">Protégez votre compte</h1>
+            <p class="mb-0" data-why="role">Comme <strong>animatrice</strong>, vous voyez les données des familles. L'unité demande donc une connexion renforcée : un mot de passe et un code de votre téléphone.</p>
+            <p class="mb-0" data-why="self">Avec la connexion renforcée, il faudra votre mot de passe et un code de votre téléphone pour vous connecter.</p>
+          </div>
+          <ol class="small mb-3" data-steps-list></ol>
+          <p class="small text-body-secondary text-center mb-3">Environ 4 minutes, une seule fois. Gardez votre téléphone à portée de main.</p>
+          <button type="button" class="btn btn-primary w-100" data-gs-next>Commencer</button>
+          <p class="small text-body-secondary text-center mt-3 mb-0" data-why="role">Besoin d'aide ? Le staff d'unité peut vous aider.</p>
+        </div>
+
+        <div data-gs="key">
+          <div class="step-dots mb-3" data-dots></div>
+          <div class="d-flex gap-1 mb-1"><span class="badge text-bg-success">Recommandé</span><span class="badge text-bg-secondary">Facultatif</span></div>
+          <h1 class="h5 mb-2"><span data-num></span>. Ajoutez une clé numérique</h1>
+          <p>Avec une clé, cet appareil vous connecte d'un geste : votre empreinte, votre visage ou son code. Ni mot de passe, ni code à recopier.</p>
+          <div class="alert alert-info small py-2"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>Une clé reste souvent liée à cet appareil. Sur un autre ordinateur ou téléphone, il vous faudra votre mot de passe et le code de l'application : c'est pourquoi les étapes suivantes restent nécessaires.</div>
+          <button type="button" class="btn btn-primary w-100" data-gs-next><i class="bi bi-fingerprint me-1" aria-hidden="true"></i>Créer une clé sur cet appareil</button>
+          <button type="button" class="btn btn-link w-100 mt-1" data-gs-next>Passer cette étape</button>
+        </div>
+
+        <div data-gs="password">
+          <div class="step-dots mb-3" data-dots></div>
+          <h1 class="h5 mb-2"><span data-num></span>. Choisissez un mot de passe</h1>
+          <p>Vous vous connectiez jusqu'ici avec le lien reçu par e-mail. La connexion renforcée a besoin d'un mot de passe.</p>
+          <label class="form-label" for="g-pw1">Nouveau mot de passe</label>
+          <input class="form-control mb-1" id="g-pw1" type="password" autocomplete="new-password" aria-describedby="g-pw-help">
+          <div class="form-text mb-3" id="g-pw-help">Au moins 12 caractères. Une phrase facile à retenir convient très bien.</div>
+          <label class="form-label" for="g-pw2">Le même, une deuxième fois</label>
+          <input class="form-control mb-3" id="g-pw2" type="password" autocomplete="new-password">
+          <button type="button" class="btn btn-primary w-100" data-gs-next>Continuer</button>
+        </div>
+
+        <div data-gs="install">
+          <div class="step-dots mb-3" data-dots></div>
+          <h1 class="h5 mb-2"><span data-num></span>. Installez une application</h1>
+          <p>Sur votre téléphone, installez une application d'authentification gratuite. Si vous en avez déjà une, passez à la suite.</p>
+          <ul class="list-unstyled d-flex flex-column gap-2 mb-3">
+            <li class="border rounded p-2 d-flex justify-content-between align-items-center gap-2 flex-wrap"><strong>Google Authenticator</strong><span class="store-badge text-body-secondary">App Store · Google Play</span></li>
+            <li class="border rounded p-2 d-flex justify-content-between align-items-center gap-2 flex-wrap"><strong>Microsoft Authenticator</strong><span class="store-badge text-body-secondary">App Store · Google Play</span></li>
+          </ul>
+          <button type="button" class="btn btn-primary w-100" data-gs-next>C'est fait, continuer</button>
+          <button type="button" class="btn btn-link w-100 mt-1" data-gs-prev>Retour</button>
+        </div>
+
+        <div data-gs="add">
+          <div class="step-dots mb-3" data-dots></div>
+          <h1 class="h5 mb-2"><span data-num></span>. Ajoutez votre compte dans l'application</h1>
+          <div data-on="desk">
+            <p>Dans l'application, touchez <strong>+</strong> puis <strong>Scanner un QR code</strong>, et visez ce code :</p>
+            <div class="d-flex justify-content-center mb-2"><div class="qr" role="img" aria-label="QR code à scanner avec l'application d'authentification"><svg width="24.6mm" height="24.6mm" version="1.1" viewBox="0 0 24.6 24.6" xmlns="http://www.w3.org/2000/svg"><path d="M1.2,1.2H1.8V1.8H1.2zM1.8,1.2H2.4V1.8H1.8zM2.4,1.2H3V1.8H2.4zM3,1.2H3.6V1.8H3zM3.6,1.2H4.2V1.8H3.6zM4.2,1.2H4.8V1.8H4.2zM4.8,1.2H5.4V1.8H4.8zM7.8,1.2H8.4V1.8H7.8zM9,1.2H9.6V1.8H9zM10.2,1.2H10.8V1.8H10.2zM10.8,1.2H11.4V1.8H10.8zM12,1.2H12.6V1.8H12zM12.6,1.2H13.2V1.8H12.6zM15,1.2H15.6V1.8H15zM15.6,1.2H16.2V1.8H15.6zM19.2,1.2H19.8V1.8H19.2zM19.8,1.2H20.4V1.8H19.8zM20.4,1.2H21V1.8H20.4zM21,1.2H21.6V1.8H21zM21.6,1.2H22.2V1.8H21.6zM22.2,1.2H22.8V1.8H22.2zM22.8,1.2H23.4V1.8H22.8zM1.2,1.8H1.8V2.4H1.2zM4.8,1.8H5.4V2.4H4.8zM7.2,1.8H7.8V2.4H7.2zM7.8,1.8H8.4V2.4H7.8zM9.6,1.8H10.2V2.4H9.6zM10.2,1.8H10.8V2.4H10.2zM11.4,1.8H12V2.4H11.4zM12,1.8H12.6V2.4H12zM13.2,1.8H13.8V2.4H13.2zM14.4,1.8H15V2.4H14.4zM15,1.8H15.6V2.4H15zM15.6,1.8H16.2V2.4H15.6zM16.2,1.8H16.8V2.4H16.2zM17.4,1.8H18V2.4H17.4zM19.2,1.8H19.8V2.4H19.2zM22.8,1.8H23.4V2.4H22.8zM1.2,2.4H1.8V3H1.2zM2.4,2.4H3V3H2.4zM3,2.4H3.6V3H3zM3.6,2.4H4.2V3H3.6zM4.8,2.4H5.4V3H4.8zM8.4,2.4H9V3H8.4zM10.2,2.4H10.8V3H10.2zM10.8,2.4H11.4V3H10.8zM11.4,2.4H12V3H11.4zM12,2.4H12.6V3H12zM13.2,2.4H13.8V3H13.2zM14.4,2.4H15V3H14.4zM15.6,2.4H16.2V3H15.6zM17.4,2.4H18V3H17.4zM18,2.4H18.6V3H18zM19.2,2.4H19.8V3H19.2zM20.4,2.4H21V3H20.4zM21,2.4H21.6V3H21zM21.6,2.4H22.2V3H21.6zM22.8,2.4H23.4V3H22.8zM1.2,3H1.8V3.6H1.2zM2.4,3H3V3.6H2.4zM3,3H3.6V3.6H3zM3.6,3H4.2V3.6H3.6zM4.8,3H5.4V3.6H4.8zM6.6,3H7.2V3.6H6.6zM7.2,3H7.8V3.6H7.2zM9,3H9.6V3.6H9zM10.2,3H10.8V3.6H10.2zM12.6,3H13.2V3.6H12.6zM13.2,3H13.8V3.6H13.2zM14.4,3H15V3.6H14.4zM15.6,3H16.2V3.6H15.6zM17.4,3H18V3.6H17.4zM18,3H18.6V3.6H18zM19.2,3H19.8V3.6H19.2zM20.4,3H21V3.6H20.4zM21,3H21.6V3.6H21zM21.6,3H22.2V3.6H21.6zM22.8,3H23.4V3.6H22.8zM1.2,3.6H1.8V4.2H1.2zM2.4,3.6H3V4.2H2.4zM3,3.6H3.6V4.2H3zM3.6,3.6H4.2V4.2H3.6zM4.8,3.6H5.4V4.2H4.8zM7.2,3.6H7.8V4.2H7.2zM8.4,3.6H9V4.2H8.4zM10.2,3.6H10.8V4.2H10.2zM12,3.6H12.6V4.2H12zM15,3.6H15.6V4.2H15zM16.2,3.6H16.8V4.2H16.2zM17.4,3.6H18V4.2H17.4zM19.2,3.6H19.8V4.2H19.2zM20.4,3.6H21V4.2H20.4zM21,3.6H21.6V4.2H21zM21.6,3.6H22.2V4.2H21.6zM22.8,3.6H23.4V4.2H22.8zM1.2,4.2H1.8V4.8H1.2zM4.8,4.2H5.4V4.8H4.8zM6,4.2H6.6V4.8H6zM8.4,4.2H9V4.8H8.4zM9,4.2H9.6V4.8H9zM9.6,4.2H10.2V4.8H9.6zM12,4.2H12.6V4.8H12zM12.6,4.2H13.2V4.8H12.6zM13.2,4.2H13.8V4.8H13.2zM15.6,4.2H16.2V4.8H15.6zM17.4,4.2H18V4.8H17.4zM18,4.2H18.6V4.8H18zM19.2,4.2H19.8V4.8H19.2zM22.8,4.2H23.4V4.8H22.8zM1.2,4.8H1.8V5.4H1.2zM1.8,4.8H2.4V5.4H1.8zM2.4,4.8H3V5.4H2.4zM3,4.8H3.6V5.4H3zM3.6,4.8H4.2V5.4H3.6zM4.2,4.8H4.8V5.4H4.2zM4.8,4.8H5.4V5.4H4.8zM6,4.8H6.6V5.4H6zM7.2,4.8H7.8V5.4H7.2zM8.4,4.8H9V5.4H8.4zM9.6,4.8H10.2V5.4H9.6zM10.8,4.8H11.4V5.4H10.8zM12,4.8H12.6V5.4H12zM13.2,4.8H13.8V5.4H13.2zM14.4,4.8H15V5.4H14.4zM15.6,4.8H16.2V5.4H15.6zM16.8,4.8H17.4V5.4H16.8zM18,4.8H18.6V5.4H18zM19.2,4.8H19.8V5.4H19.2zM19.8,4.8H20.4V5.4H19.8zM20.4,4.8H21V5.4H20.4zM21,4.8H21.6V5.4H21zM21.6,4.8H22.2V5.4H21.6zM22.2,4.8H22.8V5.4H22.2zM22.8,4.8H23.4V5.4H22.8zM6.6,5.4H7.2V6H6.6zM8.4,5.4H9V6H8.4zM10.2,5.4H10.8V6H10.2zM11.4,5.4H12V6H11.4zM12,5.4H12.6V6H12zM12.6,5.4H13.2V6H12.6zM13.8,5.4H14.4V6H13.8zM15,5.4H15.6V6H15zM16.8,5.4H17.4V6H16.8zM1.2,6H1.8V6.6H1.2zM3,6H3.6V6.6H3zM4.2,6H4.8V6.6H4.2zM4.8,6H5.4V6.6H4.8zM6,6H6.6V6.6H6zM7.8,6H8.4V6.6H7.8zM8.4,6H9V6.6H8.4zM9.6,6H10.2V6.6H9.6zM10.2,6H10.8V6.6H10.2zM10.8,6H11.4V6.6H10.8zM13.2,6H13.8V6.6H13.2zM15.6,6H16.2V6.6H15.6zM16.8,6H17.4V6.6H16.8zM17.4,6H18V6.6H17.4zM18.6,6H19.2V6.6H18.6zM19.8,6H20.4V6.6H19.8zM1.2,6.6H1.8V7.2H1.2zM3,6.6H3.6V7.2H3zM5.4,6.6H6V7.2H5.4zM6.6,6.6H7.2V7.2H6.6zM7.2,6.6H7.8V7.2H7.2zM7.8,6.6H8.4V7.2H7.8zM9,6.6H9.6V7.2H9zM9.6,6.6H10.2V7.2H9.6zM10.2,6.6H10.8V7.2H10.2zM10.8,6.6H11.4V7.2H10.8zM11.4,6.6H12V7.2H11.4zM12,6.6H12.6V7.2H12zM13.2,6.6H13.8V7.2H13.2zM13.8,6.6H14.4V7.2H13.8zM14.4,6.6H15V7.2H14.4zM15,6.6H15.6V7.2H15zM15.6,6.6H16.2V7.2H15.6zM16.2,6.6H16.8V7.2H16.2zM16.8,6.6H17.4V7.2H16.8zM17.4,6.6H18V7.2H17.4zM18,6.6H18.6V7.2H18zM19.2,6.6H19.8V7.2H19.2zM21.6,6.6H22.2V7.2H21.6zM22.8,6.6H23.4V7.2H22.8zM1.2,7.2H1.8V7.8H1.2zM1.8,7.2H2.4V7.8H1.8zM3,7.2H3.6V7.8H3zM3.6,7.2H4.2V7.8H3.6zM4.2,7.2H4.8V7.8H4.2zM4.8,7.2H5.4V7.8H4.8zM9.6,7.2H10.2V7.8H9.6zM10.2,7.2H10.8V7.8H10.2zM12.6,7.2H13.2V7.8H12.6zM14.4,7.2H15V7.8H14.4zM15.6,7.2H16.2V7.8H15.6zM16.2,7.2H16.8V7.8H16.2zM18.6,7.2H19.2V7.8H18.6zM21.6,7.2H22.2V7.8H21.6zM22.2,7.2H22.8V7.8H22.2zM22.8,7.2H23.4V7.8H22.8zM1.8,7.8H2.4V8.4H1.8zM2.4,7.8H3V8.4H2.4zM3,7.8H3.6V8.4H3zM3.6,7.8H4.2V8.4H3.6zM4.2,7.8H4.8V8.4H4.2zM5.4,7.8H6V8.4H5.4zM6.6,7.8H7.2V8.4H6.6zM9,7.8H9.6V8.4H9zM10.8,7.8H11.4V8.4H10.8zM12,7.8H12.6V8.4H12zM13.2,7.8H13.8V8.4H13.2zM13.8,7.8H14.4V8.4H13.8zM14.4,7.8H15V8.4H14.4zM16.2,7.8H16.8V8.4H16.2zM18.6,7.8H19.2V8.4H18.6zM19.2,7.8H19.8V8.4H19.2zM19.8,7.8H20.4V8.4H19.8zM20.4,7.8H21V8.4H20.4zM2.4,8.4H3V9H2.4zM3,8.4H3.6V9H3zM4.8,8.4H5.4V9H4.8zM5.4,8.4H6V9H5.4zM6,8.4H6.6V9H6zM7.2,8.4H7.8V9H7.2zM7.8,8.4H8.4V9H7.8zM8.4,8.4H9V9H8.4zM10.2,8.4H10.8V9H10.2zM11.4,8.4H12V9H11.4zM12,8.4H12.6V9H12zM13.8,8.4H14.4V9H13.8zM14.4,8.4H15V9H14.4zM15.6,8.4H16.2V9H15.6zM18,8.4H18.6V9H18zM19.2,8.4H19.8V9H19.2zM22.2,8.4H22.8V9H22.2zM22.8,8.4H23.4V9H22.8zM1.8,9H2.4V9.6H1.8zM3,9H3.6V9.6H3zM3.6,9H4.2V9.6H3.6zM5.4,9H6V9.6H5.4zM6.6,9H7.2V9.6H6.6zM9,9H9.6V9.6H9zM11.4,9H12V9.6H11.4zM12,9H12.6V9.6H12zM12.6,9H13.2V9.6H12.6zM13.2,9H13.8V9.6H13.2zM13.8,9H14.4V9.6H13.8zM14.4,9H15V9.6H14.4zM15.6,9H16.2V9.6H15.6zM16.2,9H16.8V9.6H16.2zM16.8,9H17.4V9.6H16.8zM18,9H18.6V9.6H18zM18.6,9H19.2V9.6H18.6zM19.2,9H19.8V9.6H19.2zM21,9H21.6V9.6H21zM21.6,9H22.2V9.6H21.6zM22.2,9H22.8V9.6H22.2zM22.8,9H23.4V9.6H22.8zM1.2,9.6H1.8V10.2H1.2zM2.4,9.6H3V10.2H2.4zM4.2,9.6H4.8V10.2H4.2zM4.8,9.6H5.4V10.2H4.8zM6,9.6H6.6V10.2H6zM6.6,9.6H7.2V10.2H6.6zM7.8,9.6H8.4V10.2H7.8zM8.4,9.6H9V10.2H8.4zM12,9.6H12.6V10.2H12zM13.2,9.6H13.8V10.2H13.2zM14.4,9.6H15V10.2H14.4zM15,9.6H15.6V10.2H15zM18,9.6H18.6V10.2H18zM18.6,9.6H19.2V10.2H18.6zM19.2,9.6H19.8V10.2H19.2zM20.4,9.6H21V10.2H20.4zM21.6,9.6H22.2V10.2H21.6zM22.2,9.6H22.8V10.2H22.2zM22.8,9.6H23.4V10.2H22.8zM1.8,10.2H2.4V10.8H1.8zM2.4,10.2H3V10.8H2.4zM3,10.2H3.6V10.8H3zM6,10.2H6.6V10.8H6zM7.2,10.2H7.8V10.8H7.2zM8.4,10.2H9V10.8H8.4zM10.2,10.2H10.8V10.8H10.2zM10.8,10.2H11.4V10.8H10.8zM11.4,10.2H12V10.8H11.4zM12.6,10.2H13.2V10.8H12.6zM13.2,10.2H13.8V10.8H13.2zM13.8,10.2H14.4V10.8H13.8zM15,10.2H15.6V10.8H15zM16.2,10.2H16.8V10.8H16.2zM16.8,10.2H17.4V10.8H16.8zM17.4,10.2H18V10.8H17.4zM18.6,10.2H19.2V10.8H18.6zM19.2,10.2H19.8V10.8H19.2zM19.8,10.2H20.4V10.8H19.8zM20.4,10.2H21V10.8H20.4zM3,10.8H3.6V11.4H3zM4.2,10.8H4.8V11.4H4.2zM4.8,10.8H5.4V11.4H4.8zM6,10.8H6.6V11.4H6zM7.8,10.8H8.4V11.4H7.8zM9,10.8H9.6V11.4H9zM10.2,10.8H10.8V11.4H10.2zM11.4,10.8H12V11.4H11.4zM12,10.8H12.6V11.4H12zM12.6,10.8H13.2V11.4H12.6zM14.4,10.8H15V11.4H14.4zM16.8,10.8H17.4V11.4H16.8zM18.6,10.8H19.2V11.4H18.6zM19.2,10.8H19.8V11.4H19.2zM19.8,10.8H20.4V11.4H19.8zM21.6,10.8H22.2V11.4H21.6zM22.2,10.8H22.8V11.4H22.2zM22.8,10.8H23.4V11.4H22.8zM1.8,11.4H2.4V12H1.8zM2.4,11.4H3V12H2.4zM3.6,11.4H4.2V12H3.6zM5.4,11.4H6V12H5.4zM7.2,11.4H7.8V12H7.2zM8.4,11.4H9V12H8.4zM9,11.4H9.6V12H9zM10.2,11.4H10.8V12H10.2zM12,11.4H12.6V12H12zM14.4,11.4H15V12H14.4zM15.6,11.4H16.2V12H15.6zM16.2,11.4H16.8V12H16.2zM17.4,11.4H18V12H17.4zM18,11.4H18.6V12H18zM19.2,11.4H19.8V12H19.2zM20.4,11.4H21V12H20.4zM21,11.4H21.6V12H21zM22.2,11.4H22.8V12H22.2zM22.8,11.4H23.4V12H22.8zM1.2,12H1.8V12.6H1.2zM1.8,12H2.4V12.6H1.8zM3,12H3.6V12.6H3zM4.2,12H4.8V12.6H4.2zM4.8,12H5.4V12.6H4.8zM5.4,12H6V12.6H5.4zM6.6,12H7.2V12.6H6.6zM7.2,12H7.8V12.6H7.2zM7.8,12H8.4V12.6H7.8zM8.4,12H9V12.6H8.4zM9.6,12H10.2V12.6H9.6zM10.8,12H11.4V12.6H10.8zM13.8,12H14.4V12.6H13.8zM15.6,12H16.2V12.6H15.6zM16.2,12H16.8V12.6H16.2zM16.8,12H17.4V12.6H16.8zM18,12H18.6V12.6H18zM18.6,12H19.2V12.6H18.6zM19.8,12H20.4V12.6H19.8zM20.4,12H21V12.6H20.4zM22.2,12H22.8V12.6H22.2zM22.8,12H23.4V12.6H22.8zM1.2,12.6H1.8V13.2H1.2zM1.8,12.6H2.4V13.2H1.8zM2.4,12.6H3V13.2H2.4zM3,12.6H3.6V13.2H3zM4.2,12.6H4.8V13.2H4.2zM7.2,12.6H7.8V13.2H7.2zM9,12.6H9.6V13.2H9zM11.4,12.6H12V13.2H11.4zM12.6,12.6H13.2V13.2H12.6zM13.8,12.6H14.4V13.2H13.8zM14.4,12.6H15V13.2H14.4zM15,12.6H15.6V13.2H15zM16.8,12.6H17.4V13.2H16.8zM18,12.6H18.6V13.2H18zM19.2,12.6H19.8V13.2H19.2zM19.8,12.6H20.4V13.2H19.8zM21.6,12.6H22.2V13.2H21.6zM22.8,12.6H23.4V13.2H22.8zM1.8,13.2H2.4V13.8H1.8zM2.4,13.2H3V13.8H2.4zM3.6,13.2H4.2V13.8H3.6zM4.8,13.2H5.4V13.8H4.8zM5.4,13.2H6V13.8H5.4zM6,13.2H6.6V13.8H6zM6.6,13.2H7.2V13.8H6.6zM9.6,13.2H10.2V13.8H9.6zM10.8,13.2H11.4V13.8H10.8zM12,13.2H12.6V13.8H12zM13.8,13.2H14.4V13.8H13.8zM15.6,13.2H16.2V13.8H15.6zM16.8,13.2H17.4V13.8H16.8zM17.4,13.2H18V13.8H17.4zM19.2,13.2H19.8V13.8H19.2zM19.8,13.2H20.4V13.8H19.8zM20.4,13.2H21V13.8H20.4zM1.2,13.8H1.8V14.4H1.2zM1.8,13.8H2.4V14.4H1.8zM2.4,13.8H3V14.4H2.4zM4.2,13.8H4.8V14.4H4.2zM5.4,13.8H6V14.4H5.4zM7.2,13.8H7.8V14.4H7.2zM8.4,13.8H9V14.4H8.4zM9,13.8H9.6V14.4H9zM9.6,13.8H10.2V14.4H9.6zM10.8,13.8H11.4V14.4H10.8zM12,13.8H12.6V14.4H12zM13.2,13.8H13.8V14.4H13.2zM15.6,13.8H16.2V14.4H15.6zM16.2,13.8H16.8V14.4H16.2zM16.8,13.8H17.4V14.4H16.8zM18,13.8H18.6V14.4H18zM19.2,13.8H19.8V14.4H19.2zM19.8,13.8H20.4V14.4H19.8zM21,13.8H21.6V14.4H21zM22.2,13.8H22.8V14.4H22.2zM22.8,13.8H23.4V14.4H22.8zM1.2,14.4H1.8V15H1.2zM1.8,14.4H2.4V15H1.8zM2.4,14.4H3V15H2.4zM4.2,14.4H4.8V15H4.2zM4.8,14.4H5.4V15H4.8zM5.4,14.4H6V15H5.4zM6,14.4H6.6V15H6zM7.2,14.4H7.8V15H7.2zM9.6,14.4H10.2V15H9.6zM10.8,14.4H11.4V15H10.8zM12.6,14.4H13.2V15H12.6zM13.2,14.4H13.8V15H13.2zM15.6,14.4H16.2V15H15.6zM16.8,14.4H17.4V15H16.8zM18.6,14.4H19.2V15H18.6zM19.2,14.4H19.8V15H19.2zM19.8,14.4H20.4V15H19.8zM20.4,14.4H21V15H20.4zM21,14.4H21.6V15H21zM22.2,14.4H22.8V15H22.2zM22.8,14.4H23.4V15H22.8zM3,15H3.6V15.6H3zM3.6,15H4.2V15.6H3.6zM8.4,15H9V15.6H8.4zM9,15H9.6V15.6H9zM10.2,15H10.8V15.6H10.2zM12,15H12.6V15.6H12zM13.2,15H13.8V15.6H13.2zM13.8,15H14.4V15.6H13.8zM15.6,15H16.2V15.6H15.6zM16.2,15H16.8V15.6H16.2zM17.4,15H18V15.6H17.4zM18,15H18.6V15.6H18zM18.6,15H19.2V15.6H18.6zM19.8,15H20.4V15.6H19.8zM1.8,15.6H2.4V16.2H1.8zM3.6,15.6H4.2V16.2H3.6zM4.8,15.6H5.4V16.2H4.8zM6,15.6H6.6V16.2H6zM6.6,15.6H7.2V16.2H6.6zM7.2,15.6H7.8V16.2H7.2zM7.8,15.6H8.4V16.2H7.8zM9,15.6H9.6V16.2H9zM11.4,15.6H12V16.2H11.4zM12,15.6H12.6V16.2H12zM15,15.6H15.6V16.2H15zM15.6,15.6H16.2V16.2H15.6zM18,15.6H18.6V16.2H18zM18.6,15.6H19.2V16.2H18.6zM19.2,15.6H19.8V16.2H19.2zM21,15.6H21.6V16.2H21zM22.2,15.6H22.8V16.2H22.2zM1.8,16.2H2.4V16.8H1.8zM3.6,16.2H4.2V16.8H3.6zM4.2,16.2H4.8V16.8H4.2zM5.4,16.2H6V16.8H5.4zM6,16.2H6.6V16.8H6zM6.6,16.2H7.2V16.8H6.6zM7.2,16.2H7.8V16.8H7.2zM7.8,16.2H8.4V16.8H7.8zM8.4,16.2H9V16.8H8.4zM10.2,16.2H10.8V16.8H10.2zM11.4,16.2H12V16.8H11.4zM12,16.2H12.6V16.8H12zM12.6,16.2H13.2V16.8H12.6zM13.2,16.2H13.8V16.8H13.2zM15,16.2H15.6V16.8H15zM15.6,16.2H16.2V16.8H15.6zM17.4,16.2H18V16.8H17.4zM19.2,16.2H19.8V16.8H19.2zM19.8,16.2H20.4V16.8H19.8zM21.6,16.2H22.2V16.8H21.6zM22.2,16.2H22.8V16.8H22.2zM22.8,16.2H23.4V16.8H22.8zM1.2,16.8H1.8V17.4H1.2zM2.4,16.8H3V17.4H2.4zM3.6,16.8H4.2V17.4H3.6zM4.8,16.8H5.4V17.4H4.8zM7.2,16.8H7.8V17.4H7.2zM8.4,16.8H9V17.4H8.4zM9,16.8H9.6V17.4H9zM9.6,16.8H10.2V17.4H9.6zM11.4,16.8H12V17.4H11.4zM12,16.8H12.6V17.4H12zM13.2,16.8H13.8V17.4H13.2zM15,16.8H15.6V17.4H15zM16.2,16.8H16.8V17.4H16.2zM16.8,16.8H17.4V17.4H16.8zM19.2,16.8H19.8V17.4H19.2zM19.8,16.8H20.4V17.4H19.8zM20.4,16.8H21V17.4H20.4zM21,16.8H21.6V17.4H21zM21.6,16.8H22.2V17.4H21.6zM22.8,16.8H23.4V17.4H22.8zM1.8,17.4H2.4V18H1.8zM5.4,17.4H6V18H5.4zM6.6,17.4H7.2V18H6.6zM7.2,17.4H7.8V18H7.2zM11.4,17.4H12V18H11.4zM12.6,17.4H13.2V18H12.6zM13.8,17.4H14.4V18H13.8zM15,17.4H15.6V18H15zM15.6,17.4H16.2V18H15.6zM16.2,17.4H16.8V18H16.2zM17.4,17.4H18V18H17.4zM18,17.4H18.6V18H18zM18.6,17.4H19.2V18H18.6zM19.8,17.4H20.4V18H19.8zM21,17.4H21.6V18H21zM22.8,17.4H23.4V18H22.8zM1.2,18H1.8V18.6H1.2zM1.8,18H2.4V18.6H1.8zM3,18H3.6V18.6H3zM4.8,18H5.4V18.6H4.8zM6,18H6.6V18.6H6zM6.6,18H7.2V18.6H6.6zM8.4,18H9V18.6H8.4zM11.4,18H12V18.6H11.4zM13.2,18H13.8V18.6H13.2zM13.8,18H14.4V18.6H13.8zM14.4,18H15V18.6H14.4zM15.6,18H16.2V18.6H15.6zM16.8,18H17.4V18.6H16.8zM17.4,18H18V18.6H17.4zM18,18H18.6V18.6H18zM18.6,18H19.2V18.6H18.6zM19.2,18H19.8V18.6H19.2zM19.8,18H20.4V18.6H19.8zM20.4,18H21V18.6H20.4zM21,18H21.6V18.6H21zM21.6,18H22.2V18.6H21.6zM22.8,18H23.4V18.6H22.8zM6,18.6H6.6V19.2H6zM7.2,18.6H7.8V19.2H7.2zM7.8,18.6H8.4V19.2H7.8zM10.8,18.6H11.4V19.2H10.8zM13.8,18.6H14.4V19.2H13.8zM15,18.6H15.6V19.2H15zM15.6,18.6H16.2V19.2H15.6zM16.2,18.6H16.8V19.2H16.2zM18,18.6H18.6V19.2H18zM20.4,18.6H21V19.2H20.4zM22.8,18.6H23.4V19.2H22.8zM1.2,19.2H1.8V19.8H1.2zM1.8,19.2H2.4V19.8H1.8zM2.4,19.2H3V19.8H2.4zM3,19.2H3.6V19.8H3zM3.6,19.2H4.2V19.8H3.6zM4.2,19.2H4.8V19.8H4.2zM4.8,19.2H5.4V19.8H4.8zM6.6,19.2H7.2V19.8H6.6zM7.2,19.2H7.8V19.8H7.2zM8.4,19.2H9V19.8H8.4zM10.8,19.2H11.4V19.8H10.8zM11.4,19.2H12V19.8H11.4zM12,19.2H12.6V19.8H12zM14.4,19.2H15V19.8H14.4zM17.4,19.2H18V19.8H17.4zM18,19.2H18.6V19.8H18zM19.2,19.2H19.8V19.8H19.2zM20.4,19.2H21V19.8H20.4zM21,19.2H21.6V19.8H21zM21.6,19.2H22.2V19.8H21.6zM22.2,19.2H22.8V19.8H22.2zM22.8,19.2H23.4V19.8H22.8zM1.2,19.8H1.8V20.4H1.2zM4.8,19.8H5.4V20.4H4.8zM6,19.8H6.6V20.4H6zM7.2,19.8H7.8V20.4H7.2zM7.8,19.8H8.4V20.4H7.8zM8.4,19.8H9V20.4H8.4zM9.6,19.8H10.2V20.4H9.6zM10.2,19.8H10.8V20.4H10.2zM10.8,19.8H11.4V20.4H10.8zM11.4,19.8H12V20.4H11.4zM13.2,19.8H13.8V20.4H13.2zM13.8,19.8H14.4V20.4H13.8zM14.4,19.8H15V20.4H14.4zM18,19.8H18.6V20.4H18zM20.4,19.8H21V20.4H20.4zM21.6,19.8H22.2V20.4H21.6zM22.2,19.8H22.8V20.4H22.2zM1.2,20.4H1.8V21H1.2zM2.4,20.4H3V21H2.4zM3,20.4H3.6V21H3zM3.6,20.4H4.2V21H3.6zM4.8,20.4H5.4V21H4.8zM7.2,20.4H7.8V21H7.2zM7.8,20.4H8.4V21H7.8zM10.2,20.4H10.8V21H10.2zM12,20.4H12.6V21H12zM12.6,20.4H13.2V21H12.6zM13.8,20.4H14.4V21H13.8zM14.4,20.4H15V21H14.4zM15,20.4H15.6V21H15zM15.6,20.4H16.2V21H15.6zM16.8,20.4H17.4V21H16.8zM18,20.4H18.6V21H18zM18.6,20.4H19.2V21H18.6zM19.2,20.4H19.8V21H19.2zM19.8,20.4H20.4V21H19.8zM20.4,20.4H21V21H20.4zM21,20.4H21.6V21H21zM22.2,20.4H22.8V21H22.2zM22.8,20.4H23.4V21H22.8zM1.2,21H1.8V21.6H1.2zM2.4,21H3V21.6H2.4zM3,21H3.6V21.6H3zM3.6,21H4.2V21.6H3.6zM4.8,21H5.4V21.6H4.8zM6,21H6.6V21.6H6zM7.8,21H8.4V21.6H7.8zM8.4,21H9V21.6H8.4zM9,21H9.6V21.6H9zM9.6,21H10.2V21.6H9.6zM10.2,21H10.8V21.6H10.2zM10.8,21H11.4V21.6H10.8zM11.4,21H12V21.6H11.4zM12,21H12.6V21.6H12zM13.2,21H13.8V21.6H13.2zM13.8,21H14.4V21.6H13.8zM15,21H15.6V21.6H15zM15.6,21H16.2V21.6H15.6zM16.8,21H17.4V21.6H16.8zM18,21H18.6V21.6H18zM19.8,21H20.4V21.6H19.8zM20.4,21H21V21.6H20.4zM21.6,21H22.2V21.6H21.6zM1.2,21.6H1.8V22.2H1.2zM2.4,21.6H3V22.2H2.4zM3,21.6H3.6V22.2H3zM3.6,21.6H4.2V22.2H3.6zM4.8,21.6H5.4V22.2H4.8zM6.6,21.6H7.2V22.2H6.6zM7.2,21.6H7.8V22.2H7.2zM7.8,21.6H8.4V22.2H7.8zM9.6,21.6H10.2V22.2H9.6zM10.8,21.6H11.4V22.2H10.8zM12.6,21.6H13.2V22.2H12.6zM13.2,21.6H13.8V22.2H13.2zM15.6,21.6H16.2V22.2H15.6zM16.8,21.6H17.4V22.2H16.8zM17.4,21.6H18V22.2H17.4zM18,21.6H18.6V22.2H18zM20.4,21.6H21V22.2H20.4zM21,21.6H21.6V22.2H21zM21.6,21.6H22.2V22.2H21.6zM22.2,21.6H22.8V22.2H22.2zM22.8,21.6H23.4V22.2H22.8zM1.2,22.2H1.8V22.8H1.2zM4.8,22.2H5.4V22.8H4.8zM7.2,22.2H7.8V22.8H7.2zM7.8,22.2H8.4V22.8H7.8zM8.4,22.2H9V22.8H8.4zM10.2,22.2H10.8V22.8H10.2zM10.8,22.2H11.4V22.8H10.8zM12,22.2H12.6V22.8H12zM13.8,22.2H14.4V22.8H13.8zM14.4,22.2H15V22.8H14.4zM16.2,22.2H16.8V22.8H16.2zM16.8,22.2H17.4V22.8H16.8zM18,22.2H18.6V22.8H18zM18.6,22.2H19.2V22.8H18.6zM19.8,22.2H20.4V22.8H19.8zM20.4,22.2H21V22.8H20.4zM1.2,22.8H1.8V23.4H1.2zM1.8,22.8H2.4V23.4H1.8zM2.4,22.8H3V23.4H2.4zM3,22.8H3.6V23.4H3zM3.6,22.8H4.2V23.4H3.6zM4.2,22.8H4.8V23.4H4.2zM4.8,22.8H5.4V23.4H4.8zM6,22.8H6.6V23.4H6zM7.2,22.8H7.8V23.4H7.2zM8.4,22.8H9V23.4H8.4zM11.4,22.8H12V23.4H11.4zM13.2,22.8H13.8V23.4H13.2zM13.8,22.8H14.4V23.4H13.8zM15.6,22.8H16.2V23.4H15.6zM16.2,22.8H16.8V23.4H16.2zM18,22.8H18.6V23.4H18zM19.2,22.8H19.8V23.4H19.2zM19.8,22.8H20.4V23.4H19.8zM20.4,22.8H21V23.4H20.4zM21,22.8H21.6V23.4H21zM22.2,22.8H22.8V23.4H22.2zM22.8,22.8H23.4V23.4H22.8z" fill="#000000" fill-opacity="1" fill-rule="nonzero" stroke="none"/></svg></div></div>
+          </div>
+          <div data-on="phone">
+            <p>Vous êtes sur votre téléphone : touchez ce bouton, l'application s'ouvre et ajoute le compte toute seule.</p>
+            <a href="#" class="btn btn-primary w-100 mb-2" tabindex="-1"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>Ajouter dans mon application</a>
+          </div>
+          <details class="small mb-3">
+            <summary>Ça ne marche pas ? Tapez la clé à la main</summary>
+            <div class="mt-2">Clé : <span class="mono fs-6 user-select-all">JBSW Y3DP EHPK 3PXP</span> <button type="button" class="btn btn-sm btn-outline-secondary py-0 ms-1">Copier</button></div>
+          </details>
+          <button type="button" class="btn btn-primary w-100" data-gs-next>Continuer</button>
+          <button type="button" class="btn btn-link w-100 mt-1" data-gs-prev>Retour</button>
+        </div>
+
+        <div data-gs="code">
+          <div class="step-dots mb-3" data-dots></div>
+          <h1 class="h5 mb-2"><span data-num></span>. Recopiez le code</h1>
+          <p>L'application affiche maintenant un code à 6 chiffres pour « 25 SV ». Recopiez-le :</p>
+          <input class="form-control code-input mx-auto mb-3" id="gate-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-label="Code à 6 chiffres">
+          <button type="button" class="btn btn-primary w-100" data-gs-next>Terminer</button>
+          <p class="small text-body-secondary text-center mt-2 mb-0">Le code change toutes les 30 secondes : prenez celui qui est affiché.</p>
+        </div>
+
+        <div data-gs="done" class="text-center">
+          <i class="bi bi-check-circle-fill text-success" style="font-size:3rem" aria-hidden="true"></i>
+          <h1 class="h4 mt-2">C'est fait !</h1>
+          <p>La connexion renforcée est active. La prochaine fois : votre adresse, votre mot de passe, puis le code de l'application.</p>
+          <a href="#" class="btn btn-primary w-100" tabindex="-1">Continuer vers le site</a>
+        </div>
+      </div></div>
+
+      <div class="mk-note narrow w-100" data-note>
+        <b>Protégez votre compte : le parcours sera fait seul, sans aide.</b>
+        <ul>
+          <li><b>Deux entrées, un seul assistant</b> : exigé par le rôle (dès la connexion, la session est limitée à ces pages, « Se déconnecter » et l'ajout d'une clé numérique), ou choisi dans Mon compte (« Annuler » ramène à Mon compte).</li>
+          <li><b>La clé numérique d'abord</b>, marquée « Recommandé » et « Facultatif » : « Passer cette étape » est aussi visible que le bouton. Elle n'est proposée que si l'appareil sait créer une clé et qu'aucune n'a été créée depuis ce navigateur ; sinon l'étape n'existe pas. Une clé créée ici ne dispense pas du reste, parce qu'elle ne suit pas toujours la personne sur ses autres appareils.</li>
+          <li><b>Puis l'obligatoire</b> : mot de passe (seulement s'il n'y en a pas), application, code. 5 étapes au plus, 3 au moins. L'accueil les annonce toutes.</li>
+          <li>« Changer de téléphone » et « Configurer » (Mon compte) entrent directement à l'étape « Installer ».</li>
+          <li>Une idée par écran, des phrases courtes, aucun « TOTP » ni « second facteur » à l'écran.</li>
+          <li><b>Sur téléphone</b>, pas de QR code : le bouton ouvre l'application d'authentification avec le compte prêt (lien otpauth). Sur ordinateur, le QR code. Clé manuelle en secours, avec « Copier ».</li>
+          <li>La clé numérique de l'étape 1 est enregistrée dès sa création, comme depuis Mon compte (avec son e-mail de sécurité), et reste acquise même si la suite est abandonnée. Le reste (mot de passe choisi, application) n'est enregistré qu'après un code juste : abandonner après l'étape 1 ne change rien d'autre. « C'est fait » envoie l'e-mail de sécurité et mène à la page demandée au départ.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= PROPOSITION DE CLÉ ================= -->
+  <section data-screen="passkey" hidden>
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small"><strong>25 SV</strong></div>
+    <div class="p-3 d-flex flex-column align-items-center gap-3">
+      <div class="narrow w-100"><div class="mk-tag mk-tag-new" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouvelle page intermédiaire, entre la connexion et la page demandée</div></div>
+      <div class="card narrow w-100"><div class="card-body">
+        <div data-ks="ask" class="text-center">
+          <i class="bi bi-fingerprint text-primary" style="font-size:2.5rem" aria-hidden="true"></i>
+          <h1 class="h4 mt-2 mb-2">Connectez-vous d'un geste</h1>
+          <p>Cet appareil peut retenir une <strong>clé numérique</strong>. La prochaine fois, votre empreinte, votre visage ou le code de l'appareil suffira, sans mot de passe ni code.</p>
+          <button type="button" class="btn btn-primary w-100" data-ks-go="done"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Créer une clé sur cet appareil</button>
+          <button type="button" class="btn btn-outline-secondary w-100 mt-2">Plus tard</button>
+          <button type="button" class="btn btn-link btn-sm w-100 mt-2">Ne plus me demander sur cet appareil</button>
+        </div>
+        <div data-ks="done" class="text-center">
+          <i class="bi bi-check-circle-fill text-success" style="font-size:3rem" aria-hidden="true"></i>
+          <h1 class="h4 mt-2">Clé créée</h1>
+          <p>Sur cet appareil, choisissez « Clé numérique » à la connexion.</p>
+          <a href="#" class="btn btn-primary w-100" tabindex="-1">Continuer vers le site</a>
+        </div>
+      </div></div>
+      <div class="mk-note narrow w-100" data-note>
+        <b>Proposition de clé numérique.</b>
+        <ul>
+          <li>Montrée après une connexion par lien ou mot de passe (connexion normale ou renforcée), une fois les étapes obligatoires faites, et seulement si l'appareil sait créer une clé (WebAuthn avec vérification de l'utilisateur) et qu'aucune clé n'a été créée depuis ce navigateur.</li>
+          <li>« Plus tard » : reproposée sur cet appareil après 30 jours. « Ne plus me demander sur cet appareil » : plus jamais sur ce navigateur (cookie technique strictement nécessaire), mais toujours possible dans Mon compte › Sécurité.</li>
+          <li>Jamais pendant une session limitée à « Protégez votre compte », ni juste après cet assistant (qui l'a déjà proposée), ni après une connexion par clé.</li>
+          <li>Créer la clé exige le même enregistrement qu'aujourd'hui depuis Mon compte, avec son e-mail de sécurité.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= STAFF D'U — RÉGLAGE ================= -->
+  <section data-screen="config" hidden>
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small"><strong>25 SV</strong> <span class="text-body-secondary">Espace chefs d'U › Membres › Sécurité de la connexion</span></div>
+    <div class="p-3 medium d-flex flex-column gap-3">
+      <div class="mk-tag mk-tag-old" data-note>Page existante « Membres » (/admin/members) : on lui ajoute le sélecteur de sous-pages ; « Rechercher » est la page actuelle, inchangée</div>
+      <h1 class="h4 mb-0">Membres</h1>
+      <nav aria-label="Pages Membres" class="border-bottom mk-new">
+        <ul class="nav nav-underline flex-nowrap overflow-auto small">
+          <li class="nav-item"><a class="nav-link text-nowrap" href="#" tabindex="-1">Rechercher</a></li>
+          <li class="nav-item"><a class="nav-link text-nowrap active" aria-current="page" href="#" tabindex="-1">Sécurité de la connexion</a></li>
+        </ul>
+      </nav>
+      <div class="mk-tag mk-tag-new" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouvelle sous-page « Sécurité de la connexion » (/admin/members/securite) : son seul contenu</div>
+      <div class="card mk-new"><div class="card-body">
+        <h2 class="h5 mb-1">Connexion renforcée exigée</h2>
+        <p class="small text-body-secondary mb-3">Pour les rôles cochés : plus de lien de connexion par e-mail, mais mot de passe + code d'une application, ou clé numérique. Chacun peut aussi l'activer pour lui-même dans Mon compte.</p>
+        <div class="d-flex flex-column gap-2 mb-3">
+          <div class="form-check"><input class="form-check-input" type="checkbox" id="r-id"><label class="form-check-label" for="r-id">Membres et parents</label></div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" id="r-int"><label class="form-check-label" for="r-int">Intendants</label></div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" id="r-chief" checked><label class="form-check-label" for="r-chief">Animateurs</label></div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" id="r-admin" checked><label class="form-check-label" for="r-admin">Staff d'unité</label></div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" id="r-super" checked><label class="form-check-label" for="r-super">Superadmins</label></div>
+        </div>
+        <p class="small mb-3"><strong>23</strong> comptes concernés · <strong>6</strong> sont déjà en connexion renforcée · les <strong>17</strong> autres seront guidés à leur prochaine connexion (dont <strong>11</strong> sans mot de passe).</p>
+        <button type="button" class="btn btn-primary btn-sm">Enregistrer</button>
+      </div></div>
+      <div class="mk-note" data-note><b>Sous-page de Membres</b> (/admin/members/securite), avec le sélecteur générique de sous-pages (partials/page_picker, comme Finances) : « Rechercher » (la page actuelle, inchangée, /admin/members) et « Sécurité de la connexion ». Aucune entrée de menu ajoutée. <b>Réglage du staff d'unité</b> (et du superadmin). Rien n'est coché par défaut : le site se comporte comme aujourd'hui ; les coches ci-dessus sont un exemple. Le compteur montre l'effet avant d'enregistrer. Le changement est journalisé au niveau sécurité. Décocher un rôle <b>désactive</b> la connexion renforcée chez ceux à qui elle n'était exigée que par ce rôle et qui ne l'avaient pas activée eux-mêmes : le lien magique leur revient, leur mot de passe et leur application restent configurés (le code reste demandé après le mot de passe), et chacun reçoit l'e-mail de sécurité. Ceux qui l'avaient activée eux-mêmes la gardent. Le compteur l'annonce avant d'enregistrer. Les superadmins se cochent comme les autres rôles.</div>
+    </div>
+  </section>
+
+  <!-- ================= STAFF D'U — FICHE ================= -->
+  <section data-screen="staff" hidden>
+    <div class="border-bottom bg-body-tertiary px-3 py-2 small text-truncate"><strong>25 SV</strong> <span class="text-body-secondary">Espace chefs d'U › Membres › Claire Lambert</span></div>
+    <div class="p-3 medium d-flex flex-column gap-3">
+      <div class="mk-tag mk-tag-old" data-note>Fiche existante du membre (/admin/members/{id}, admin/members/show.html.twig) : on y ajoute une seule carte</div>
+      <h1 class="h4 mb-0">Claire Lambert</h1>
+      <div class="mk-existing" data-note>Carte existante « Données Desk » — inchangée</div>
+      <div class="mk-tag mk-tag-new" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouvelle carte « Connexion », juste après « Données Desk » (qui liste les adresses)</div>
+      <div class="card mk-new"><div class="card-body">
+        <h2 class="h6 mb-3">Connexion</h2>
+        <p class="small text-body-secondary">Une ligne par adresse qui ouvre un compte sur le site.</p>
+        <div class="border rounded p-2 mb-2">
+          <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap mb-2">
+            <div class="fw-semibold small">claire.lambert@example.be</div>
+            <span class="badge text-bg-success"><i class="bi bi-shield-check me-1" aria-hidden="true"></i>Connexion renforcée · exigée pour son rôle</span>
+          </div>
+          <dl class="row small mb-2">
+            <dt class="col-sm-4">Mot de passe</dt><dd class="col-sm-8 mb-1">Défini</dd>
+            <dt class="col-sm-4">Application</dt><dd class="col-sm-8 mb-1">Ajoutée le 30/12/2026</dd>
+            <dt class="col-sm-4">Clés numériques</dt><dd class="col-sm-8 mb-0">Aucune</dd>
+          </dl>
+          <div class="d-flex gap-2 flex-wrap">
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-open="dlg-reset">Réinitialiser le mot de passe</button>
+            <button type="button" class="btn btn-sm btn-outline-danger" data-open="dlg-staff-remove">Retirer l'application d'authentification</button>
+          </div>
+        </div>
+        <div class="border rounded p-2">
+          <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap mb-2">
+            <div class="fw-semibold small">c.lambert@travail.example</div>
+            <span class="badge text-bg-secondary">Connexion normale</span>
+          </div>
+          <dl class="row small mb-0">
+            <dt class="col-sm-4">Mot de passe</dt><dd class="col-sm-8 mb-1">Aucun (lien de connexion)</dd>
+            <dt class="col-sm-4">Application</dt><dd class="col-sm-8 mb-1">Aucune</dd>
+            <dt class="col-sm-4">Clés numériques</dt><dd class="col-sm-8 mb-0">Aucune</dd>
+          </dl>
+        </div>
+      </div></div>
+      <div class="mk-existing" data-note>Cartes existantes suivantes — « Année dans la branche », « Fonctions de l'année », « Badges »… — inchangées</div>
+      <div class="mk-note" data-note><b>Fiche du membre.</b> Seule la carte encadrée est nouvelle ; tout le reste de la fiche est inchangé. Réservée au staff d'unité et au superadmin, jamais sur son propre compte. Un bouton n'apparaît que si l'action a un sens (pas de « Retirer l'application » sans application ; « Réinitialiser » envoie un lien même sans mot de passe, ce qui en crée un). Pas de réglage par membre : l'unité décide par rôle, la personne pour elle-même. Chaque action envoie à la personne un e-mail qui dit qui a agi, ferme les sessions de ce compte et est journalisée au niveau sécurité. Le compte d'un superadmin ne peut être débloqué que par un autre superadmin, ou par le staff d'unité s'il n'y a qu'un superadmin.</div>
+    </div>
+  </section>
+
+  <!-- dialogs -->
+  <div class="mk-modal-back" id="dlg-staff-remove" hidden>
+    <div class="modal-content bg-body shadow" role="dialog" aria-modal="true" aria-labelledby="dsr-title">
+      <div class="modal-header"><h2 class="h5 modal-title" id="dsr-title">Retirer l'application de Claire Lambert ?</h2><button type="button" class="btn-close" aria-label="Fermer" data-close></button></div>
+      <div class="modal-body">
+        <p>Ses sessions ouvertes sont fermées. Son rôle exige la connexion renforcée : à sa prochaine connexion avec son mot de passe, elle sera guidée pour ajouter l'application sur son nouveau téléphone.</p>
+        <p class="small text-body-secondary">Si elle l'avait choisie elle-même, la connexion renforcée serait désactivée et le lien de connexion par e-mail fonctionnerait de nouveau.</p>
+        <p class="mb-0 small text-body-secondary">Faites-le seulement après avoir vérifié que c'est bien elle qui le demande (de vive voix, par exemple). Elle recevra un e-mail qui dit que vous l'avez fait.</p>
+      </div>
+      <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-close>Annuler</button><button type="button" class="btn btn-danger" data-close>Retirer l'application</button></div>
+    </div>
+  </div>
+  <div class="mk-modal-back" id="dlg-reset" hidden>
+    <div class="modal-content bg-body shadow" role="dialog" aria-modal="true" aria-labelledby="drs-title">
+      <div class="modal-header"><h2 class="h5 modal-title" id="drs-title">Réinitialiser le mot de passe de Claire Lambert ?</h2><button type="button" class="btn-close" aria-label="Fermer" data-close></button></div>
+      <div class="modal-body"><p class="mb-0">Son mot de passe actuel cesse de fonctionner et ses sessions sont fermées. Elle reçoit un lien pour en choisir un nouveau ; le code de son application lui sera ensuite demandé, s'il est toujours configuré.</p></div>
+      <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-close>Annuler</button><button type="button" class="btn btn-primary" data-close>Envoyer le lien</button></div>
+    </div>
+  </div>
+  <div class="mk-modal-back" id="dlg-off" hidden>
+    <div class="modal-content bg-body shadow" role="dialog" aria-modal="true" aria-labelledby="doff-title">
+      <div class="modal-header"><h2 class="h5 modal-title" id="doff-title">Désactiver la connexion renforcée ?</h2><button type="button" class="btn-close" aria-label="Fermer" data-close></button></div>
+      <div class="modal-body"><p class="mb-0">Le lien de connexion par e-mail fonctionne de nouveau. Votre mot de passe, votre application d'authentification et vos clés numériques restent configurés : le code reste demandé après le mot de passe. Un e-mail vous confirmera ce changement.</p></div>
+      <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-close>Annuler</button><button type="button" class="btn btn-danger" data-goto="account:off">Désactiver</button></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var state = { screen: 'account', account: 'off', login: 'password', gate: 'intro', why: 'role', passkey: 'ask', width: 'desk', notes: 'on' };
+  var LISTS = {
+    screen: ['account', 'login', 'mail', 'gate', 'passkey', 'config', 'staff'],
+    account: ['off', 'on', 'imposed'],
+    login: ['password', 'code', 'wrong', 'link'],
+    gate: ['intro', 'key', 'password', 'install', 'add', 'code', 'done'],
+    why: ['role', 'self'],
+    passkey: ['ask', 'done']
+  };
+  var STEP_LABELS = { key: 'Ajouter une clé numérique (recommandé, facultatif)', password: 'Choisir un mot de passe', install: 'Installer une application sur votre téléphone', add: 'Y ajouter votre compte', code: 'Recopier un code' };
+  var DIALOGS = ['dlg-staff-remove', 'dlg-reset', 'dlg-off'];
+  var root = document.documentElement;
+  function syncTheme() {
+    var t = root.getAttribute('data-theme');
+    var dark = t ? t === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+    root.setAttribute('data-bs-theme', dark ? 'dark' : 'light');
+  }
+  syncTheme();
+  try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncTheme); } catch (e) {}
+  new MutationObserver(syncTheme).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+
+  function pick(key, v) { var l = LISTS[key]; var i = l.indexOf(v); return i >= 0 ? l[i] : l[0]; }
+  function press(el, v) { el.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', x.dataset.v === v ? 'true' : 'false'); }); }
+  function steps() { return state.why === 'role' ? ['key', 'password', 'install', 'add', 'code'] : ['key', 'install', 'add', 'code']; }
+  function flow() { return ['intro'].concat(steps(), ['done']); }
+  function set(key, v) {
+    state[key] = pick(key, v);
+    if (key === 'why' && state.why === 'self' && state.gate === 'password') state.gate = 'install';
+    if (key === 'gate' && state.why === 'self' && state.gate === 'password') state.gate = 'install';
+    render();
+  }
+  function goto(spec) {
+    var p = String(spec || '').split(':');
+    if (p[2]) state.why = pick('why', p[2]);
+    var scr = pick('screen', p[0]);
+    if (p[1]) { var k = scr === 'gate' ? 'gate' : scr; if (LISTS[k]) state[k] = pick(k, p[1]); }
+    state.screen = scr;
+    render();
+  }
+  document.getElementById('seg-screen').addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) set('screen', String(b.dataset.v || '')); });
+  document.querySelectorAll('[data-state]').forEach(function (el) {
+    el.addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) set(el.getAttribute('data-state'), String(b.dataset.v || '')); });
+  });
+  document.getElementById('seg-width').addEventListener('click', function (e) { var b = e.target.closest('button'); if (!b) return; state.width = b.dataset.v === 'phone' ? 'phone' : 'desk'; render(); });
+  document.getElementById('seg-notes').addEventListener('click', function (e) { var b = e.target.closest('button'); if (!b) return; state.notes = b.dataset.v === 'off' ? 'off' : 'on'; render(); });
+  document.querySelectorAll('[data-goto]').forEach(function (b) { b.addEventListener('click', function (e) { e.preventDefault(); goto(b.dataset.goto); }); });
+  document.querySelectorAll('[data-ls-tab]').forEach(function (b) { b.addEventListener('click', function () { set('login', b.dataset.lsTab === 'link' ? 'link' : 'password'); }); });
+  document.querySelector('[data-ls-submit]').addEventListener('click', function () { set('login', state.login === 'password' ? 'code' : 'code'); });
+  document.querySelectorAll('[data-gs-next]').forEach(function (b) { b.addEventListener('click', function () { var f = flow(); var i = f.indexOf(state.gate); set('gate', f[Math.min(i + 1, f.length - 1)]); }); });
+  document.querySelectorAll('[data-gs-prev]').forEach(function (b) { b.addEventListener('click', function () { var f = flow(); var i = f.indexOf(state.gate); set('gate', f[Math.max(i - 1, 0)]); }); });
+  document.querySelectorAll('[data-ks-go]').forEach(function (b) { b.addEventListener('click', function () { set('passkey', String(b.dataset.ksGo || '')); }); });
+
+  function closeAll() { DIALOGS.forEach(function (id) { document.getElementById(id).hidden = true; }); }
+  document.querySelectorAll('[data-open]').forEach(function (b) {
+    b.addEventListener('click', function (e) {
+      e.preventDefault();
+      if (b.type === 'checkbox') b.checked = true;
+      var i = DIALOGS.indexOf(b.dataset.open); closeAll(); document.getElementById(DIALOGS[i >= 0 ? i : 0]).hidden = false;
+    });
+  });
+  document.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', closeAll); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeAll(); });
+
+  function has(el, attr, v) { return String(el.getAttribute(attr) || '').split(' ').indexOf(v) >= 0; }
+  function render() {
+    closeAll();
+    press(document.getElementById('seg-screen'), state.screen);
+    document.querySelectorAll('[data-state]').forEach(function (el) { press(el, state[el.getAttribute('data-state')]); });
+    press(document.getElementById('seg-width'), state.width);
+    press(document.getElementById('seg-notes'), state.notes);
+    document.querySelectorAll('[data-needs-pw]').forEach(function (b) { b.hidden = state.why !== 'role'; });
+    document.querySelectorAll('[data-screen]').forEach(function (s) { s.hidden = s.dataset.screen !== state.screen; });
+    document.querySelectorAll('[data-for]').forEach(function (r) { r.hidden = r.dataset.for !== state.screen; });
+    document.querySelectorAll('[data-as]').forEach(function (el) { el.hidden = !has(el, 'data-as', state.account); });
+    document.querySelectorAll('[data-ls]').forEach(function (el) { el.hidden = !has(el, 'data-ls', state.login); });
+    document.querySelectorAll('[data-ls-tab]').forEach(function (b) {
+      var on = (b.dataset.lsTab === 'link') === (state.login === 'link');
+      b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    document.getElementById('l-code').classList.toggle('is-invalid', state.login === 'wrong');
+    document.querySelectorAll('[data-gs]').forEach(function (el) { el.hidden = el.getAttribute('data-gs') !== state.gate; });
+    document.querySelectorAll('[data-why]').forEach(function (el) { el.hidden = el.getAttribute('data-why') !== state.why; });
+    document.querySelectorAll('[data-ks]').forEach(function (el) { el.hidden = el.getAttribute('data-ks') !== state.passkey; });
+    document.querySelectorAll('[data-on]').forEach(function (el) { el.hidden = el.getAttribute('data-on') !== state.width; });
+    var st = steps();
+    document.querySelectorAll('[data-steps-list]').forEach(function (ol) {
+      ol.textContent = '';
+      st.forEach(function (s) { var li = document.createElement('li'); li.textContent = STEP_LABELS[s]; ol.appendChild(li); });
+    });
+    var idx = st.indexOf(state.gate);
+    document.querySelectorAll('[data-gs="' + state.gate + '"] [data-num]').forEach(function (n) { n.textContent = String(idx + 1); });
+    document.querySelectorAll('[data-gs="' + state.gate + '"] [data-dots]').forEach(function (d) {
+      d.textContent = '';
+      d.setAttribute('aria-label', 'Étape ' + (idx + 1) + ' sur ' + st.length);
+      st.forEach(function (s, i) { var sp = document.createElement('span'); if (i <= idx) sp.className = 'on'; d.appendChild(sp); });
+    });
+    document.getElementById('frame').classList.toggle('phone', state.width === 'phone');
+    document.querySelectorAll('[data-note]').forEach(function (n) { n.hidden = state.notes !== 'on'; });
+    document.getElementById('frame').classList.toggle('mk-marks', state.notes === 'on');
+  }
+  render();
+})();
+</script>
+
+</body>
+</html>
