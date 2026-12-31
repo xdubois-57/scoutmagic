@@ -208,9 +208,9 @@ class AccountController extends AbstractController
      */
     private function renderPage(string $template, int $userId, array $context): Response
     {
-        return $this->render($template, $context + [
-            'account_has_signature' => $this->personalSignatures?->has($userId) ?? false,
-        ]);
+        $shared = ['account_has_signature' => $this->personalSignatures?->has($userId) ?? false];
+
+        return $this->render($template, $context + $shared);
     }
 
     /**

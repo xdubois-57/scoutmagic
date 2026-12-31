@@ -21,13 +21,13 @@
 // names.
 (function () {
     /** @type {Record<string, string>} */
-    var MOVED = {
+    const MOVED = {
         'account-passkeys': '/account/security#account-passkeys',
         'account-notifications': '/account/notifications#account-notifications',
     };
 
-    var fragment = window.location.hash.slice(1);
-    if (!Object.prototype.hasOwnProperty.call(MOVED, fragment)) {
+    const fragment = window.location.hash.slice(1);
+    if (!Object.hasOwn(MOVED, fragment)) {
         return;
     }
 
