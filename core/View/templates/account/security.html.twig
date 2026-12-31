@@ -31,7 +31,7 @@
             {% endif %}
             {% if strong_auth.requiredBy %}
                 <div class="form-check form-switch mb-1">
-                    <input class="form-check-input" type="checkbox" role="switch" id="strong-auth-switch" checked disabled aria-describedby="strong-auth-why">
+                    <input class="form-check-input" type="checkbox" role="switch" aria-checked="true" id="strong-auth-switch" checked disabled aria-describedby="strong-auth-why">
                     <label class="form-check-label" for="strong-auth-switch">Connexion renforcée</label>
                 </div>
                 <p class="small text-body-secondary mb-0" id="strong-auth-why"><i class="bi bi-lock me-1" aria-hidden="true"></i>{{ strong_auth_reason }}</p>
@@ -42,7 +42,7 @@
                       data-confirm-label="Désactiver">
                     {{ csrf_field()|raw }}
                     <div class="form-check form-switch mb-0 d-inline-block me-2">
-                        <input class="form-check-input" type="checkbox" role="switch" id="strong-auth-switch" checked>
+                        <input class="form-check-input" type="checkbox" role="switch" aria-checked="true" id="strong-auth-switch" checked>
                         <label class="form-check-label" for="strong-auth-switch">Connexion renforcée</label>
                     </div>
                     <button type="submit" class="btn btn-sm btn-outline-danger" data-strong-auth-fallback>Désactiver</button>
@@ -51,7 +51,7 @@
                 <form method="post" action="/account/strong-auth/enable" data-strong-auth-switch>
                     {{ csrf_field()|raw }}
                     <div class="form-check form-switch mb-0 d-inline-block me-2">
-                        <input class="form-check-input" type="checkbox" role="switch" id="strong-auth-switch">
+                        <input class="form-check-input" type="checkbox" role="switch" aria-checked="false" id="strong-auth-switch">
                         <label class="form-check-label" for="strong-auth-switch">Connexion renforcée</label>
                     </div>
                     <button type="submit" class="btn btn-sm btn-outline-primary" data-strong-auth-fallback>Activer</button>
@@ -59,7 +59,7 @@
             {% else %}
                 <form method="get" action="/account/strong-auth" data-strong-auth-switch>
                     <div class="form-check form-switch mb-0 d-inline-block me-2">
-                        <input class="form-check-input" type="checkbox" role="switch" id="strong-auth-switch">
+                        <input class="form-check-input" type="checkbox" role="switch" aria-checked="false" id="strong-auth-switch">
                         <label class="form-check-label" for="strong-auth-switch">Connexion renforcée</label>
                     </div>
                     <button type="submit" class="btn btn-sm btn-outline-primary" data-strong-auth-fallback>Activer</button>

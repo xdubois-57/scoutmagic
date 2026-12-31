@@ -43,7 +43,7 @@
     count();
 
     const passkeys = window.ScoutMagicPasskeys;
-    if (!keyStep || !passkeys || !passkeys.isSupported()) {
+    if (!keyStep || !passkeys?.isSupported()) {
         return;
     }
 

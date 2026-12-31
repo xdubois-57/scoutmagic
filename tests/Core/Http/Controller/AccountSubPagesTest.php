@@ -308,7 +308,9 @@ final class AccountSubPagesTest extends TestCase
         $card = self::strongAuthCard($this->page('/account/security'));
 
         $this->assertStringContainsString('method="get" action="/account/strong-auth"', $card);
-        $this->assertStringNotContainsString('checked', $card);
+        // Off: no `checked` attribute, and the switch says so (Web:S6807).
+        $this->assertDoesNotMatchRegularExpression('#\schecked[\s>]#', $card);
+        $this->assertStringContainsString('aria-checked="false"', $card);
     }
 
     /** Off, both pieces there: the switch turns it on in one POST. */
@@ -332,7 +334,8 @@ final class AccountSubPagesTest extends TestCase
 
         $this->assertStringContainsString('action="/account/strong-auth/disable"', $card);
         $this->assertStringContainsString('data-confirm-title="Désactiver la connexion renforcée ?"', $card);
-        $this->assertStringContainsString('checked', $card);
+        $this->assertMatchesRegularExpression('#\schecked[\s>]#', $card);
+        $this->assertStringContainsString('aria-checked="true"', $card);
         $this->assertStringNotContainsString('action="/account/authenticator-app/delete"', $html);
         $this->assertStringContainsString('Nécessaire à la connexion renforcée', $html);
     }
