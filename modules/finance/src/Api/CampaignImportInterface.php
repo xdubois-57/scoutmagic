@@ -20,6 +20,12 @@ namespace Modules\Finance\Api;
  */
 interface CampaignImportInterface extends ImportTargetsInterface
 {
+    /** The most one line may ask, a workbook's or a migration's. */
+    public const MAX_AMOUNT_CENTS = 500000;
+
+    /** The longest name of a campaign, in characters. */
+    public const MAX_LABEL_LENGTH = 150;
+
     /**
      * Whether a receivable of $accountId can carry this communication, and
      * the movements that would pay for it. Writes and reserves nothing.

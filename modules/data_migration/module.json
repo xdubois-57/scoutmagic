@@ -2,7 +2,7 @@
   "id": "data_migration",
   "name": "Migration de données",
   "description": "Reprend une fois, depuis l'ancien site de l'unité, des données préparées en fichiers ZIP : chaque import se vérifie avant d'écrire et se relance sans doublon.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "category": "technique",
   "enabled_by_default": false,
   "routes": [

@@ -62,7 +62,7 @@ final class CampaignImportWriter extends ImportTargets implements CampaignImport
     public function createCampaign(ImportedCampaign $campaign): int
     {
         $label = trim($campaign->label);
-        if ($label === '' || mb_strlen($label) > CampaignService::MAX_LABEL_LENGTH) {
+        if ($label === '' || mb_strlen($label) > self::MAX_LABEL_LENGTH) {
             throw new FinanceException('Le nom de la campagne est vide ou trop long.');
         }
         if ($this->accounts->findById($campaign->accountId) === null) {
@@ -101,7 +101,7 @@ final class CampaignImportWriter extends ImportTargets implements CampaignImport
         if ($campaign === null) {
             throw new FinanceException("Cette campagne n'existe pas.");
         }
-        if ($row->amountCents <= 0 || $row->amountCents > CampaignImportService::MAX_AMOUNT_CENTS) {
+        if ($row->amountCents <= 0 || $row->amountCents > self::MAX_AMOUNT_CENTS) {
             throw new FinanceException('Le montant de cette ligne est nul, négatif ou au-delà du plafond.');
         }
         if (!DateInput::isIso($row->reconcileFrom)) {

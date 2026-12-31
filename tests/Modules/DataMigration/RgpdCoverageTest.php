@@ -74,6 +74,18 @@ final class RgpdCoverageTest extends TestCase
         );
     }
 
+    /** What a payment campaign brings about a family (issue #2273). */
+    public function testThePrivacyDocumentDescribesTheImportedPaymentCampaigns(): void
+    {
+        $page = self::read('modules/data_migration/PRIVACY.md');
+
+        $this->assertStringContainsString('**Campagnes de paiement** : l\'import du même nom', $page);
+        foreach (['**identifiant Desk**', '**montant**', '**note du trésorier**', '**champs de publipostage**'] as $data) {
+            $this->assertStringContainsString($data, $page);
+        }
+        $this->assertStringContainsString('ces deux derniers **chiffrés**', $page);
+    }
+
     public function testThePromisedDurationIsTheOneThePurgeApplies(): void
     {
         $this->assertSame(24 * 3600, RunService::FILE_RETENTION_SECONDS);

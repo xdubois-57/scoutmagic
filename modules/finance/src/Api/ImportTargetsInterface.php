@@ -19,6 +19,9 @@ namespace Modules\Finance\Api;
  */
 interface ImportTargetsInterface
 {
+    /** The longest name of a category, in characters. */
+    public const MAX_CATEGORY_NAME = 100;
+
     /**
      * The ids of every account carrying this IBAN, whatever its status — an
      * archived account keeps the movements it had. Empty when none does.
