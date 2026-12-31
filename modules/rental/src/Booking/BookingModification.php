@@ -53,7 +53,13 @@ final class BookingModification
         /** The account when no member created it: a superadmin's (#1418). */
         public readonly ?int $createdByAccountId = null,
         /** The account when no member closed it: a superadmin's (#1418). */
-        public readonly ?int $closedByAccountId = null
+        public readonly ?int $closedByAccountId = null,
+        /**
+         * The deposit's new deadline its replacement contract stated, when
+         * it raised the deposit beyond what came in (#2216) — applied at
+         * the countersignature. Null leaves the booking's deadline as is.
+         */
+        public readonly ?string $depositDueDate = null
     ) {
     }
 

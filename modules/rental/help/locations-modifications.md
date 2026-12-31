@@ -34,27 +34,24 @@ générez-en un qui correspond à la réservation avant de l'envoyer.
 « Créer une modification » prépare un **projet** : les nouvelles
 valeurs, et le prix qui en découle.
 
-Le projet bloque aussi ses nouvelles dates, en plus des anciennes ; si
-elles sont déjà occupées par une autre réservation, l'enregistrement est
-refusé.
+Le projet bloque aussi ses nouvelles dates, en plus des anciennes ;
+déjà occupées par une autre réservation, il est refusé.
 
 Le projet suit quatre étapes, visibles en haut de sa page :
 
 1. « Préparer les nouvelles conditions » — vous ajustez et enregistrez
    autant de fois que nécessaire ;
-2. « Envoyer le contrat de remplacement » — un clic sur « Générer et
-   envoyer le contrat de remplacement », et le locataire le reçoit par
-   e-mail et le retrouve sur sa page de suivi ;
+2. « Envoyer le contrat de remplacement » — le locataire le reçoit par
+   e-mail et sur sa page de suivi ;
 3. « Recevoir la copie signée » — il dépose sa copie, ou vous la déposez
    vous-même dans « Documents » si elle arrive autrement ;
-4. « Contresigner : la modification s'applique » — « Vérifier et
-   contresigner » mène à « Documents », où « Contresigner » donne à la
-   réservation les nouvelles valeurs ; l'ancien contrat et ses copies sont
-   marqués « Remplacé le », la créance passe au nouveau montant, avec la
-   même communication, et le statut de confirmation ne change pas.
+4. « Contresigner : la modification s'applique » — dans « Documents »,
+   « Contresigner » donne à la réservation les nouvelles valeurs ;
+   l'ancien contrat et ses copies sont marqués « Remplacé le », la
+   créance passe au nouveau montant, même communication, et le statut
+   ne change pas.
 
-Une copie refusée laisse le projet en cours. Il n'y a qu'un projet à
-la fois par réservation.
+Une copie refusée laisse le projet en cours. Un seul projet à la fois.
 
 ## Le prix
 
@@ -63,6 +60,11 @@ les unités et les participants. Pour un geste commercial, remplissez la
 ligne « Remise — libellé » et son « Montant déduit (€) », sans signe ; elle s'affiche telle
 quelle au locataire. Un prix devenu inférieur à ce qui est déjà payé
 laisse un trop-perçu à rembourser.
+
+Un acompte relevé au-delà de ce qui est reçu a une nouvelle échéance :
+le délai de l'acompte depuis l'envoi du contrat de remplacement, jamais
+après le solde, ni après l'arrivée si le solde est échu. Le contrat
+l'annonce ; elle s'applique à la contresignature.
 
 ## Annuler un projet
 
@@ -73,9 +75,8 @@ ses documents restent visibles, marqués « Modification annulée le ».
 Un projet se ferme aussi tout seul quand la réservation est clôturée,
 annulée, refusée ou expire.
 
-L'historique, en bas de la page « Modifications », garde chaque
-changement avec son statut et son auteur ; « Consulter » ouvre le
-détail, même pour un projet annulé.
+L'historique, en bas de la page, garde chaque changement avec son
+statut et son auteur ; « Consulter » en ouvre le détail.
 
 > Dès qu'un contrat est parti, la réservation ne change plus que par la
 > contresignature d'un contrat de remplacement.

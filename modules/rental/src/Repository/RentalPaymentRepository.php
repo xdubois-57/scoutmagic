@@ -212,6 +212,16 @@ class RentalPaymentRepository
         return $stmt->rowCount() > 0;
     }
 
+    /**
+     * The deposit's deadline a countersigned replacement contract stated
+     * (#2216): it replaces the one the first send set.
+     */
+    public function setDepositDueDate(int $bookingId, string $dueDate): void
+    {
+        $this->pdo->prepare('UPDATE rental_bookings SET deposit_due_date = ?, updated_at = ? WHERE id = ?')
+            ->execute([$dueDate, (new \DateTimeImmutable())->format('Y-m-d H:i:s'), $bookingId]);
+    }
+
     // ── The security deposit's manual half ──────────────────────────────
 
     public function setSecurityDepositStatus(int $bookingId, SecurityDepositStatus $status): void
@@ -441,6 +451,51 @@ class RentalPaymentRepository
                 ? $this->encryption->decrypt((string) $row['security_deposit_note_encrypted'], self::CTX_NOTE)
                 : null,
         ];
+    }
+
+    /**
+     * The debt written off when the booking was closed with « Clôturer avec
+     * un solde non recouvré » (#980): what that closing settlement kept —
+     * what had come in — and the amount it gave up. Null unless the latest
+     * validated settlement is that closure.
+     *
+     * @return array{kept_cents: int, unrecovered_cents: int}|null
+     */
+    public function abandonedDebt(int $bookingId): ?array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT total_cents, unrecovered_cents FROM rental_settlements
+             WHERE booking_id = ? AND is_validated = 1 AND validated_at IS NOT NULL
+             ORDER BY version DESC LIMIT 1'
+        );
+        $stmt->execute([$bookingId]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if ($row === false || $row['unrecovered_cents'] === null || (int) $row['unrecovered_cents'] <= 0) {
+            return null;
+        }
+
+        return ['kept_cents' => (int) $row['total_cents'], 'unrecovered_cents' => (int) $row['unrecovered_cents']];
+    }
+
+    /**
+     * The bookings closed with a debt written off and followed in Finance —
+     * what the daily pass walks to bring a debt paid late into the
+     * receivable (RentalPaymentService::collectAbandonedDebtsPaidLate()).
+     *
+     * @return list<int>
+     */
+    public function bookingsWithAbandonedDebt(): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT DISTINCT b.id FROM rental_bookings b
+             JOIN rental_settlements s ON s.booking_id = b.id
+             WHERE b.status = 'closed' AND b.rental_receivable_id IS NOT NULL
+               AND s.is_validated = 1 AND s.unrecovered_cents > 0
+             ORDER BY b.id"
+        );
+        $stmt->execute();
+
+        return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
     }
 
     /**

@@ -106,20 +106,27 @@ class RentalModificationRepository implements OccupancyProvider
     }
 
     /**
-     * The replacement contract went out: the terms are frozen from here.
+     * The replacement contract went out: the terms are frozen from here,
+     * with the deposit's deadline it states when it moves one (#2216).
      * Returns whether this call is the one that sent it.
      */
-    public function markSent(int $id, int $contractDocumentId, ?int $actorMemberId, \DateTimeImmutable $now): bool
-    {
+    public function markSent(
+        int $id,
+        int $contractDocumentId,
+        ?int $actorMemberId,
+        \DateTimeImmutable $now,
+        ?string $depositDueDate = null
+    ): bool {
         $stmt = $this->pdo->prepare(
             "UPDATE rental_booking_modifications
-             SET status = 'sent', contract_document_id = ?, sent_at = ?, sent_by_member_id = ?,
-                 sent_by_account_id = ?, updated_at = ?
+             SET status = 'sent', contract_document_id = ?, deposit_due_date = ?, sent_at = ?,
+                 sent_by_member_id = ?, sent_by_account_id = ?, updated_at = ?
              WHERE id = ? AND status = 'draft'"
         );
         $at = $now->format('Y-m-d H:i:s');
         $stmt->execute([
             $contractDocumentId,
+            $depositDueDate,
             $at,
             $actorMemberId,
             $this->actingAccount->besideMember($actorMemberId),
@@ -397,7 +404,10 @@ class RentalModificationRepository implements OccupancyProvider
             closedAt: DateInput::fromStorage($row['closed_at'] !== null ? (string) $row['closed_at'] : null),
             closedByMemberId: $row['closed_by_member_id'] !== null ? (int) $row['closed_by_member_id'] : null,
             createdByAccountId: $row['created_by_account_id'] !== null ? (int) $row['created_by_account_id'] : null,
-            closedByAccountId: $row['closed_by_account_id'] !== null ? (int) $row['closed_by_account_id'] : null
+            closedByAccountId: $row['closed_by_account_id'] !== null ? (int) $row['closed_by_account_id'] : null,
+            depositDueDate: ($row['deposit_due_date'] ?? null) !== null
+                ? substr((string) $row['deposit_due_date'], 0, 10)
+                : null
         );
     }
 }

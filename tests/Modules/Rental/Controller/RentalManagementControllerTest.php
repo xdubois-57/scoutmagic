@@ -12233,6 +12233,27 @@ class RentalManagementControllerTest extends TestCase
         $this->assertSame([], $this->resends);
     }
 
+    public function testADebtWrittenOffAndPaidSinceIsShownAsPaidNotAsASurplus(): void
+    {
+        $this->loginAsManager();
+        $booking = $this->bookingWithABalanceDue();
+        $this->closeUnrecoveredPost($booking);
+        // 384,16 € of the 650,00 € given up come in afterwards (#2216).
+        $this->payOnReceivable($booking, 384.16);
+
+        $body = $this->financesPage($booking);
+
+        $this->assertStringContainsString('Dette abandonnée payée après la clôture :', $body);
+        $this->assertMatchesRegularExpression('/<strong>384,16\s€<\/strong>\s*sur 650,00\s€/u', $body);
+        $this->assertStringNotContainsString('à rembourser', $body);
+        $this->assertStringNotContainsString('data-finance-surplus', $body);
+
+        // Finance's own movement line follows once the daily pass raised
+        // the receivable by the debt paid.
+        $this->paymentService->collectAbandonedDebtsPaidLate();
+        $this->assertStringNotContainsString('Trop-perçu', $this->financesPage($booking));
+    }
+
     public function testTheUnrecoveredClosureRequiresAReason(): void
     {
         $this->loginAsManager();

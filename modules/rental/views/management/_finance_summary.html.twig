@@ -22,8 +22,10 @@
 #}
 {% set security = payment.security_deposit %}
 {% set overpaid = payment.overpaid_cents|default(0) %}
-{% set treasurer_only = treasurer_only_refund_cents|default(0) %}
-{% set unchecked = unchecked_refund_cents|default(0) %}
+{# Finance's own parts of a surplus, never more than what is owed back:
+   a debt written off and paid since is no surplus (#2216). #}
+{% set treasurer_only = min(treasurer_only_refund_cents|default(0), overpaid) %}
+{% set unchecked = min(unchecked_refund_cents|default(0), overpaid) %}
 {% set refundable = overpaid - treasurer_only %}
 <div class="card mb-3">
     <div class="card-body">
@@ -80,6 +82,14 @@
                         validé le {{ settlement.validatedAt|date_fr }} —
                         <strong>montant conservé {{ payment.total_cents|money_cents }}</strong>
                     </dd>
+                    {% if payment.abandoned_debt_paid_cents|default(0) > 0 %}
+                        <dt class="col-sm-5">Dette abandonnée</dt>
+                        <dd class="col-sm-7" data-abandoned-debt-paid>
+                            Dette abandonnée payée après la clôture :
+                            <strong>{{ payment.abandoned_debt_paid_cents|money_cents }}</strong>
+                            sur {{ payment.abandoned_debt_cents|money_cents }}
+                        </dd>
+                    {% endif %}
                 {% elseif booking.status.isAbandoned %}
                     <dt class="col-sm-5">Réservation</dt>
                     <dd class="col-sm-7">{{ booking.status.label }} — plus rien n'est attendu</dd>

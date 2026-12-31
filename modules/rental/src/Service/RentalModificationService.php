@@ -467,17 +467,29 @@ class RentalModificationService
             // The same receivable, the same communication (chantier §4):
             // never a new one for a replacement contract.
             $communication = $this->payments?->communicationForContract($current, $settings, $actorMemberId);
+            // A deposit raised beyond what came in falls due again from
+            // this send (#2216): the contract states the date, and it
+            // applies at the countersignature, with the new amount.
+            $depositDueDate = $this->payments?->replacementDepositDueDate($current, $settings, $terms, $now);
             $contract = $this->documents?->generate(
                 $terms,
                 $asset,
                 DocumentType::CONTRACT,
                 $settings,
                 $communication,
-                $actorMemberId
+                $actorMemberId,
+                depositDueDate: $depositDueDate
             ) ?? throw new RentalException('Les documents ne sont pas disponibles.');
             $this->documentRepository->setModification($contract->id, $modification->id);
 
-            if (!$this->modifications->markSent($modification->id, $contract->id, $actorMemberId, $now)) {
+            $sent = $this->modifications->markSent(
+                $modification->id,
+                $contract->id,
+                $actorMemberId,
+                $now,
+                $depositDueDate
+            );
+            if (!$sent) {
                 throw new RentalException('Ce contrat de remplacement a déjà été envoyé.');
             }
             $this->audit->record(
@@ -630,6 +642,10 @@ class RentalModificationService
 
         if ($modification->totalCents !== null) {
             $this->moveReceivable($booking, $asset, $modification->totalCents, true, $actorMemberId);
+        }
+        // The deposit's deadline the contract stated, with its new amount.
+        if ($modification->depositDueDate !== null) {
+            $this->payments?->applyDepositDueDate($booking, $modification->depositDueDate);
         }
     }
 

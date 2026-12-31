@@ -1715,6 +1715,12 @@ class RentalDocumentServiceTest extends TestCase
         $values = $this->serviceWithAccount('BE68539007547034', 'ASBL Les Amis du Local')
             ->valuesFor($booking, $this->asset(), $settings);
         $this->assertSame('au plus tard le 15/02/2027', $values['echeance_acompte']);
+
+        // A replacement contract that raises the deposit states its own
+        // deadline, not the first one (issue #2216).
+        $values = $this->serviceWithAccount('BE68539007547034', 'ASBL Les Amis du Local')
+            ->valuesFor($booking, $this->asset(), $settings, null, '2027-03-04');
+        $this->assertSame('au plus tard le 04/03/2027', $values['echeance_acompte']);
     }
 
     /** Without an account the contract says so, rather than print a blank. */
