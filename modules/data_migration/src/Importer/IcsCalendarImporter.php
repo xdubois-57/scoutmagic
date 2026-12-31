@@ -302,6 +302,8 @@ final class IcsCalendarImporter implements FormSourceImporter
         return [
             'Les événements sont copiés une fois dans le calendrier choisi : ce n\'est pas un abonnement.',
             'Aucune notification, aucun rappel pour les événements passés.',
+            'Le nom du calendrier choisi, entre crochets au début d\'un titre, est retiré : '
+                . 'les liens d\'agenda l\'ajoutent eux-mêmes.',
             'Relancé plus tard avec la même adresse, l\'import ne recrée pas ces événements, '
                 . 'sauf si le calendrier a été vidé entre-temps.',
         ];

@@ -183,6 +183,23 @@ final class CalendarImportWriterTest extends TestCase
         $this->assertSame([], $this->dispatched, 'An imported event was announced to the members.');
     }
 
+    /** #2264: the feeds write the calendar's name themselves, so a copied title does not keep it. */
+    public function testTheCalendarsNameIsTakenOffACopiedTitleAndNothingElse(): void
+    {
+        $store = fn(string $title): string => ((new CalendarEventRepository($this->pdo))->findById(
+            $this->writer->createImportedEvent(
+                self::ACCOUNT,
+                $this->supplementaryId,
+                new ImportedEvent($title, '2025-09-13')
+            )
+        ) ?? $this->fail('Not created.'))->title;
+
+        $this->assertSame('Réunion', $store('[Animateurs] Réunion'));
+        $this->assertSame('[Annulé] Réunion', $store('[Animateurs] [Annulé] Réunion'));
+        $this->assertSame('[Dauphins] Réunion', $store('[Dauphins] Réunion'));
+        $this->assertSame('[Animateurs]', $store('[Animateurs]'));
+    }
+
     public function testAnAllDayEventKeepsNoTime(): void
     {
         $id = $this->writer->createImportedEvent(

@@ -121,6 +121,10 @@ class CalendarPublicControllerTest extends TestCase
             new MonthGridBuilder(),
             $this->personalFeedService,
             new IcsBuilder(),
+            new \Modules\Calendar\Service\CalendarFeedLabelService(
+                $this->calendarService,
+                new \Modules\Calendar\Repository\CalendarFeedLabelRepository($this->pdo)
+            ),
             $scoutYearResolver,
             $journalService
         );
@@ -145,6 +149,10 @@ class CalendarPublicControllerTest extends TestCase
                 new MonthGridBuilder(),
                 $this->personalFeedService,
                 new IcsBuilder(),
+                new \Modules\Calendar\Service\CalendarFeedLabelService(
+                    $calendarService,
+                    new \Modules\Calendar\Repository\CalendarFeedLabelRepository($this->pdo)
+                ),
                 $scoutYearResolver,
                 $journalService
             );
@@ -857,6 +865,101 @@ class CalendarPublicControllerTest extends TestCase
         $this->assertSame(['first_fetched_at' => null, 'last_fetched_at' => null], $this->fetchesOf($accountId));
     }
 
+    // ---- the calendar's name in front of each title (#2264) ----
+
+    /** @return list<string> the SUMMARY lines, sorted */
+    private static function summaries(\Core\Http\Response $response): array
+    {
+        preg_match_all('/^SUMMARY:(.*)$/m', str_replace("\r", '', self::unfolded($response->getBody())), $matches);
+        sort($matches[1]);
+
+        return $matches[1];
+    }
+
+    /** The three feeds say the same thing of the same event, whatever the feed is called. */
+    public function testEveryFeedPrefixesATitleWithItsOwnCalendarsName(): void
+    {
+        [, $staffCalendar] = $this->sectionCalendarWithAnEvent('public');
+        $camps = $this->calendarService->addCalendar('Camps', 'public');
+        $this->eventRepository->create($camps->id, 'Grand camp', '2099-07-01', null, null, null, null, null, null);
+        [, $token] = $this->accountWithAPersonalLink();
+        $unit = $this->calendarService->getOrCreateUnitFeedToken();
+        $get = static fn(string $path): Request => new Request('GET', $path, [], [], [], []);
+
+        $this->assertSame(
+            ['[Camps] Grand camp', '[Staff] Réunion du staff'],
+            self::summaries($this->controller->unitFeed($get('/unit.ics'), ['token' => $unit]))
+        );
+        $this->assertSame(
+            ['[Camps] Grand camp'],
+            self::summaries($this->controller->calendarFeed($get('/camps.ics'), ['token' => (string) $camps->icsToken]))
+        );
+        $this->assertSame(
+            ['[Camps] Grand camp'],
+            self::summaries($this->controller->personalFeed($get('/personal.ics'), ['token' => $token]))
+        );
+        $this->assertSame(
+            'Réunion du staff',
+            $this->eventRepository->findByCalendarId($staffCalendar)[0]->title,
+            'nothing of it is stored'
+        );
+    }
+
+    /** A family with a child in each of two sections: one subscription, two names. */
+    public function testAFamilySeesWhichSectionEachMeetingIsFor(): void
+    {
+        $email = 'feed@test.be';
+        $yearId = (int) (new ScoutYearService($this->pdo))->getCurrentYear()['id'];
+        $this->pdo->exec("INSERT INTO age_branches (desk_code, label, sort_order) VALUES ('LOU', 'Louveteaux', 20)");
+        $branchId = (int) $this->pdo->lastInsertId();
+        $this->pdo->exec("INSERT OR IGNORE INTO functions (desk_code, label, role, confirmed) VALUES ('anime', 'Animé', 'identified', 1)");
+        $functionId = (int) $this->pdo->query("SELECT id FROM functions WHERE desk_code = 'anime'")->fetchColumn();
+        foreach (['LOU1' => 'Dauphins', 'LOU2' => 'Otaries'] as $code => $name) {
+            $this->pdo->prepare('INSERT INTO sections (desk_code, age_branch_id, name) VALUES (?, ?, ?)')
+                ->execute([$code, $branchId, $name]);
+            $sectionId = (int) $this->pdo->lastInsertId();
+            $this->pdo->prepare('INSERT INTO members (desk_id) VALUES (?)')->execute(['DESK_' . $code]);
+            $memberId = (int) $this->pdo->lastInsertId();
+            $this->pdo->prepare(
+                'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, '
+                    . 'email_blind_index) VALUES (?, ?, ?, ?, ?)'
+            )->execute([
+                $memberId,
+                $yearId,
+                $this->encryption->encrypt('Alex', 'member_years.first_name'),
+                $this->encryption->encrypt('Dupont', 'member_years.last_name'),
+                $this->encryption->blindIndex($email, 'email'),
+            ]);
+            $this->pdo->prepare(
+                'INSERT INTO member_functions (member_year_id, function_id, section_id) VALUES (?, ?, ?)'
+            )->execute([(int) $this->pdo->lastInsertId(), $functionId, $sectionId]);
+        }
+        $this->calendarService->ensureSectionCalendars();
+        foreach ($this->calendarRepository->findAll() as $calendar) {
+            $this->eventRepository->create($calendar->id, 'Réunion', '2099-01-01', null, null, null, null, null, null);
+        }
+        [, $token] = $this->accountWithAPersonalLink();
+        $feed = fn(): \Core\Http\Response => $this->controller->personalFeed(
+            new Request('GET', '/personal.ics', [], [], [], []),
+            ['token' => $token]
+        );
+
+        $before = $feed();
+        $this->assertSame(['[Dauphins] Réunion', '[Otaries] Réunion'], self::summaries($before));
+
+        $this->pdo->exec("UPDATE sections SET name = 'Dauphins bleus' WHERE desk_code = 'LOU1'");
+        $after = $feed();
+        $this->assertSame(['[Dauphins bleus] Réunion', '[Otaries] Réunion'], self::summaries($after));
+        $values = static function (string $property, \Core\Http\Response $response): array {
+            preg_match_all('/^' . $property . ':(.*?)\r$/m', $response->getBody(), $matches);
+
+            return $matches[1];
+        };
+        $this->assertSame($values('UID', $before), $values('UID', $after), 'the same events, updated in place');
+        $this->assertSame(['1', '1'], $values('SEQUENCE', $before));
+        $this->assertSame(['2', '2'], $values('SEQUENCE', $after));
+    }
+
     // ---- the name a calendar app shows for the subscription (#1344) ----
 
     private const LONG_UNIT_NAME = 'Unité Saint-Georges, Les Aigles de la Vallée — Compagnie du Haut-Pays et de la Rivière';
@@ -874,6 +977,10 @@ class CalendarPublicControllerTest extends TestCase
             new MonthGridBuilder(),
             $this->personalFeedService,
             new IcsBuilder(),
+            new \Modules\Calendar\Service\CalendarFeedLabelService(
+                $this->calendarService,
+                new \Modules\Calendar\Repository\CalendarFeedLabelRepository($this->pdo)
+            ),
             (new \ReflectionProperty(CalendarPublicController::class, 'scoutYearResolver'))->getValue($this->controller),
             (new \ReflectionProperty(CalendarPublicController::class, 'journalService'))->getValue($this->controller),
             null,
@@ -971,7 +1078,7 @@ class CalendarPublicControllerTest extends TestCase
 
         $this->assertSame(200, $named->getStatusCode());
         $this->assertSame('text/calendar; charset=utf-8', $named->getHeaders()['Content-Type']);
-        $this->assertStringContainsString('SUMMARY:Réunion', self::unfolded($named->getBody()));
+        $this->assertStringContainsString('SUMMARY:[Test] Réunion', self::unfolded($named->getBody()));
     }
 
     /** The composition root hands the controller the configured name — without it the feeds would all say « Unité scoute ». */

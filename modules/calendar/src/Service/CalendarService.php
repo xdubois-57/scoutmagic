@@ -962,6 +962,86 @@ class CalendarService implements
         return $labels;
     }
 
+    /**
+     * What the ICS feeds call each calendar in front of its events' titles
+     * (#2264): the section's configured name, a supplementary calendar's own.
+     *
+     * Not labelsByCalendarId(), which reads the sections a page may show: the
+     * « Unité complète » feed carries a hidden or inactive section's events
+     * too, and they would all be « Section ». A section nobody named is
+     * called by its branch — never its Desk code, which means nothing to a
+     * family.
+     *
+     * @return array<int, string> calendarId => label, never empty
+     */
+    public function feedLabelsByCalendarId(): array
+    {
+        $calendars = $this->calendarRepository->findAll();
+        $sections = $this->sectionsBehind($calendars);
+
+        $labels = [];
+        foreach ($calendars as $calendar) {
+            $section = $calendar->sectionId !== null ? ($sections[$calendar->sectionId] ?? null) : null;
+            $candidates = $calendar->sectionId !== null
+                ? [$section['name'] ?? '', $section['branch_name'] ?? '', 'Section']
+                : [$calendar->name ?? '', 'Calendrier'];
+            foreach ($candidates as $candidate) {
+                // One line, one spacing: it goes in the middle of a title.
+                $label = trim((string) preg_replace('/\s+/u', ' ', $candidate));
+                if ($label !== '') {
+                    $labels[$calendar->id] = $label;
+                    break;
+                }
+            }
+        }
+
+        ksort($labels);
+
+        return $labels;
+    }
+
+    /**
+     * The names that are certainly each calendar's own — for recognising one
+     * in a title copied from elsewhere (ImportedTitleNormalizer), so no
+     * fallback here: a branch may have several sections.
+     *
+     * @return array<int, list<string>>
+     */
+    public function ownNamesByCalendarId(): array
+    {
+        $calendars = $this->calendarRepository->findAll();
+        $sections = $this->sectionsBehind($calendars);
+
+        $names = [];
+        foreach ($calendars as $calendar) {
+            $section = $calendar->sectionId !== null ? ($sections[$calendar->sectionId] ?? null) : null;
+            $own = $calendar->sectionId !== null
+                ? [$section['name'] ?? '', $section['desk_code'] ?? '']
+                : [$calendar->name ?? ''];
+            $names[$calendar->id] = array_values(array_filter(
+                array_map('trim', $own),
+                static fn(string $name): bool => $name !== ''
+            ));
+        }
+
+        return $names;
+    }
+
+    /**
+     * @param Calendar[] $calendars
+     * @return array<int, array{name: ?string, desk_code: string, branch_name: string}> by section id, hidden
+     *         and inactive ones included
+     */
+    private function sectionsBehind(array $calendars): array
+    {
+        $ids = array_filter(
+            array_map(static fn(Calendar $calendar): ?int => $calendar->sectionId, $calendars),
+            static fn(?int $id): bool => $id !== null
+        );
+
+        return $this->sectionService->findByIds(array_values($ids));
+    }
+
     private function assertValidVisibility(string $visibility): void
     {
         $valid = [Calendar::VISIBILITY_PUBLIC, Calendar::VISIBILITY_CHIEF, Calendar::VISIBILITY_ADMIN];

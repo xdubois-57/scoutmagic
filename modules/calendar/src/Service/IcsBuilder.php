@@ -41,9 +41,17 @@ class IcsBuilder implements \Modules\Calendar\Api\IcsFeedBuilderInterface
      *   the fly (Api\VirtualEventProviderInterface). They render through the
      *   same code as stored ones — one generator behind both paths — and
      *   carry their own stable UID rather than a `cal-event-` one.
+     * @param FeedLabels|null $labels the calendar names to write in front of
+     *   the titles (#2264). Every feed of this module passes them; null is a
+     *   standalone document — buildVirtualCalendar() — whose titles stay as
+     *   their module wrote them.
      */
-    public function build(string $calendarName, array $events, array $virtualEvents = []): string
-    {
+    public function build(
+        string $calendarName,
+        array $events,
+        array $virtualEvents = [],
+        ?FeedLabels $labels = null
+    ): string {
         $lines = [
             'BEGIN:VCALENDAR',
             'VERSION:2.0',
@@ -56,11 +64,11 @@ class IcsBuilder implements \Modules\Calendar\Api\IcsFeedBuilderInterface
         array_push($lines, ...$this->buildTimezoneBlock());
 
         foreach ($events as $event) {
-            array_push($lines, ...$this->buildEventBlock($event));
+            array_push($lines, ...$this->buildEventBlock($event, $labels));
         }
 
         foreach ($virtualEvents as $virtualEvent) {
-            array_push($lines, ...$this->buildVirtualEventBlock($virtualEvent));
+            array_push($lines, ...$this->buildVirtualEventBlock($virtualEvent, $labels));
         }
 
         $lines[] = 'END:VCALENDAR';
@@ -107,7 +115,7 @@ class IcsBuilder implements \Modules\Calendar\Api\IcsFeedBuilderInterface
     /**
      * @return string[]
      */
-    private function buildEventBlock(CalendarEvent $event): array
+    private function buildEventBlock(CalendarEvent $event, ?FeedLabels $labels): array
     {
         $lines = ['BEGIN:VEVENT'];
         $lines[] = $this->property('UID', "cal-event-{$event->id}@scoutmagic");
@@ -146,7 +154,7 @@ class IcsBuilder implements \Modules\Calendar\Api\IcsFeedBuilderInterface
             }
         }
 
-        $lines[] = $this->property('SUMMARY', $this->escapeText($event->title));
+        $lines[] = $this->summaryLine($event->calendarId, $event->title, $labels);
 
         if ($event->location !== null && $event->location !== '') {
             $lines[] = $this->property('LOCATION', $this->escapeText($event->location));
@@ -156,18 +164,12 @@ class IcsBuilder implements \Modules\Calendar\Api\IcsFeedBuilderInterface
             $lines[] = $this->property('DESCRIPTION', $this->escapeText($event->description));
         }
 
-        $lines[] = $this->property('SEQUENCE', (string) $event->sequence);
         // updated_at is a naive DATETIME on the application clock
         // (Core\Config\AppClock) — read as such and then converted, rather
         // than relabelled as UTC, which would put LAST-MODIFIED an hour or
         // two ahead of the change it describes.
-        $lines[] = $this->property(
-            'LAST-MODIFIED',
-            $this->formatUtc(
-                $this->read($event->updatedAt, AppClock::zone())
-                    ->setTimezone(new \DateTimeZone('UTC'))
-            )
-        );
+        $changedAt = $this->read($event->updatedAt, AppClock::zone());
+        array_push($lines, ...$this->revisionLines($event->sequence, $changedAt, $labels));
 
         $lines[] = 'END:VEVENT';
 
@@ -185,7 +187,7 @@ class IcsBuilder implements \Modules\Calendar\Api\IcsFeedBuilderInterface
      *
      * @return string[]
      */
-    private function buildVirtualEventBlock(VirtualEvent $event): array
+    private function buildVirtualEventBlock(VirtualEvent $event, ?FeedLabels $labels): array
     {
         $lines = ['BEGIN:VEVENT'];
         $lines[] = $this->property('UID', $event->uid);
@@ -219,7 +221,7 @@ class IcsBuilder implements \Modules\Calendar\Api\IcsFeedBuilderInterface
             $lines[] = $this->property('DTEND', $end->format('Ymd\THis'), ['TZID' => self::TIMEZONE_ID]);
         }
 
-        $lines[] = $this->property('SUMMARY', $this->escapeText($event->title));
+        $lines[] = $this->summaryLine($event->calendarId, $event->title, $labels);
 
         if ($event->location !== null && $event->location !== '') {
             $lines[] = $this->property('LOCATION', $this->escapeText($event->location));
@@ -238,17 +240,34 @@ class IcsBuilder implements \Modules\Calendar\Api\IcsFeedBuilderInterface
         // stops a reader blocking a weekend for a booking that is refused
         // the following week.
         $lines[] = $this->property('STATUS', $event->icsStatus());
-        $lines[] = $this->property('SEQUENCE', (string) $event->sequence);
-        $lines[] = $this->property(
-            'LAST-MODIFIED',
-            $this->formatUtc(
-                ($event->updatedAt ?? new \DateTimeImmutable('now'))->setTimezone(new \DateTimeZone('UTC'))
-            )
-        );
+        $changedAt = $event->updatedAt ?? new \DateTimeImmutable('now');
+        array_push($lines, ...$this->revisionLines($event->sequence, $changedAt, $labels));
 
         $lines[] = 'END:VEVENT';
 
         return $lines;
+    }
+
+    /** The one place a feed's SUMMARY is composed, for both kinds of event. */
+    private function summaryLine(int $calendarId, string $title, ?FeedLabels $labels): string
+    {
+        return $this->property('SUMMARY', $this->escapeText($labels?->summary($calendarId, $title) ?? $title));
+    }
+
+    /**
+     * What makes an agenda take the event again: its own revision, raised by
+     * the calendar names' when the feed writes them (FeedLabels).
+     *
+     * @return list<string>
+     */
+    private function revisionLines(int $sequence, \DateTimeImmutable $changedAt, ?FeedLabels $labels): array
+    {
+        $changedAt = $labels?->lastModified($changedAt) ?? $changedAt;
+
+        return [
+            $this->property('SEQUENCE', (string) ($labels?->sequence($sequence) ?? $sequence)),
+            $this->property('LAST-MODIFIED', $this->formatUtc($changedAt->setTimezone(new \DateTimeZone('UTC')))),
+        ];
     }
 
     private function formatUtc(\DateTimeImmutable $dateTime): string

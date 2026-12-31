@@ -74,3 +74,6 @@ Les liens d'abonnement (pour recevoir les activités dans l'application
 d'agenda de votre téléphone) ne sont pas sur cette page : ils se
 trouvent sur le calendrier public, bloc « S'abonner au calendrier »,
 visible une fois connecté.
+
+Les agendas ajoutent eux-mêmes le nom du calendrier devant chaque titre
+(« [Dauphins] Réunion ») : inutile de l'écrire dans le titre.

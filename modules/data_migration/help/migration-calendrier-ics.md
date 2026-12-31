@@ -36,6 +36,11 @@ Le titre, les dates, les heures, le lieu et la description. Les heures
 sont converties à l'heure de Bruxelles ; un événement sans heure devient
 « toute la journée ».
 
+Si un titre commence par le nom du calendrier de destination entre
+crochets (« [Dauphins] Réunion »), ce nom est retiré : les agendas
+abonnés l'affichent d'eux-mêmes. Tout autre texte entre crochets, comme
+« [Annulé] » ou un ancien nom de section, reste dans le titre.
+
 Ne sont **pas** copiés : les événements récurrents et leurs occurrences
 modifiées (recréez-les dans ScoutMagic), les événements annulés, et les
 événements illisibles ou incomplets. L'aperçu et le bilan les comptent

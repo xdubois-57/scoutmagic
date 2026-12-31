@@ -125,3 +125,16 @@ CREATE TABLE IF NOT EXISTS calendar_unit_feed_token (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE INDEX idx_unit_token (token_blind_index)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Single row (id 1): the calendar names the last ICS feed wrote in front of
+-- its events' titles (#2264), as a JSON object of calendar id => name, and
+-- how many times one of them changed. The revision is added to every
+-- event's SEQUENCE and changed_at raises LAST-MODIFIED, so that renaming a
+-- section — which touches no event row — reaches the agendas already
+-- subscribed. Names of sections and calendars only, nothing personal.
+CREATE TABLE IF NOT EXISTS calendar_feed_labels (
+    id TINYINT UNSIGNED PRIMARY KEY,
+    labels MEDIUMTEXT NOT NULL,
+    revision INT UNSIGNED NOT NULL DEFAULT 1,
+    changed_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

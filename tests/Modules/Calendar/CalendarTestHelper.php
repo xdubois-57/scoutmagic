@@ -70,5 +70,12 @@ class CalendarTestHelper
             token_blind_index TEXT NOT NULL UNIQUE,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )');
+
+        $pdo->exec('CREATE TABLE calendar_feed_labels (
+            id INTEGER PRIMARY KEY,
+            labels TEXT NOT NULL,
+            revision INTEGER NOT NULL DEFAULT 1,
+            changed_at TEXT NOT NULL
+        )');
     }
 }

@@ -301,6 +301,42 @@ class CalendarEventRepository
     }
 
     /**
+     * Those of $ids whose title starts with a bracket (#2264).
+     *
+     * @param list<int> $ids
+     * @return list<CalendarEvent>
+     */
+    public function findWithBracketedTitle(array $ids): array
+    {
+        $events = [];
+        foreach (array_chunk($ids, 500) as $chunk) {
+            foreach ($this->findByIds($chunk) as $event) {
+                if (str_starts_with(ltrim($event->title), '[')) {
+                    $events[] = $event;
+                }
+            }
+        }
+
+        return $events;
+    }
+
+    /**
+     * Gives an event another title and nothing else, as a new revision for
+     * the feeds. Only over the revision that was read: false when somebody
+     * edited the event in between, and their title stays.
+     */
+    public function retitle(CalendarEvent $event, string $title): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE calendar_events SET title = ?, sequence = sequence + 1, updated_at = CURRENT_TIMESTAMP
+              WHERE id = ? AND sequence = ?'
+        );
+        $stmt->execute([$title, $event->id, $event->sequence]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    /**
      * The next event whose location still has to be looked up (#1894):
      * automatic, never tried, with a location, and not over yet — an
      * event already behind us is nobody's journey any more, and a site

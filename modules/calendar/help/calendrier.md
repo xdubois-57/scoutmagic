@@ -36,11 +36,13 @@ Une fois connecté, le bloc « S'abonner au calendrier » en bas de page
 donne votre **lien d'agenda personnel** : collez-le dans l'application
 d'agenda de votre téléphone ou de votre ordinateur (iPhone, Google
 Agenda, Outlook...) pour recevoir automatiquement les activités de vos
-sections. « Copier » met le lien dans le presse-papiers.
+sections.
 Juste en dessous, « Comment faire dans mon agenda ? » détaille
 l'opération pour chaque agenda courant : ajoutez le lien comme un
 **abonnement**, jamais comme un fichier à importer, sinon les
 changements n'arrivent plus.
+
+Chaque titre y commence par le nom de la section : « [Dauphins] Réunion ».
 
 Une location publiée dans plusieurs de vos calendriers n'y apparaît
 qu'une fois.

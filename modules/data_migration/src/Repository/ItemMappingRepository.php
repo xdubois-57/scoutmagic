@@ -84,6 +84,22 @@ class ItemMappingRepository
         }
     }
 
+    /**
+     * Every object of this site that objects of this kind became.
+     *
+     * @return list<string>
+     */
+    public function targetIds(string $format, string $kind, string $targetType): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT target_id FROM data_migration_items
+              WHERE format = ? AND source_kind = ? AND target_type = ? ORDER BY id'
+        );
+        $stmt->execute([$format, $kind, $targetType]);
+
+        return array_map('strval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
     public function countForRun(int $runId): int
     {
         $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM data_migration_items WHERE run_id = ?');

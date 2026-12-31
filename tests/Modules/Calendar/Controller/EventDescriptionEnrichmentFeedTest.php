@@ -136,6 +136,10 @@ final class EventDescriptionEnrichmentFeedTest extends TestCase
             new MonthGridBuilder(),
             $this->personalFeed,
             new IcsBuilder(),
+            new \Modules\Calendar\Service\CalendarFeedLabelService(
+                $this->calendars,
+                new \Modules\Calendar\Repository\CalendarFeedLabelRepository($this->pdo)
+            ),
             new ScoutYearResolver(
                 new ScoutYearService($this->pdo),
                 new SettingService(new SettingRepository($this->pdo)),
