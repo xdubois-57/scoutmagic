@@ -331,6 +331,77 @@
     // --- Password login ---
     var passwordBtn = document.getElementById('password-login-btn');
     if (passwordBtn) {
+        // The authenticator app's code (issue #2261): the server answers
+        // `code_required` only after a right password, with a token for this
+        // page alone; the field then appears in the same card and the button
+        // sends the code instead. Changing the address or the password goes
+        // back to the password step.
+        var codeSection = document.getElementById('password-code-section');
+        var codeInput = /** @type {HTMLInputElement|null} */ (document.getElementById('password-code-input'));
+        var codeError = document.getElementById('password-code-error');
+        var codeLost = document.getElementById('password-code-lost');
+        /** @type {string|null} */
+        var codeToken = null;
+
+        /** @param {string} token */
+        var showCodeStep = function (token) {
+            codeToken = token;
+            if (codeSection) codeSection.classList.remove('d-none');
+            if (codeLost) codeLost.classList.remove('d-none');
+            if (codeInput) {
+                codeInput.value = '';
+                codeInput.focus();
+            }
+        };
+        var hideCodeStep = function () {
+            codeToken = null;
+            if (codeSection) codeSection.classList.add('d-none');
+            if (codeLost) codeLost.classList.add('d-none');
+            if (codeError) codeError.classList.add('d-none');
+            if (codeInput) codeInput.value = '';
+        };
+
+        /**
+         * @param {HTMLElement} errorEl
+         * @param {HTMLElement} lockoutEl
+         */
+        var submitCode = async function (errorEl, lockoutEl) {
+            if (codeError) codeError.classList.add('d-none');
+            var code = codeInput ? codeInput.value.trim() : '';
+            if (!code) {
+                if (codeError) {
+                    codeError.textContent = 'Recopiez le code affiché par votre application.';
+                    codeError.classList.remove('d-none');
+                }
+                return;
+            }
+            try {
+                var res = await fetch('/login/password/code', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ code: code, code_token: codeToken, _csrf_token: getCsrf() })
+                });
+                var data = await res.json();
+                if (data.success) {
+                    window.location.href = afterLogin(data.redirect);
+                } else if (data.code_expired) {
+                    hideCodeStep();
+                    errorEl.textContent = data.error || 'Saisissez de nouveau votre mot de passe.';
+                    errorEl.classList.remove('d-none');
+                } else if (data.locked_seconds) {
+                    lockoutEl.textContent =
+                        'Trop de tentatives. Réessayez dans ' + Math.ceil(data.locked_seconds / 60) + ' minute(s).';
+                    lockoutEl.classList.remove('d-none');
+                } else if (codeError) {
+                    codeError.textContent = data.error || 'Ce code ne correspond pas.';
+                    codeError.classList.remove('d-none');
+                }
+            } catch (err) {
+                errorEl.textContent = 'Erreur réseau. Veuillez réessayer.';
+                errorEl.classList.remove('d-none');
+            }
+        };
+
         passwordBtn.addEventListener('click', async function() {
             var email = /** @type {HTMLInputElement} */ (document.getElementById('password-email')).value.trim();
             var password = /** @type {HTMLInputElement} */ (document.getElementById('password-input')).value;
@@ -340,6 +411,11 @@
             var lockoutEl = document.getElementById('password-lockout');
             errorEl.classList.add('d-none');
             lockoutEl.classList.add('d-none');
+
+            if (codeToken !== null) {
+                await submitCode(errorEl, lockoutEl);
+                return;
+            }
 
             if (!hasAcknowledgedPolicy('password')) {
                 return;
@@ -366,6 +442,8 @@
 
                 if (data.success) {
                     window.location.href = afterLogin(data.redirect);
+                } else if (data.code_required && typeof data.code_token === 'string' && codeSection) {
+                    showCodeStep(data.code_token);
                 } else if (data.locked_seconds) {
                     lockoutEl.textContent =
                         'Trop de tentatives. Réessayez dans ' + Math.ceil(data.locked_seconds / 60) + ' minute(s).';
@@ -383,6 +461,19 @@
         // Enter key in password field
         document.getElementById('password-input').addEventListener('keydown', function(e) {
             if (e.key === 'Enter') { e.preventDefault(); passwordBtn.click(); }
+        });
+        if (codeInput) {
+            codeInput.addEventListener('keydown', function(e) {
+                if (e.key === 'Enter') { e.preventDefault(); passwordBtn.click(); }
+            });
+        }
+        ['password-email', 'password-input'].forEach(function (id) {
+            var field = document.getElementById(id);
+            if (field) {
+                field.addEventListener('input', function () {
+                    if (codeToken !== null) hideCodeStep();
+                });
+            }
         });
     }
 

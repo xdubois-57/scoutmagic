@@ -112,6 +112,48 @@
         </div>
     </div>
 
+    {#
+      The authenticator app (issue #2261): its code is asked after the
+      password once it is configured. Nothing here shows its secret — the
+      page that adds one is /account/authenticator-app, answered no-store,
+      while this one is cached for offline reading. Absent when the service
+      is not wired.
+    #}
+    {% if authenticator_app_available|default(false) %}
+    <div class="card mb-3" id="account-authenticator-app">
+        <div class="card-body">
+            <h2 class="h5 mb-2">Application d'authentification</h2>
+            <p class="small text-body-secondary mb-3">Une application de votre téléphone affiche un code à 6 chiffres qui change toutes les 30 secondes. Une fois configurée, ce code vous est demandé après votre mot de passe.</p>
+            {% if authenticator_app %}
+                <div class="border rounded p-2 d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                    <div class="d-flex gap-2 align-items-center">
+                        <i class="bi bi-phone text-body-secondary fs-5" aria-hidden="true"></i>
+                        <div>
+                            <div class="small fw-semibold">Application configurée</div>
+                            <div class="text-body-secondary" style="font-size:0.75rem;">
+                                Ajoutée le {{ authenticator_app.addedAt|date_fr }}
+                                {%- if authenticator_app.lastUsedAt %} · dernière utilisation : {{ authenticator_app.lastUsedAt|date_fr }}{% endif %}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="d-flex gap-2">
+                        <a href="/account/authenticator-app" class="btn btn-sm btn-outline-secondary">Changer de téléphone</a>
+                        <form method="post" action="/account/authenticator-app/delete"
+                              data-confirm="Retirer l'application d'authentification ? Aucun code ne vous sera plus demandé après votre mot de passe.">
+                            {{ csrf_field()|raw }}
+                            <button type="submit" class="btn btn-sm btn-outline-danger" title="Retirer" aria-label="Retirer l'application d'authentification">
+                                <i class="bi bi-trash" aria-hidden="true"></i>
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            {% else %}
+                <a href="/account/authenticator-app" class="btn btn-sm btn-outline-primary"><i class="bi bi-plus-lg" aria-hidden="true"></i> Configurer</a>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+
     {# Passkey section #}
     {# The id is the target of the home page's « Configurer une clé
        numérique » shortcut (#1812). #}

@@ -832,6 +832,32 @@ CREATE TABLE webauthn_credentials (
     CONSTRAINT fk_wc_user FOREIGN KEY (user_account_id) REFERENCES user_accounts(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- account_totp_secrets: the authenticator app of an account (issue #2261,
+-- Core\Security\AuthenticatorAppService, SECURITY.md § 2). One per account,
+-- hence the primary key: « Changer de téléphone » replaces the row, in one
+-- statement, only once a code from the new app is right.
+--
+-- `secret_encrypted` is the 160-bit TOTP secret, encrypted with
+-- EncryptionService under the context `account_totp_secrets.secret`. Unlike
+-- a password it cannot be hashed — the server computes the codes from it —
+-- so it is the one way into this factor that a database copy must not give
+-- away. It is never shown again once saved, never journaled, never e-mailed.
+--
+-- `last_accepted_period` is the anti-replay: the 30-second period of the
+-- last code accepted. A code is accepted only for a later period, by one
+-- conditional UPDATE, so the same code cannot open two sessions.
+--
+-- No scout_year_id: the app belongs to the account, not to a season, like
+-- webauthn_credentials above.
+CREATE TABLE account_totp_secrets (
+    user_account_id INT UNSIGNED NOT NULL PRIMARY KEY,
+    secret_encrypted BLOB NOT NULL,
+    created_at DATETIME NOT NULL,
+    last_used_at DATETIME NULL,
+    last_accepted_period BIGINT UNSIGNED NULL,
+    CONSTRAINT fk_ats_account FOREIGN KEY (user_account_id) REFERENCES user_accounts(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- device_credentials: the dedicated credentials a CardDAV client
 -- authenticates with (ARCHITECTURE.md §8.116, SECURITY.md § 2).
 --

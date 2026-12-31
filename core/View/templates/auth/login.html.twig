@@ -155,6 +155,18 @@
                     <a href="#" id="forgot-password-link" class="small">Mot de passe oublié ?</a>
                 </div>
 
+                {# The authenticator app's code (issue #2261, decision D10), in
+                   this same card: auth.js shows it only once the server has
+                   answered that the password is right and a code is awaited,
+                   so a wrong password never reveals that the account has an
+                   app. #}
+                <div id="password-code-section" class="border-top pt-3 mb-3 d-none">
+                    <label class="form-label fw-semibold" for="password-code-input"><i class="bi bi-phone me-1" aria-hidden="true"></i>Code de votre application</label>
+                    <input class="form-control" id="password-code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-describedby="password-code-help">
+                    <div class="form-text" id="password-code-help">Ouvrez l'application d'authentification de votre téléphone et recopiez le code de « {{ site_name }} ».</div>
+                    <div id="password-code-error" class="text-danger small mt-1 d-none" role="alert"></div>
+                </div>
+
                 {# Mandatory acknowledgement of the privacy policy (chantier RGPD,
                        IT-06): its value is the version this page shows,
                        recorded when the session opens, and its link opens
@@ -170,6 +182,7 @@
                 <button type="button" class="btn btn-primary w-100" id="password-login-btn">Se connecter</button>
                 <div id="password-error" class="text-danger small mt-2 d-none" role="alert"></div>
                 <div id="password-lockout" class="text-warning small mt-2 d-none" role="alert"></div>
+                <p id="password-code-lost" class="small text-body-secondary mt-3 mb-0 d-none">Téléphone perdu ou changé ? Demandez à un membre du staff d'unité de retirer l'application de votre compte.</p>
 
                 {# Inline "forgot password" mini-form — module addendum. #}
                 <div id="forgot-password-form" class="d-none mt-3 pt-3 border-top">

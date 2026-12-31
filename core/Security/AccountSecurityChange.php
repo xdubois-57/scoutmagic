@@ -39,6 +39,11 @@ enum AccountSecurityChange: string
     case SuperAdminGranted = 'super_admin_granted';
     case SuperAdminRevoked = 'super_admin_revoked';
     case SuperAdminReactivated = 'super_admin_reactivated';
+    // Issue #2261: the authenticator app asked after the password.
+    case AuthenticatorAppAdded = 'authenticator_app_added';
+    case AuthenticatorAppReplaced = 'authenticator_app_replaced';
+    case AuthenticatorAppRemoved = 'authenticator_app_removed';
+    case AuthenticatorAppRemovedByStaff = 'authenticator_app_removed_by_staff';
 
     /**
      * The sentence the holder reads, in the e-mail and in the
@@ -70,6 +75,14 @@ enum AccountSecurityChange: string
             self::SuperAdminRevoked => 'Le droit superadmin a été retiré à un compte',
             self::SuperAdminReactivated => 'Un compte superadmin désactivé a été réactivé : il peut de nouveau '
                 . 'administrer le site',
+            self::AuthenticatorAppAdded => 'Une application d\'authentification a été ajoutée à votre compte : '
+                . 'son code sera demandé après votre mot de passe',
+            self::AuthenticatorAppReplaced => 'L\'application d\'authentification de votre compte a été remplacée '
+                . 'par une autre : l\'ancienne ne donne plus de code valable',
+            self::AuthenticatorAppRemoved => 'L\'application d\'authentification a été retirée de votre compte : '
+                . 'aucun code n\'est plus demandé après votre mot de passe',
+            self::AuthenticatorAppRemovedByStaff => 'L\'application d\'authentification de votre compte a été '
+                . 'retirée par le staff d\'unité : aucun code n\'est plus demandé après votre mot de passe',
         };
     }
 
@@ -99,6 +112,11 @@ enum AccountSecurityChange: string
             self::SuperAdminGranted => 'Le droit superadmin a été accordé à un compte',
             self::SuperAdminRevoked => 'Le droit superadmin a été retiré à un compte',
             self::SuperAdminReactivated => 'Un compte superadmin a été réactivé',
+            self::AuthenticatorAppAdded => 'Nouvelle application d\'authentification sur votre compte',
+            self::AuthenticatorAppReplaced => 'L\'application d\'authentification de votre compte a été remplacée',
+            self::AuthenticatorAppRemoved => 'L\'application d\'authentification a été retirée de votre compte',
+            self::AuthenticatorAppRemovedByStaff => 'Un responsable a retiré l\'application d\'authentification '
+                . 'de votre compte',
         };
     }
 
@@ -116,7 +134,11 @@ enum AccountSecurityChange: string
             self::SecondaryEmailAdded, self::SecondaryEmailConfirmed, self::SecondaryEmailReactivated,
             self::RequestEmailAdded, self::RequestEmailConfirmed => 'Adresse',
             self::SuperAdminGranted, self::SuperAdminRevoked, self::SuperAdminReactivated => 'Compte',
-            self::PasswordSet, self::PasswordChanged => null,
+            // Who acted (decision D16): the holder must be able to tell the
+            // staff member they asked from somebody they did not.
+            self::AuthenticatorAppRemovedByStaff => 'Retirée par',
+            self::PasswordSet, self::PasswordChanged, self::AuthenticatorAppAdded, self::AuthenticatorAppReplaced,
+            self::AuthenticatorAppRemoved => null,
         };
     }
 
@@ -204,6 +226,18 @@ enum AccountSecurityChange: string
                 'action' => 'passkey_deleted',
                 'description' => 'Clé d\'accès (passkey) retirée depuis « Mon compte »',
             ],
+            self::AuthenticatorAppAdded => [
+                'action' => 'authenticator_app_added',
+                'description' => 'Application d\'authentification ajoutée depuis « Mon compte »',
+            ],
+            self::AuthenticatorAppReplaced => [
+                'action' => 'authenticator_app_replaced',
+                'description' => 'Application d\'authentification remplacée depuis « Mon compte »',
+            ],
+            self::AuthenticatorAppRemoved => [
+                'action' => 'authenticator_app_removed',
+                'description' => 'Application d\'authentification retirée depuis « Mon compte »',
+            ],
             self::DeviceCredentialCreated,
             self::SecondaryEmailAdded,
             self::SecondaryEmailConfirmed,
@@ -213,7 +247,10 @@ enum AccountSecurityChange: string
             self::PushDeviceAdded,
             self::SuperAdminGranted,
             self::SuperAdminRevoked,
-            self::SuperAdminReactivated => null,
+            self::SuperAdminReactivated,
+            // Journaled by AuthenticatorAppService::removeByStaff(), with the
+            // actor as the author of the line.
+            self::AuthenticatorAppRemovedByStaff => null,
         };
     }
 }

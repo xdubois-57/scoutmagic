@@ -532,6 +532,16 @@ class DatabaseTestHelper
             FOREIGN KEY (user_account_id) REFERENCES user_accounts(id)
         )');
 
+        // Issue #2261: the authenticator app of an account (schema/core.sql).
+        $pdo->exec('CREATE TABLE account_totp_secrets (
+            user_account_id INTEGER PRIMARY KEY,
+            secret_encrypted BLOB NOT NULL,
+            created_at TEXT NOT NULL,
+            last_used_at TEXT,
+            last_accepted_period INTEGER,
+            FOREIGN KEY (user_account_id) REFERENCES user_accounts(id) ON DELETE CASCADE
+        )');
+
         $pdo->exec('CREATE TABLE device_credentials (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_account_id INTEGER NOT NULL,

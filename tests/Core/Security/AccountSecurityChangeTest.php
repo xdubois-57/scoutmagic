@@ -118,6 +118,10 @@ final class AccountSecurityChangeTest extends TestCase
                 'super_admin_granted',
                 'super_admin_revoked',
                 'super_admin_reactivated',
+                'authenticator_app_added',
+                'authenticator_app_replaced',
+                'authenticator_app_removed',
+                'authenticator_app_removed_by_staff',
             ],
             array_map(static fn(AccountSecurityChange $c): string => $c->value, AccountSecurityChange::cases())
         );
