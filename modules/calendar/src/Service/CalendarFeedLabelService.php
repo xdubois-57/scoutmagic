@@ -40,8 +40,6 @@ class CalendarFeedLabelService
     public function current(?\DateTimeImmutable $now = null): FeedLabels
     {
         $now ??= AppClock::now();
-        $labels = [];
-        $revision = 0;
 
         for ($attempt = 0; $attempt < self::ATTEMPTS; $attempt++) {
             $stored = $this->repository->find();
@@ -53,28 +51,39 @@ class CalendarFeedLabelService
                 continue;
             }
 
-            $revision = $stored['revision'];
             if ($this->isAnyRenamed($stored['labels'], $labels)) {
-                $this->repository->replace($revision, $labels, $now);
+                $this->repository->replace($stored['revision'], $labels, $now);
                 continue;
             }
 
             if ($stored['labels'] !== $labels) {
                 // A calendar that appeared or went is recorded without a new
                 // revision: no event already in an agenda changed its title.
-                $this->repository->replace($revision, $labels, null);
+                $this->repository->replace($stored['revision'], $labels, null);
             }
 
-            return new FeedLabels(
-                $labels,
-                $revision,
-                DateInput::requireFromStorage($stored['changed_at'], 'calendar feed labels', AppClock::zone())
-            );
+            return $this->feedLabels($labels, $stored);
         }
 
-        // Renamed again under every attempt: the revision these names would
-        // have taken, so the agendas read them as new.
-        return new FeedLabels($labels, $revision + 1, $now);
+        // Renamed again under every attempt: the names stored with their own
+        // revision. The next feed brings the newer ones, under a newer one.
+        $stored = $this->repository->find()
+            ?? throw new \RuntimeException('The calendar feed labels could not be stored.');
+
+        return $this->feedLabels($stored['labels'], $stored);
+    }
+
+    /**
+     * @param array<int, string> $labels
+     * @param array{labels: array<int, string>, revision: int, changed_at: string} $stored
+     */
+    private function feedLabels(array $labels, array $stored): FeedLabels
+    {
+        return new FeedLabels(
+            $labels,
+            $stored['revision'],
+            DateInput::requireFromStorage($stored['changed_at'], 'calendar feed labels', AppClock::zone())
+        );
     }
 
     /**

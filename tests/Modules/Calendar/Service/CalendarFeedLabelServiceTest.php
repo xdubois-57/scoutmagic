@@ -202,6 +202,43 @@ final class CalendarFeedLabelServiceTest extends TestCase
         $this->assertSame($first->revision + 1, $raced->revision, 'the renaming is counted once');
     }
 
+    /** Beaten at every attempt, a feed serves the stored names under their own revision. */
+    public function testAFeedBeatenAtEveryAttemptServesTheStoredNamesAndRevision(): void
+    {
+        $id = $this->sectionCalendar('LOU1', 'Dauphins');
+        $this->labels->current();
+        $renames = 0;
+        $rename = function () use (&$renames): void {
+            $renames++;
+            $this->pdo->prepare('UPDATE sections SET name = ?')->execute(["Dauphins {$renames}"]);
+            $this->labels->current();
+            // Renamed once more, so this feed always finds a name to store.
+            $this->pdo->prepare('UPDATE sections SET name = ?')->execute(["Dauphins {$renames} bis"]);
+        };
+        $rename();
+        $repository = new class ($this->pdo, $rename) extends CalendarFeedLabelRepository {
+            public function __construct(\PDO $pdo, private \Closure $rename)
+            {
+                parent::__construct($pdo);
+            }
+
+            public function replace(int $readRevision, array $labels, ?\DateTimeImmutable $changedAt): void
+            {
+                ($this->rename)();
+                parent::replace($readRevision, $labels, $changedAt);
+            }
+        };
+
+        $beaten = (new CalendarFeedLabelService($this->calendars, $repository))->current();
+
+        $stored = (new CalendarFeedLabelRepository($this->pdo))->find();
+        $this->assertNotNull($stored);
+        $this->assertGreaterThan(2, $renames, 'every attempt was beaten');
+        $this->assertSame($stored['revision'], $beaten->revision);
+        $this->assertSame("[{$stored['labels'][$id]}] Réunion", $beaten->summary($id, 'Réunion'));
+        $this->assertGreaterThan($beaten->revision, $this->labels->current()->revision);
+    }
+
     /** Two feeds that read the same revision count one renaming once. */
     public function testAReplacementOverAnOlderRevisionIsIgnored(): void
     {
