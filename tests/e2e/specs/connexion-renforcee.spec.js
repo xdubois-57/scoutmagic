@@ -83,6 +83,19 @@ function watchForErrors(page) {
 }
 
 /**
+ * Fail on what watchForErrors() collected (docs/developpement.md: every
+ * end-to-end check fails on a 5xx or an uncaught JavaScript error), named
+ * after the page it watched.
+ *
+ * @param {{ pageErrors: string[], serverErrors: string[] }} errors
+ * @param {string} where
+ */
+function expectNoErrors(errors, where) {
+    expect(errors.serverErrors, `the application returned a server error (${where})`).toEqual([]);
+    expect(errors.pageErrors, `uncaught JavaScript error in the browser (${where})`).toEqual([]);
+}
+
+/**
  * The passkey offer (D15) would stand between a sign-in and the page asked
  * for; this browser has already answered it, as admin-login.js does. The
  * assistant's own key step does not read this answer.
@@ -188,12 +201,14 @@ async function signInByMagicLink(page, browser, email) {
     const otherDevice = await browser.newContext();
     try {
         const otherPage = await otherDevice.newPage();
+        const otherErrors = watchForErrors(otherPage);
         await otherPage.goto(linkFromMail(mail, '/auth/verify'), { waitUntil: 'domcontentloaded' });
         await expect(otherPage.getByRole('heading', { name: 'Confirmer la connexion' })).toBeVisible();
         const code = (await page.locator('#match-code').innerText()).trim();
         await otherPage.getByLabel('Code de connexion').fill(code);
         await otherPage.getByRole('button', { name: 'Me connecter' }).click();
         await expect(otherPage.getByRole('heading', { name: 'Connexion confirmée' })).toBeVisible();
+        expectNoErrors(otherErrors, 'the device confirming the link');
     } finally {
         await otherDevice.close();
     }
@@ -321,12 +336,15 @@ async function requireForAnimateurs(browser, required) {
     const context = await browser.newContext();
     try {
         const page = await context.newPage();
+        const errors = watchForErrors(page);
         await autoConfirm(page);
         await loginAsAdmin(page);
         await page.goto('/admin/members/securite', { waitUntil: 'domcontentloaded' });
         await expect(page.getByRole('heading', { name: 'Connexion renforcée exigée' })).toBeVisible();
         const animateurs = page.getByRole('checkbox', { name: 'Animateurs' });
         if ((await animateurs.isChecked()) === required) {
+            expectNoErrors(errors, 'the unit staff\'s setting');
+
             return '';
         }
         await animateurs.setChecked(required);
@@ -334,6 +352,7 @@ async function requireForAnimateurs(browser, required) {
         const flash = page.getByRole('alert').filter({ hasText: 'Rôles enregistrés.' });
         await expect(flash).toBeVisible();
         await expect(animateurs).toBeChecked({ checked: required });
+        expectNoErrors(errors, 'the unit staff\'s setting');
 
         return (await flash.innerText()).replace(/\s+/g, ' ').replace(/ ?Fermer$/, '').trim();
     } finally {
@@ -427,6 +446,18 @@ async function guidedFromTheMagicLink(page, browser, chief, options) {
 
     return app;
 }
+
+// The scenarios untick « Animateurs » in a `finally` on the normal path. A
+// test that runs out of time is abandoned without waiting for that
+// `finally`, and the browser may already be closing; an afterEach hook has
+// its own time budget, so the setting is unticked once more there whenever
+// a test did not end as expected. The original failure stays the one
+// reported first.
+test.afterEach(async ({ browser }, testInfo) => {
+    if (testInfo.status !== testInfo.expectedStatus) {
+        await liftRequirement(browser);
+    }
+});
 
 test.describe('on a computer', () => {
     test('the connexion renforcée, from choosing it to the unit requiring it and the lost phone', async ({ page, browser }) => {
@@ -572,12 +603,14 @@ test.describe('on a computer', () => {
             const checkContext = await browser.newContext();
             try {
                 const adminPage = await checkContext.newPage();
+                const cardErrors = watchForErrors(adminPage);
                 await loginAsAdmin(adminPage);
                 await adminPage.goto(`/admin/members/${chief.member_year_id}`, { waitUntil: 'domcontentloaded' });
                 const row = adminPage.locator('#member-sign-in [data-sign-in-account]').filter({ hasText: chief.email });
                 await expect(row.getByText('Connexion normale')).toBeVisible();
                 // The app stays configured (D4, D9).
                 await expect(row.getByText('Ajoutée le ')).toBeVisible();
+                expectNoErrors(cardErrors, 'the member\'s page');
             } finally {
                 await checkContext.close();
             }
@@ -622,6 +655,7 @@ test.describe('on a computer', () => {
                     });
                 }
                 const page = await context.newPage();
+                const pageErrors = watchForErrors(page);
                 const { email, password } = { email: process.env.E2E_MEMBER_EMAIL ?? '', password: process.env.E2E_MEMBER_PASSWORD ?? '' };
                 expect(email && password, 'E2E_MEMBER_* must be set — run through `npm run e2e`').toBeTruthy();
                 await submitPassword(page, email, password);
@@ -637,6 +671,7 @@ test.describe('on a computer', () => {
                     .toBe(installed ? 'standalone' : undefined);
                 const session = cookies.find((cookie) => cookie.name === 'SM_SESSION');
                 expect(session, 'the session cookie').toBeTruthy();
+                expectNoErrors(pageErrors, installed ? 'the installed application' : 'a browser tab');
 
                 return ((session?.expires ?? 0) - Date.now() / 1000) / day;
             } finally {
