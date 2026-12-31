@@ -90,6 +90,10 @@ class LoginJournalTest extends TestCase
             session_write_close();
         }
         $_SESSION = [];
+        // This browser declined « Connectez-vous d'un geste » (#2261, D15):
+        // these tests are about the journal, so a sign-in goes straight on.
+        // AuthControllerPasskeyOfferTest covers the offer itself.
+        $_COOKIE[\Core\Security\PasskeyOfferCookie::NAME] = 'never';
         $this->startTestSession();
 
         $this->pdo = DatabaseTestHelper::createTestDatabase();
@@ -186,6 +190,7 @@ class LoginJournalTest extends TestCase
     {
         $_SESSION = [];
         $_POST = [];
+        unset($_COOKIE[\Core\Security\PasskeyOfferCookie::NAME]);
     }
 
     // ---------------------------------------------------------------

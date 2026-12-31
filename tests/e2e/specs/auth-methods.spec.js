@@ -260,6 +260,15 @@ test('a passkey registered from the account page then signs in on its own, and i
     await passwordTab.getByLabel('Mot de passe', { exact: true }).fill(adminPassword);
     await passwordTab.getByRole('checkbox').check();
     await passwordTab.getByRole('button', { name: 'Se connecter' }).click();
+
+    // « Connectez-vous d'un geste » (issue #2261, D15): this device can
+    // create a key, so the sign-in stops on the offer first. « Plus tard »
+    // goes on to the page asked for, and the key is made from « Mon compte »
+    // below, as before.
+    await page.waitForURL('**/connexion/cle-numerique', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { name: "Connectez-vous d'un geste" })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Créer une clé sur cet appareil' })).toBeVisible();
+    await page.getByRole('button', { name: 'Plus tard' }).click();
     await page.waitForURL('**/', { waitUntil: 'domcontentloaded' });
 
     await page.goto('/account/security', { waitUntil: 'domcontentloaded' });

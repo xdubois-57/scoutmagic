@@ -1,0 +1,58 @@
+{% extends "base.html.twig" %}
+
+{% block title %}Connectez-vous d'un geste — {{ site_name }}{% endblock %}
+
+{#
+  « Connectez-vous d'un geste » (issue #2261, decision D15), between a
+  sign-in by link or password and the page asked for — Core\Http\Controller\
+  PasskeyOfferController. Rendered whole; passkey-offer.js goes straight on
+  to `continue_to` when the device cannot create a key, and otherwise runs
+  the same registration as « Mon compte » (passkey-register.js). « Plus
+  tard » and « Ne plus me demander » are plain forms, so they work without
+  the script; the key needs it.
+#}
+{% block content %}
+<div class="page-medium">
+    <div class="card" data-passkey-offer data-continue-to="{{ continue_to }}">
+        <div class="card-body">
+            <div data-offer-step="ask" class="text-center">
+                <i class="bi bi-fingerprint text-primary display-5" aria-hidden="true"></i>
+                <h1 class="h4 mt-2 mb-2">Connectez-vous d'un geste</h1>
+                <p>Cet appareil peut retenir une <strong>clé numérique</strong>. La prochaine fois, votre empreinte, votre visage ou le code de l'appareil suffira, sans mot de passe ni code.</p>
+                <div class="text-start" data-offer-create hidden>
+                    {% include 'partials/form_field.html.twig' with {
+                        field_id: 'passkey-offer-label',
+                        label: 'Nom de cette clé',
+                        placeholder: 'ex. Téléphone de Camille',
+                        maxlength: 100,
+                        required: true,
+                        autocomplete: 'off',
+                        size: 'sm',
+                        wrapper_class: 'mb-2',
+                        describedby_extra: 'passkey-offer-error',
+                    } only %}
+                    <div class="text-danger small mb-2" id="passkey-offer-error" role="alert" hidden></div>
+                    <button type="button" class="btn btn-primary w-100" data-offer-create-button>
+                        <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Créer une clé sur cet appareil
+                    </button>
+                </div>
+                <form method="post" action="/connexion/cle-numerique" class="mt-2">
+                    {{ csrf_field()|raw }}
+                    <button type="submit" name="choice" value="later" class="btn btn-outline-secondary w-100">Plus tard</button>
+                    <button type="submit" name="choice" value="never" class="btn btn-link btn-sm w-100 mt-2">Ne plus me demander sur cet appareil</button>
+                </form>
+            </div>
+            <div data-offer-step="done" class="text-center" hidden>
+                <i class="bi bi-check-circle-fill text-success display-4" aria-hidden="true"></i>
+                <h1 class="h4 mt-2">Clé créée</h1>
+                <p>Sur cet appareil, choisissez « Clé numérique » à la connexion.</p>
+                <a href="{{ continue_to }}" class="btn btn-primary w-100">Continuer vers le site</a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ asset('/assets/js/passkey-offer.js') }}" defer nonce="{{ csp_nonce }}"></script>
+{% endblock %}

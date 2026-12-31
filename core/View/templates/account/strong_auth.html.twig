@@ -78,6 +78,10 @@
                     {% endif %}
                 </section>
 
+                {# Left out entirely where a key was already created from
+                   this browser (D13, Core\Security\PasskeyOfferCookie):
+                   strong-auth.js then has no key step to offer. #}
+                {% if not key_created_here|default(false) %}
                 {# The optional key: hidden until strong-auth.js knows the
                    device can create one. Registered at once by the usual
                    endpoints, and kept whatever follows (D13). #}
@@ -101,6 +105,7 @@
                     <button type="button" class="btn btn-primary w-100" data-key-create><i class="bi bi-fingerprint me-1" aria-hidden="true"></i>Créer une clé sur cet appareil</button>
                     <button type="button" class="btn btn-link w-100 mt-1" data-setup-next="{{ needs_password ? 'password' : 'install' }}" data-key-skip>Passer cette étape</button>
                 </section>
+                {% endif %}
 
                 {% if needs_password %}
                     <section data-setup-step="password" aria-labelledby="strong-auth-password-title">

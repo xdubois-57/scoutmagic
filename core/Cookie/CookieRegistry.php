@@ -100,6 +100,19 @@ class CookieRegistry
                 'duration' => 'Durée de la session navigateur',
             ],
             [
+                // Core\Security\PasskeyOfferCookie (issue #2261, D15): what
+                // this browser answered to « Connectez-vous d'un geste ».
+                // Strictly necessary: it only stops the site asking again,
+                // and holds « created », « never » or the « Plus tard » date.
+                'name' => 'sm_passkey_offer',
+                'category' => 'necessary',
+                'purpose' => 'Mémorise votre réponse à la proposition de clé numérique après la connexion '
+                    . '(« Plus tard », « Ne plus me demander » ou clé déjà créée sur cet appareil), pour ne pas la '
+                    . 'reposer. Ne contient aucune donnée personnelle.',
+                'duration' => '13 mois',
+                'max_age_days' => self::THIRTEEN_MONTHS_DAYS,
+            ],
+            [
                 'name' => 'last_login_method',
                 'category' => 'functional',
                 'purpose' => 'Mémorisation de la méthode de connexion utilisée la dernière fois, pour la '

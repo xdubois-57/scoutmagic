@@ -9,15 +9,30 @@ use PHPUnit\Framework\TestCase;
 
 class CookieRegistryTest extends TestCase
 {
-    public function testGetCoreCookiesReturnsTenCookies(): void
+    public function testGetCoreCookiesReturnsElevenCookies(): void
     {
         // Six historical entries, plus theme_preference (the dark-mode
         // choice, functional, stored client-side), offline-config (the
         // third Cache Storage entry, issue #233), sm_display (the
-        // installed application's display mode, issue #502) and
-        // scoutmagic_setup_proof (the installer's token proof, #719).
+        // installed application's display mode, issue #502),
+        // scoutmagic_setup_proof (the installer's token proof, #719) and
+        // sm_passkey_offer (the answer to the key's offer, #2261).
         $cookies = CookieRegistry::getCoreCookies();
-        $this->assertCount(10, $cookies);
+        $this->assertCount(11, $cookies);
+    }
+
+    /**
+     * #2261 (D15): the answer to « Connectez-vous d'un geste » — strictly
+     * necessary, declared under the name the writer uses.
+     */
+    public function testTheKeysOfferAnswerIsDeclaredStrictlyNecessary(): void
+    {
+        $byName = array_column(CookieRegistry::getCoreCookies(), null, 'name');
+
+        $this->assertArrayHasKey(\Core\Security\PasskeyOfferCookie::NAME, $byName);
+        $offer = $byName[\Core\Security\PasskeyOfferCookie::NAME];
+        $this->assertSame('necessary', $offer['category']);
+        $this->assertSame(CookieRegistry::THIRTEEN_MONTHS_DAYS, $offer['max_age_days']);
     }
 
     /**

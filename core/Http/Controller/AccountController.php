@@ -30,6 +30,7 @@ use Core\Security\Role;
 use Core\Security\StrongAuthPolicy;
 use Core\Security\StrongAuthStatus;
 use Core\Security\ProfileCompletionGate;
+use Core\Security\PasskeyOfferCookie;
 use Core\Security\RecentAuthentication;
 use Core\Security\UserAccount;
 use Core\Security\UserAccountRepository;
@@ -660,6 +661,10 @@ class AccountController extends AbstractController
         }
 
         $this->securityAlerts?->report($userId, AccountSecurityChange::PasskeyAdded, $credentialId, $deviceLabel);
+        // A key was made from this browser, whichever surface asked: neither
+        // the offer after sign-in nor the assistant's first step proposes
+        // one here again (issue #2261, D13, D15).
+        PasskeyOfferCookie::markKeyCreated();
 
         return $this->json(['success' => true]);
     }

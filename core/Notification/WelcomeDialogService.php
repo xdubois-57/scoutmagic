@@ -71,7 +71,8 @@ class WelcomeDialogService
      *
      * @var string[]
      */
-    private const NEVER_ON = ['/account', '/api', '/cookies', '/login', '/offline'];
+    // `/connexion/cle-numerique` proposes the same key itself (issue #2261, D15).
+    private const NEVER_ON = ['/account', '/api', '/connexion/cle-numerique', '/cookies', '/login', '/offline'];
 
     public function __construct(
         private readonly PushInvitationRepository $pushInvitations,
