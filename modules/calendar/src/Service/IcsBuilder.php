@@ -168,11 +168,8 @@ class IcsBuilder implements \Modules\Calendar\Api\IcsFeedBuilderInterface
         // (Core\Config\AppClock) — read as such and then converted, rather
         // than relabelled as UTC, which would put LAST-MODIFIED an hour or
         // two ahead of the change it describes.
-        array_push($lines, ...$this->revisionLines(
-            $event->sequence,
-            $this->read($event->updatedAt, AppClock::zone()),
-            $labels
-        ));
+        $changedAt = $this->read($event->updatedAt, AppClock::zone());
+        array_push($lines, ...$this->revisionLines($event->sequence, $changedAt, $labels));
 
         $lines[] = 'END:VEVENT';
 
@@ -243,11 +240,8 @@ class IcsBuilder implements \Modules\Calendar\Api\IcsFeedBuilderInterface
         // stops a reader blocking a weekend for a booking that is refused
         // the following week.
         $lines[] = $this->property('STATUS', $event->icsStatus());
-        array_push($lines, ...$this->revisionLines(
-            $event->sequence,
-            $event->updatedAt ?? new \DateTimeImmutable('now'),
-            $labels
-        ));
+        $changedAt = $event->updatedAt ?? new \DateTimeImmutable('now');
+        array_push($lines, ...$this->revisionLines($event->sequence, $changedAt, $labels));
 
         $lines[] = 'END:VEVENT';
 

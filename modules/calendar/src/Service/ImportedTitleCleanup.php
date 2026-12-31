@@ -37,8 +37,12 @@ final class ImportedTitleCleanup
     /** How many undecided events the journal entry names; it gives the count of all. */
     public const JOURNALED_EVENTS = 30;
 
-    /** What a title may announce between brackets without naming a calendar, as TextNormalizerService::fold() reads it. */
-    private const REMARK = '/^(annulee?s?|annulation|reportee?s?|report|modifiee?s?|complete?s?|provisoire|rappel|info)$/';
+    /**
+     * What a title may announce between brackets without naming a calendar,
+     * as TextNormalizerService::fold() reads it.
+     */
+    private const REMARK = '/^(annulee?s?|annulation|reportee?s?|report|modifiee?s?'
+        . '|complete?s?|provisoire|rappel|info)$/';
 
     public function __construct(
         private CalendarEventRepository $events,

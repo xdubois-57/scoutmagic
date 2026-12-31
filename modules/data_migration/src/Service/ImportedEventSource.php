@@ -36,10 +36,12 @@ final class ImportedEventSource implements ImportedEventSourceInterface
             return [];
         }
 
-        return array_map('intval', $this->mappings->targetIds(
+        $ids = $this->mappings->targetIds(
             IcsCalendarImporter::FORMAT,
             IcsCalendarImporter::KIND,
             IcsCalendarImporter::TARGET_TYPE
-        ));
+        );
+
+        return array_map('intval', $ids);
     }
 }
