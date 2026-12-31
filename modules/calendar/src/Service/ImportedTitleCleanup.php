@@ -34,6 +34,9 @@ final class ImportedTitleCleanup
 {
     public const SETTING = 'calendar_imported_titles_cleaned';
 
+    /** Attempts at an event something else keeps revising. */
+    private const ATTEMPTS = 5;
+
     /** How many undecided events the journal entry names; it gives the count of all. */
     public const JOURNALED_EVENTS = 30;
 
@@ -87,18 +90,42 @@ final class ImportedTitleCleanup
         $cleaned = 0;
         $undecided = [];
         foreach ($this->events->findWithBracketedTitle($eventIds) as $event) {
-            $title = $normalizer->normalize($event->calendarId, $event->title);
-            if ($title !== $event->title && $this->events->retitle($event, $title)) {
+            $kept = $this->cleanOne($normalizer, $event);
+            if ($kept === null) {
+                continue;
+            }
+            if ($kept->title !== $event->title) {
                 $cleaned++;
             }
-            if ($this->isUndecided($title)) {
-                $undecided[] = $event;
+            if ($this->isUndecided($kept->title)) {
+                $undecided[] = $kept;
             }
         }
 
         $this->journal($cleaned, $undecided);
 
         return $cleaned;
+    }
+
+    /**
+     * The event as it is once cleaned — or as it stays, when nothing certain
+     * starts its title. Read again when it was revised meanwhile: the
+     * background geocoding revises an event without touching its title, and
+     * this pass has no second one. An edited title is judged as edited.
+     */
+    private function cleanOne(ImportedTitleNormalizer $normalizer, CalendarEvent $event): ?CalendarEvent
+    {
+        $current = $event;
+        for ($attempt = 0; $attempt < self::ATTEMPTS && $current !== null; $attempt++) {
+            $title = $normalizer->normalize($current->calendarId, $current->title);
+            if ($title === $current->title) {
+                return $current;
+            }
+            $this->events->retitle($current, $title);
+            $current = $this->events->findById($current->id);
+        }
+
+        return $current;
     }
 
     private function isUndecided(string $title): bool

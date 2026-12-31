@@ -32,13 +32,20 @@ class CalendarFeedLabelService
     ) {
     }
 
+    /**
+     * The names and the revision they were compared with, always together: a
+     * revision read later could belong to a newer name, which the next feed
+     * would then publish under a revision the agendas already hold.
+     */
     public function current(?\DateTimeImmutable $now = null): FeedLabels
     {
-        $labels = $this->calendarService->feedLabelsByCalendarId();
         $now ??= AppClock::now();
+        $labels = [];
+        $revision = 0;
 
         for ($attempt = 0; $attempt < self::ATTEMPTS; $attempt++) {
             $stored = $this->repository->find();
+            $labels = $this->calendarService->feedLabelsByCalendarId();
             if ($stored === null) {
                 // The first feed ever served with prefixes: every agenda
                 // already subscribed holds the bare titles.
@@ -46,24 +53,28 @@ class CalendarFeedLabelService
                 continue;
             }
 
-            $renamed = $this->isAnyRenamed($stored['labels'], $labels);
-            if (!$renamed && $stored['labels'] === $labels) {
-                break;
+            $revision = $stored['revision'];
+            if ($this->isAnyRenamed($stored['labels'], $labels)) {
+                $this->repository->replace($revision, $labels, $now);
+                continue;
             }
-            // A calendar that appeared or went is recorded without a new
-            // revision: no event already in an agenda changed its title.
-            $this->repository->replace($stored['revision'], $labels, $renamed ? $now : null);
+
+            if ($stored['labels'] !== $labels) {
+                // A calendar that appeared or went is recorded without a new
+                // revision: no event already in an agenda changed its title.
+                $this->repository->replace($revision, $labels, null);
+            }
+
+            return new FeedLabels(
+                $labels,
+                $revision,
+                DateInput::requireFromStorage($stored['changed_at'], 'calendar feed labels', AppClock::zone())
+            );
         }
 
-        $stored = $this->repository->find();
-
-        return new FeedLabels(
-            $labels,
-            $stored['revision'] ?? 1,
-            $stored === null
-                ? $now
-                : DateInput::requireFromStorage($stored['changed_at'], 'calendar feed labels', AppClock::zone())
-        );
+        // Renamed again under every attempt: the revision these names would
+        // have taken, so the agendas read them as new.
+        return new FeedLabels($labels, $revision + 1, $now);
     }
 
     /**

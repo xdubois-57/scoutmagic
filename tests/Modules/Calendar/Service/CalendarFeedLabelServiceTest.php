@@ -158,11 +158,48 @@ final class CalendarFeedLabelServiceTest extends TestCase
         $added = $this->calendars->addCalendar('Camps', 'public')->id;
         $this->assertSame($before->revision, $this->labels->current()->revision);
 
-        $this->pdo->exec("UPDATE calendar_calendars SET name = 'Grands camps' WHERE id = {$added}");
+        $this->pdo->prepare("UPDATE calendar_calendars SET name = 'Grands camps' WHERE id = ?")->execute([$added]);
         $this->assertSame($before->revision + 1, $this->labels->current()->revision, 'the new one is followed too');
 
-        $this->pdo->exec("DELETE FROM calendar_calendars WHERE id = {$added}");
+        $this->pdo->prepare('DELETE FROM calendar_calendars WHERE id = ?')->execute([$added]);
         $this->assertSame($before->revision + 1, $this->labels->current()->revision);
+    }
+
+    /**
+     * Another feed, after a renaming, stores the new names while this one is
+     * being built: old names never leave with the new revision.
+     */
+    public function testNamesNeverLeaveWithARevisionThatIsNotTheirs(): void
+    {
+        $id = $this->sectionCalendar('LOU1', 'Dauphins');
+        $first = $this->labels->current();
+        $race = function (): void {
+            $this->pdo->exec("UPDATE sections SET name = 'Dauphins bleus'");
+            $this->labels->current();
+        };
+        $repository = new class ($this->pdo, $race) extends CalendarFeedLabelRepository {
+            public function __construct(\PDO $pdo, private ?\Closure $race)
+            {
+                parent::__construct($pdo);
+            }
+
+            public function find(): ?array
+            {
+                $row = parent::find();
+                $race = $this->race;
+                $this->race = null;
+                if ($race !== null) {
+                    $race();
+                }
+
+                return $row;
+            }
+        };
+
+        $raced = (new CalendarFeedLabelService($this->calendars, $repository))->current();
+
+        $this->assertSame('[Dauphins bleus] Réunion', $raced->summary($id, 'Réunion'));
+        $this->assertSame($first->revision + 1, $raced->revision, 'the renaming is counted once');
     }
 
     /** Two feeds that read the same revision count one renaming once. */

@@ -20,7 +20,7 @@ use Core\Service\TextNormalizerService;
  *
  * **Only a name this site knows to be that calendar's**: the section's name
  * or its Desk code, a supplementary calendar's name. Case, accents and
- * punctuation do not count, unless two calendars' names would then read the
+ * punctuation do not count (symbols do), unless two calendars' names would then read the
  * same. Anything else between brackets — « [Annulé] », another section, a
  * former name — is part of the title as far as this class can tell.
  */
@@ -114,9 +114,14 @@ final class ImportedTitleNormalizer
         return $this->known = $known;
     }
 
-    /** placeKey() rather than fold(): it keeps every script's letters. */
+    /**
+     * placeKey() rather than fold(): it keeps every script's letters. The
+     * symbols it drops are put back — « Camp 🦊 » is not « Camp 🦁 ».
+     */
     private function key(string $name): string
     {
-        return TextNormalizerService::placeKey($name);
+        $symbols = (string) preg_replace('/[^\p{S}]+/u', '', $name);
+
+        return trim(TextNormalizerService::placeKey($name) . ' ' . $symbols);
     }
 }

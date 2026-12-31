@@ -110,6 +110,10 @@ final class ImportedTitleCleanupTest extends TestCase
         $this->assertSame('Départ', $normalizer()->normalize($brackets, '[Staff [unité]] Départ'));
         $this->assertSame('Départ', $normalizer()->normalize($emoji, '[🦊] Départ'));
         $this->assertSame('[🦁] Départ', $normalizer()->normalize($emoji, '[🦁] Départ'), 'not every symbol');
+        $mixed = $this->calendars->addCalendar('Camp 🦊', 'public')->id;
+        $this->assertSame('Départ', $normalizer()->normalize($mixed, '[camp 🦊] Départ'));
+        $this->assertSame('[Camp 🦁] Départ', $normalizer()->normalize($mixed, '[Camp 🦁] Départ'));
+        $this->assertSame('[Camp] Départ', $normalizer()->normalize($mixed, '[Camp] Départ'));
         $this->assertSame('[X] Départ', $normalizer()->normalize(9999, '[X] Départ'), 'an unknown calendar');
     }
 
@@ -216,10 +220,54 @@ final class ImportedTitleCleanupTest extends TestCase
         $this->assertSame('[Dauphins] Réunion', $this->find($id)->title);
     }
 
-    private function cleanup(): ImportedTitleCleanup
+    /** The geocoding revises an event without touching its title: the only pass must not skip it. */
+    public function testAnEventRevisedMeanwhileIsStillCleaned(): void
+    {
+        $id = $this->event('[Dauphins] Réunion');
+
+        $this->assertSame(1, $this->cleanup($this->eventsChangedMeanwhile(
+            fn() => $this->events->markRevised($id)
+        ))->clean([$id]));
+        $this->assertSame('Réunion', $this->find($id)->title);
+    }
+
+    public function testATitleRetypedMeanwhileIsNotOverwritten(): void
+    {
+        $id = $this->event('[Dauphins] Réunion');
+
+        $this->cleanup($this->eventsChangedMeanwhile(function () use ($id): void {
+            $this->events->retitle($this->find($id), 'Grand jeu');
+        }))->clean([$id]);
+
+        $this->assertSame('Grand jeu', $this->find($id)->title);
+    }
+
+    /** The repository, with $change made once between the reading and the writing. */
+    private function eventsChangedMeanwhile(\Closure $change): CalendarEventRepository
+    {
+        return new class ($this->pdo, $change) extends CalendarEventRepository {
+            public function __construct(\PDO $pdo, private ?\Closure $change)
+            {
+                parent::__construct($pdo);
+            }
+
+            public function retitle(CalendarEvent $event, string $title): bool
+            {
+                $change = $this->change;
+                $this->change = null;
+                if ($change !== null) {
+                    $change();
+                }
+
+                return parent::retitle($event, $title);
+            }
+        };
+    }
+
+    private function cleanup(?CalendarEventRepository $events = null): ImportedTitleCleanup
     {
         return new ImportedTitleCleanup(
-            $this->events,
+            $events ?? $this->events,
             $this->calendars,
             $this->settings,
             new JournalService(new JournalRepository($this->pdo))
