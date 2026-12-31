@@ -331,7 +331,9 @@ class ResponseService
      * The form's receiving account as Finance configures it, or null when
      * the form names none, Finance is absent, or the account is gone.
      *
-     * @return array{id: int, name: string, iban: ?string, holder_name: ?string, section_id: ?int}|null
+     * @return array{
+     *     id: int, name: string, label: string, iban: ?string, holder_name: ?string, section_id: ?int
+     * }|null
      */
     private function accountOf(NewsForm $form): ?array
     {
