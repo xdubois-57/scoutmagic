@@ -110,7 +110,10 @@ class RentalPaymentService
      * Finance is off, which the template renders as an explanation rather
      * than an empty select.
      *
-     * @return array<int, array{id: int, name: string, iban: ?string, holder_name: ?string, section_id: ?int}>
+     * @return array<
+     *     int,
+     *     array{id: int, name: string, label: string, iban: ?string, holder_name: ?string, section_id: ?int}
+     * >
      */
     public function availableAccounts(): array
     {

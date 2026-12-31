@@ -10797,7 +10797,8 @@ if ($isEnabled('finance')) {
     $financeAccountForOthers = new \Modules\Finance\Service\FinanceAccountService(
         $financeAccountRepo,
         $financeCategoryRepo,
-        static fn() => $financeService->ensureDefaultCategories()
+        static fn() => $financeService->ensureDefaultCategories(),
+        new \Modules\Finance\Service\AccountSectionNames($sectionService)
     );
 
     // Who names the groups on « Contrôle des créances »

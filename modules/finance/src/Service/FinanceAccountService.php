@@ -18,11 +18,15 @@ class FinanceAccountService implements FinanceAccountInterface
      * @param (\Closure(): void)|null $seedDefaultCategories run before the
      *     categories are listed — FinanceService::ensureDefaultCategories(),
      *     so another module's picker is never empty on a fresh installation
+     * @param AccountSectionNames|null $sectionNames what gives a section's
+     *     account its current section name as `label`; without it the label
+     *     is the stored name
      */
     public function __construct(
         private AccountRepository $accountRepository,
         private ?\Modules\Finance\Repository\CategoryRepository $categoryRepository = null,
-        private ?\Closure $seedDefaultCategories = null
+        private ?\Closure $seedDefaultCategories = null,
+        private ?AccountSectionNames $sectionNames = null
     ) {
     }
 
@@ -46,15 +50,19 @@ class FinanceAccountService implements FinanceAccountInterface
 
     public function getConfiguredAccounts(): array
     {
-        $accounts = array_filter(
+        $accounts = array_values(array_filter(
             $this->accountRepository->findAllOrdered(),
             fn(Account $account) => $account->status === Account::STATUS_ACTIVE
-        );
+        ));
+        if ($this->sectionNames !== null) {
+            $accounts = $this->sectionNames->apply($accounts);
+        }
 
         return array_values(array_map(
             fn(Account $account) => [
                 'id' => $account->id,
                 'name' => $account->name,
+                'label' => $account->label(),
                 'iban' => $account->iban,
                 'holder_name' => $account->holderName,
                 'section_id' => $account->sectionId,

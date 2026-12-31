@@ -744,7 +744,7 @@ class NewsIntegrationTest extends TestCase
 
         $financeAccount = $this->createMock(FinanceAccountInterface::class);
         $financeAccount->method('getConfiguredAccounts')->willReturn([
-            ['id' => 42, 'name' => 'Compte Meute A', 'iban' => null, 'holder_name' => null, 'section_id' => $sectionId],
+            ['id' => 42, 'name' => 'Compte Meute A', 'label' => 'Compte Meute A', 'iban' => null, 'holder_name' => null, 'section_id' => $sectionId],
         ]);
         $financeAccount->expects($this->once())->method('getDefaultAccountForSection')->with($sectionId)->willReturn(42);
 
@@ -2536,7 +2536,10 @@ class NewsIntegrationTest extends TestCase
     {
         $financeAccount = $this->createStub(FinanceAccountInterface::class);
         $financeAccount->method('getConfiguredAccounts')->willReturn([
-            ['id' => 42, 'name' => 'Compte unité', 'iban' => null, 'holder_name' => null, 'section_id' => null],
+            [
+                'id' => 42, 'name' => 'SV025B1', 'label' => 'Dauphins', 'iban' => 'BE68539007547034',
+                'holder_name' => null, 'section_id' => null,
+            ],
         ]);
         $financeAccount->method('getCategories')->willReturn([['id' => 5, 'name' => 'Activités']]);
 
@@ -2551,6 +2554,21 @@ class NewsIntegrationTest extends TestCase
         AuthSession::login($this->chiefAccountId, 'chief@test.com', 'chief');
 
         return [$controller, CsrfGuard::generateToken()];
+    }
+
+    /**
+     * Issue #2246 — the picker names an account by its label, keeps its id as
+     * the value, and the page carries no account data besides.
+     */
+    public function testTheFormsAccountPickerShowsEachAccountsLabel(): void
+    {
+        [$controller] = $this->controllerWithFinanceAccounts();
+
+        $body = $controller->create(new Request('GET', '/news/create', [], [], [], []), [])->getBody();
+
+        $this->assertMatchesRegularExpression('/<option value="42"[^>]*>Dauphins<\/option>/', $body);
+        $this->assertStringNotContainsString('SV025B1', $body);
+        $this->assertStringNotContainsString('BE68539007547034', $body);
     }
 
     /**

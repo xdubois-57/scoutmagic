@@ -150,7 +150,7 @@
             <select class="form-select" id="form_finance_account_id" name="form_finance_account_id">
                 <option value="">Aucun</option>
                 {% for account in finance_accounts %}
-                    <option value="{{ account.id }}" {{ selected_account_id == account.id ? 'selected' : '' }}>{{ account.name }}</option>
+                    <option value="{{ account.id }}" {{ selected_account_id == account.id ? 'selected' : '' }}>{{ account.label }}</option>
                 {% endfor %}
             </select>
             <p class="form-text">La communication structurée sera générée automatiquement pour chaque réponse.</p>

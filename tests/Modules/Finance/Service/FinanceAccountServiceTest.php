@@ -4,9 +4,15 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Finance\Service;
 
+use Core\Badge\MemberBadgeRepository;
+use Core\Database\Connection;
+use Core\Member\Repository\MemberProfileRepository;
+use Core\Member\Repository\SectionRepository;
+use Core\Member\SectionService;
 use Core\Security\EncryptionService;
 use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\CategoryRepository;
+use Modules\Finance\Service\AccountSectionNames;
 use Modules\Finance\Service\FinanceAccountService;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
@@ -63,6 +69,67 @@ class FinanceAccountServiceTest extends TestCase
     public function testGetCategoriesIsEmptyWithoutACategoryRepository(): void
     {
         $this->assertSame([], $this->service->getCategories());
+    }
+
+    /**
+     * Issue #2246 — another module's picker shows a section's account under
+     * the name its section has now, and follows a rename, while the stored
+     * name (a payment's beneficiary fallback) and the id stay what they are.
+     */
+    public function testGetConfiguredAccountsLabelsASectionsAccountWithItsCurrentName(): void
+    {
+        $this->pdo->exec("INSERT INTO age_branches (desk_code, label, sort_order) VALUES ('BAL', 'Baladins', 10)");
+        $branchId = (int) $this->pdo->lastInsertId();
+        $section = $this->pdo->prepare('INSERT INTO sections (desk_code, age_branch_id, name) VALUES (?, ?, ?)');
+        $section->execute(['SV025B1', $branchId, 'Dauphins']);
+        $sectionId = (int) $this->pdo->lastInsertId();
+        $section->execute(['SV025B2', $branchId, null]);
+        $unnamedSectionId = (int) $this->pdo->lastInsertId();
+
+        $sectionAccount = $this->activeAccount('SV025B1', $sectionId, true);
+        $unnamed = $this->activeAccount('SV025B2', $unnamedSectionId, true);
+        $byHand = $this->activeAccount('Caisse des Dauphins', $sectionId, true);
+        $unit = $this->activeAccount("Staff d'U", null, false);
+
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $connection = Connection::withPdo($this->pdo);
+        $service = new FinanceAccountService($this->accountRepository, null, null, new AccountSectionNames(
+            new SectionService(
+                new SectionRepository($connection),
+                new MemberProfileRepository($connection, $encryption, new MemberBadgeRepository($this->pdo))
+            )
+        ));
+
+        $listed = array_column($service->getConfiguredAccounts(), null, 'id');
+
+        $this->assertSame('Dauphins', $listed[$sectionAccount]['label']);
+        $this->assertSame('SV025B1', $listed[$sectionAccount]['name']);
+        $this->assertSame('SV025B2', $listed[$unnamed]['label']);
+        $this->assertSame('Caisse des Dauphins', $listed[$byHand]['label']);
+        $this->assertSame("Staff d'U", $listed[$unit]['label']);
+
+        $this->pdo->prepare("UPDATE sections SET name = 'Pingouins' WHERE id = ?")->execute([$sectionId]);
+        $renamed = array_column($service->getConfiguredAccounts(), null, 'id');
+
+        $this->assertSame('Pingouins', $renamed[$sectionAccount]['label']);
+        $this->assertSame('SV025B1', $renamed[$sectionAccount]['name']);
+    }
+
+    public function testGetConfiguredAccountsLabelIsTheStoredNameWithoutSectionNames(): void
+    {
+        $id = $this->activeAccount('SV025B1', 3, true);
+
+        $listed = array_column($this->service->getConfiguredAccounts(), null, 'id');
+
+        $this->assertSame('SV025B1', $listed[$id]['label']);
+    }
+
+    private function activeAccount(string $name, ?int $sectionId, bool $isDefault): int
+    {
+        $id = $this->accountRepository->create($name, 'bank', $sectionId, null, null, 'intendant', isDefault: $isDefault);
+        $this->accountRepository->updateStatus($id, 'active');
+
+        return $id;
     }
 
     public function testGetConfiguredAccountsReturnsOnlyActiveAccounts(): void

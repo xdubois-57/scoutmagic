@@ -16,13 +16,17 @@ namespace Modules\Finance\Api;
 interface FinanceAccountInterface
 {
     /**
+     * name is the account's stored name, the one to use as a payment's
+     * beneficiary; label is what a picker shows: for a section's default
+     * account, the name its section has now (issues #2159, #2246).
+     *
      * holder_name is the account's own beneficiary name for SEPA transfers
      * (Modules\Finance\Api\SepaQrCodeInterface's $beneficiaryName) — null
      * when the account has none set.
      *
      * @return array<
      *     int,
-     *     array{id: int, name: string, iban: ?string, holder_name: ?string, section_id: ?int}
+     *     array{id: int, name: string, label: string, iban: ?string, holder_name: ?string, section_id: ?int}
      * > active accounts only
      */
     public function getConfiguredAccounts(): array;

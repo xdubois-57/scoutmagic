@@ -310,7 +310,18 @@ function scoutmagicBootstrapScheduler(
         'finance',
         static fn (): object => new \Modules\Finance\Service\FinanceAccountService(
             new \Modules\Finance\Repository\AccountRepository($pdo, $encryptionService),
-            new \Modules\Finance\Repository\CategoryRepository($pdo)
+            new \Modules\Finance\Repository\CategoryRepository($pdo),
+            null,
+            new \Modules\Finance\Service\AccountSectionNames(
+                new \Core\Member\SectionService(
+                    new \Core\Member\Repository\SectionRepository(\Core\Database\Connection::withPdo($pdo)),
+                    new \Core\Member\Repository\MemberProfileRepository(
+                        \Core\Database\Connection::withPdo($pdo),
+                        $encryptionService,
+                        new \Core\Badge\MemberBadgeRepository($pdo)
+                    )
+                )
+            )
         )
     );
 

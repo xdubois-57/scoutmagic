@@ -131,47 +131,15 @@ class FinanceService
     }
 
     /**
-     * Gives each section's default account the name its section has now,
-     * read in one query, for {@see Account::label()} (issue #2159). The
-     * stored name is left as it is: only what a page shows follows the
-     * section. Only an account still named by its section's Desk code (or
-     * already by its name) follows it: one created by hand with a section
-     * is flagged default too (backfillDefaultAccountFlag()), and nothing
-     * else tells it apart, so the name somebody chose for it stays.
+     * The accounts with the current name of their section, for
+     * {@see Account::label()} — the rule is {@see AccountSectionNames}.
      *
      * @param  Account[] $accounts
      * @return Account[]
      */
     public function withSectionNames(array $accounts): array
     {
-        $sectionIds = [];
-        foreach ($accounts as $account) {
-            if ($account->isDefault && $account->sectionId !== null) {
-                $sectionIds[] = $account->sectionId;
-            }
-        }
-        if ($sectionIds === []) {
-            return $accounts;
-        }
-
-        $sections = $this->sectionService->findByIds($sectionIds);
-
-        return array_map(
-            static function (Account $account) use ($sections): Account {
-                $section = $account->isDefault && $account->sectionId !== null
-                    ? $sections[$account->sectionId] ?? null
-                    : null;
-                $stored = trim($account->name);
-                $namedAfterIt = $section !== null
-                    && ($stored === $section['desk_code'] || $stored === trim((string) $section['name']));
-                if (!$namedAfterIt) {
-                    return $account;
-                }
-
-                return $account->withSectionName($section['name']);
-            },
-            $accounts
-        );
+        return (new AccountSectionNames($this->sectionService))->apply($accounts);
     }
 
     /**
