@@ -171,6 +171,45 @@ class IcsBuilderTest extends TestCase
         $this->assertContains('DTEND;TZID=Europe/Brussels:20260405T100000', $lines);
     }
 
+    /** #2264: both kinds of event, from the calendar each belongs to, escaped and folded like any text. */
+    public function testTheCalendarsNamePrefixesEveryTitleOfALabelledFeed(): void
+    {
+        $label = 'Meute, « Éléphants » ; section des louveteaux du mercredi après-midi';
+        $labels = new \Modules\Calendar\Service\FeedLabels(
+            [10 => $label, 2 => 'Animateurs'],
+            5,
+            new \DateTimeImmutable('2027-01-02 10:00:00', new \DateTimeZone('UTC'))
+        );
+        $event = $this->makeEvent(title: 'Réunion');
+        $virtual = new \Modules\Calendar\Api\VirtualEvent(
+            uid: 'rental-booking-1@scoutmagic',
+            calendarId: 2,
+            title: 'Local — location',
+            startDate: '2026-04-04',
+            endDate: '2026-04-05',
+            sequence: 2,
+            updatedAt: new \DateTimeImmutable('2028-01-02 10:00:00', new \DateTimeZone('UTC'))
+        );
+
+        $ics = $this->builder->build('Test', [$event], [$virtual], $labels);
+
+        foreach (explode("\r\n", $ics) as $line) {
+            $this->assertLessThanOrEqual(75, strlen($line));
+        }
+        $lines = $this->lines(str_replace("\r\n ", '', $ics));
+        $this->assertContains(
+            'SUMMARY:[Meute\\, « Éléphants » \\; section des louveteaux du mercredi après-midi] Réunion',
+            $lines
+        );
+        $this->assertContains('SUMMARY:[Animateurs] Local — location', $lines);
+        $this->assertContains('UID:cal-event-' . $event->id . '@scoutmagic', $lines);
+        $this->assertContains('UID:rental-booking-1@scoutmagic', $lines);
+        $this->assertContains('SEQUENCE:' . ($event->sequence + 5), $lines);
+        $this->assertContains('SEQUENCE:7', $lines);
+        $this->assertContains('LAST-MODIFIED:20270102T100000Z', $lines);
+        $this->assertContains('LAST-MODIFIED:20280102T100000Z', $lines, 'changed after the names were');
+    }
+
     public function testSummaryLocationAndDescriptionArePresent(): void
     {
         $event = $this->makeEvent(title: 'Réunion', location: 'Local Scout', description: 'Prévoir le pique-nique');

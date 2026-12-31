@@ -62,7 +62,8 @@ d'origine.
 
 Chaque calendrier supplémentaire a son lien d'abonnement ; le lien
 « Unité complète » regroupe tout, calendriers de section compris, et
-les membres ont leur lien personnel sur la page publique.
+les membres ont leur lien personnel sur la page publique. Chaque titre y
+commence par le nom de la section ou du calendrier, tenu à jour.
 
 > « Vu par » ne vaut que pour les pages du site : ces liens, eux, ne
 > demandent aucune connexion et montrent leur contenu à qui les

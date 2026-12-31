@@ -8863,6 +8863,11 @@ $calendarPresenceEventCleanup = null;
 // that may refuse it, and those that must forget its events.
 $calendarEmptyingRegistry = null;
 
+// The one-off cleanup of the titles an ICS import stored with their
+// section's name (#2264): run from the data migration module's own wiring,
+// which alone knows which events were imported.
+$calendarImportedTitleCleanup = null;
+
 // The calendar collaborators other modules consume, seeded null and
 // assigned inside the block below — same convention as
 // $financeExpectedReceivableForOthers above. Declaring them here rather
@@ -8993,6 +8998,12 @@ if ($isEnabled('calendar')) {
         $scoutYearResolver,
         $staffYearEligibility
     );
+    $calendarImportedTitleCleanup = new \Modules\Calendar\Service\ImportedTitleCleanup(
+        $calendarEventRepo,
+        $calendarService,
+        $settingService,
+        $journalService
+    );
     $calendarImportWriterForOthers = new \Modules\Calendar\Service\CalendarImportWriter(
         $calendarEventService,
         $calendarService,
@@ -9016,6 +9027,10 @@ if ($isEnabled('calendar')) {
             $monthGridBuilder,
             $calendarPersonalFeedService,
             $calendarIcsBuilder,
+            new \Modules\Calendar\Service\CalendarFeedLabelService(
+                $calendarService,
+                new \Modules\Calendar\Repository\CalendarFeedLabelRepository($pdo)
+            ),
             $scoutYearResolver,
             $journalService,
             $calendarVirtualEventRegistry,
@@ -15696,6 +15711,13 @@ if ($isEnabled('fees')) {
 // not the module is enabled, for the reason given at the presences' event
 // cleanup above: a disabled module keeps its tables.
 $calendarEmptyingRegistry?->registerCleanup(new \Modules\DataMigration\Service\ImportedEventForgetter(
+    new \Modules\DataMigration\Repository\ItemMappingRepository($pdo),
+    static fn (): bool => $moduleRegistryRepo->findByModuleId('data_migration') !== null
+));
+// The titles imported before the feeds wrote the calendar's name themselves
+// (#2264), cleaned once behind an internal settings flag — for a disabled
+// module too, for the same reason.
+$calendarImportedTitleCleanup?->runOnce(new \Modules\DataMigration\Service\ImportedEventSource(
     new \Modules\DataMigration\Repository\ItemMappingRepository($pdo),
     static fn (): bool => $moduleRegistryRepo->findByModuleId('data_migration') !== null
 ));

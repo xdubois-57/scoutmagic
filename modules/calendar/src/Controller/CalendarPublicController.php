@@ -18,6 +18,7 @@ use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\Security\Role;
 use Core\View\MonthGrid\MonthGridBuilder;
+use Modules\Calendar\Service\CalendarFeedLabelService;
 use Modules\Calendar\Service\CalendarPickerService;
 use Modules\Calendar\Service\CalendarService;
 use Modules\Calendar\Service\IcsBuilder;
@@ -46,6 +47,7 @@ class CalendarPublicController extends AbstractController
         private MonthGridBuilder $monthGridBuilder,
         private PersonalFeedService $personalFeedService,
         private IcsBuilder $icsBuilder,
+        private CalendarFeedLabelService $feedLabels,
         private ScoutYearResolver $scoutYearResolver,
         private JournalService $journalService,
         /**
@@ -364,7 +366,7 @@ class CalendarPublicController extends AbstractController
      */
     private function icsResponse(string $name, array $events, array $virtualEvents = []): Response
     {
-        $ics = $this->icsBuilder->build($name, $events, $virtualEvents);
+        $ics = $this->icsBuilder->build($name, $events, $virtualEvents, $this->feedLabels->current());
 
         return (new Response($ics))
             ->setHeader('Content-Type', 'text/calendar; charset=utf-8')

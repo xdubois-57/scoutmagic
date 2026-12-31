@@ -61,6 +61,7 @@ final class IcsCalendarStack
     public readonly UserAccountRepository $accounts;
     public readonly CalendarImportWriter $writer;
     public readonly CalendarEventService $eventService;
+    public readonly CalendarService $calendars;
     public readonly CalendarEmptyingService $emptying;
     public readonly IcsCalendarImporter $importer;
     public readonly int $calendarId;
@@ -90,6 +91,8 @@ final class IcsCalendarStack
             $sections,
             new CalendarUnitFeedTokenRepository($pdo, $encryption)
         );
+
+        $this->calendars = $calendars;
 
         $this->dispatched = new \ArrayObject();
         $notifications = new class (

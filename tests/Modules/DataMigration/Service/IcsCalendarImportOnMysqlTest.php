@@ -274,6 +274,51 @@ final class IcsCalendarImportOnMysqlTest extends TestCase
     }
 
     /**
+     * #2264, on the production engine: what an earlier version imported with
+     * its calendar's name is cleaned from the correspondences, which stay as
+     * they are, and the feeds' names get their revision.
+     */
+    public function testTheTitlesImportedBeforeAreCleanedFromTheCorrespondences(): void
+    {
+        $this->importAll(self::ADDRESS);
+        $this->pdo->exec("UPDATE calendar_events SET title = CONCAT('[Animateurs] ', title)");
+        $this->pdo->prepare('INSERT INTO calendar_events (calendar_id, title, start_date) VALUES (?, ?, ?)')
+            ->execute([$this->calendarId, '[Animateurs] Tapé ici', '2026-01-10']);
+        $mappings = $this->pdo->query('SELECT * FROM data_migration_items ORDER BY id')->fetchAll();
+        $prefixed = "SELECT COUNT(*) FROM calendar_events WHERE title LIKE '[Animateurs]%'";
+        $this->assertSame(8, $this->countRows($prefixed));
+
+        $cleanup = new \Modules\Calendar\Service\ImportedTitleCleanup(
+            new \Modules\Calendar\Repository\CalendarEventRepository($this->pdo),
+            $this->stack->calendars,
+            new \Core\Config\SettingService(new \Core\Config\SettingRepository($this->pdo)),
+            new JournalService(new JournalRepository($this->pdo))
+        );
+        $source = new \Modules\DataMigration\Service\ImportedEventSource(
+            new ItemMappingRepository($this->pdo),
+            static fn (): bool => true
+        );
+
+        $this->assertSame(7, $cleanup->runOnce($source));
+        $this->assertSame(1, $this->countRows($prefixed), 'Only the one typed on this site keeps it.');
+        $this->assertSame(0, $cleanup->clean($source->importedEventIds()));
+        $this->assertSame(
+            $mappings,
+            $this->pdo->query('SELECT * FROM data_migration_items ORDER BY id')->fetchAll()
+        );
+
+        $labels = new \Modules\Calendar\Service\CalendarFeedLabelService(
+            $this->stack->calendars,
+            new \Modules\Calendar\Repository\CalendarFeedLabelRepository($this->pdo)
+        );
+        $this->assertSame(1, $labels->current()->revision);
+        $this->pdo->exec("UPDATE calendar_calendars SET name = 'Équipe 🦊'");
+        $this->assertSame(2, $labels->current()->revision);
+        $this->assertSame(2, $labels->current()->revision);
+        $this->assertSame('[Équipe 🦊] Réunion', $labels->current()->summary($this->calendarId, 'Réunion'));
+    }
+
+    /**
      * The account's rights come from its account, now: a super-admin
      * writes to the calendar, an account without any function writes
      * nowhere, and a deactivated one neither.

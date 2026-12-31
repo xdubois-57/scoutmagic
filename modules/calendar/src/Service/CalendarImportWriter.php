@@ -22,11 +22,14 @@ use Modules\Calendar\Repository\Calendar;
  */
 final class CalendarImportWriter implements CalendarImportWriterInterface
 {
+    private ImportedTitleNormalizer $titles;
+
     public function __construct(
         private CalendarEventService $events,
         private CalendarService $calendars,
         private AccountCalendarRights $rights
     ) {
+        $this->titles = new ImportedTitleNormalizer($calendars);
     }
 
     public function writableCalendars(int $userAccountId): array
@@ -59,7 +62,8 @@ final class CalendarImportWriter implements CalendarImportWriterInterface
 
         return $this->events->createImportedEvent(
             $calendarId,
-            $event->title,
+            // The feeds write the calendar's name themselves (#2264).
+            $this->titles->normalize($calendarId, $event->title),
             $event->startDate,
             $event->endDate,
             $event->startTime,

@@ -1602,6 +1602,14 @@ In every feed, `LOCATION` stays the text; an event with a point adds `GEO` and `
 
 A carpool linked to events uses their point, and may write its own destination back to them — under the calendar's write rule above, never the carpool's (§45.3).
 
+### 27.5b The calendar's name in front of the titles, in the feeds
+
+In every feed — personal, « Unité complète », one calendar's — an event's title starts with the name of the calendar it belongs to: `[Dauphins] Réunion`, `[Animateurs] Réunion`. A family with children in two sections sees whose meeting each one is. The name is the section's as configured, or the supplementary calendar's; it never depends on the reader or on the feed. A section without a name is called by its age branch, never by its Desk code. Events other modules publish in these feeds follow the same rule; one published in several of the reader's calendars still appears once, under one of the calendars that reader sees.
+
+The prefix is not part of the title: the site's pages and the event dialog do not show it, and nothing is stored. A title that already starts with exactly that prefix gets no second one. Renaming a section changes the titles in the agendas already subscribed, at their next refresh, without duplicates and without subscribing again. The tenant's own feed of the Locations module is unchanged.
+
+Titles imported from the former site with their section's name already in front lose it, once, automatically: only events the ICS import created, and only a name that is certainly their calendar's (§49.8).
+
 ### 27.6 Out of scope
 
 Per-event permissions, per-person exceptions, a write role finer than *animateurs* / *chefs d'unité*, and any change to the ICS feeds (which are read-only by nature).
@@ -4544,6 +4552,7 @@ Disponible si le module Actualités est actif. Format `scoutmagic-news-history` 
 - **Heures** : converties à Europe/Brussels (une heure sans fuseau est lue comme heure de Bruxelles). Les fuseaux renommés depuis (Inde, Groenland, Myanmar) sont lus sous leur nom actuel, qu'ils soient donnés par leur ancien nom ou par un numéro Exchange : un calendrier est lu de la même façon sur tout hébergeur. Un événement en date seule devient « toute la journée » ; la date de fin exclusive de l'ICS devient la date de fin inclusive du calendrier. Le titre est ramené à 200 caractères, le lieu à 255, et une description HTML devient du texte.
 - **Dédoublonnage** sur (empreinte de l'adresse, empreinte de l'UID ; l'UID lui-même n'est pas conservé, car il peut contenir une adresse électronique) : la même adresse relue, même en webcal://, trouve ses événements « déjà présents », quel que soit le calendrier choisi la seconde fois — sauf ceux d'un calendrier vidé depuis (§27.5a), qui sont importés à nouveau. L'aperçu et le bilan désignent un événement par son jour et son rang dans le fichier (« 19/04/2025 · événement n° 9 »), jamais par son titre ni par son UID.
 - **Écriture** par l'interface `Modules\Calendar\Api\CalendarImportWriterInterface` : les droits du compte qui importe sur le calendrier choisi sont recalculés depuis son compte à l'analyse et à chaque écriture, y compris l'année scoute dans laquelle ses sections sont lues (la sienne, jamais celle de la personne qui fait avancer l'import) ; un calendrier devenu non modifiable fait ignorer l'événement (« Calendrier de destination non modifiable »). L'événement est créé **sans** notification « Nouvelle activité », sans rétrospective automatique, et sans rappel s'il est passé ; un événement à venir reçoit les rappels de tout événement.
+- **Titre** : le nom du calendrier de destination, entre crochets au début du titre (« [Dauphins] Réunion »), est retiré, puisque les flux l'ajoutent eux-mêmes (§27.5b). Seuls sont reconnus le nom de la section ou son code Desk, ou le nom du calendrier supplémentaire, sans égard à la casse, aux accents ni à la ponctuation. Tout autre texte entre crochets (« [Annulé] », une autre section, un ancien nom) reste, et un titre n'est jamais vidé. Les événements importés avant cette règle ont été nettoyés de la même façon, une seule fois ; ceux dont le début entre crochets n'est pas reconnu sont comptés au journal, par jour et calendrier, sans leur titre.
 - L'aperçu indique le calendrier de destination, la conversion des heures et le nombre d'événements antérieurs, récurrents et illisibles.
 
 ### 49.9 Galeries photo (import `galeries`)

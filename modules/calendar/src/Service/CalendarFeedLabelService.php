@@ -1,0 +1,83 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Modules\Calendar\Service;
+
+use Core\Config\AppClock;
+use Core\Service\DateInput;
+use Modules\Calendar\Repository\CalendarFeedLabelRepository;
+
+/**
+ * The calendar names the feeds are to use now, with the revision that says
+ * when they last changed (#2264).
+ *
+ * The change is noticed when a feed is served, by comparing with the names
+ * the last feed used. A section is renamed from more than one place — the
+ * section page, a Desk import — and none of them has to know that a feed
+ * exists.
+ */
+class CalendarFeedLabelService
+{
+    /** Attempts before giving up on a row another request keeps changing. */
+    private const ATTEMPTS = 3;
+
+    public function __construct(
+        private CalendarService $calendarService,
+        private CalendarFeedLabelRepository $repository
+    ) {
+    }
+
+    public function current(?\DateTimeImmutable $now = null): FeedLabels
+    {
+        $labels = $this->calendarService->feedLabelsByCalendarId();
+        $now ??= AppClock::now();
+
+        for ($attempt = 0; $attempt < self::ATTEMPTS; $attempt++) {
+            $stored = $this->repository->find();
+            if ($stored === null) {
+                // The first feed ever served with prefixes: every agenda
+                // already subscribed holds the bare titles.
+                $this->repository->insertFirst($labels, $now);
+                continue;
+            }
+
+            $renamed = $this->isAnyRenamed($stored['labels'], $labels);
+            if (!$renamed && $stored['labels'] === $labels) {
+                break;
+            }
+            // A calendar that appeared or went is recorded without a new
+            // revision: no event already in an agenda changed its title.
+            $this->repository->replace($stored['revision'], $labels, $renamed ? $now : null);
+        }
+
+        $stored = $this->repository->find();
+
+        return new FeedLabels(
+            $labels,
+            $stored['revision'] ?? 1,
+            $stored === null
+                ? $now
+                : DateInput::requireFromStorage($stored['changed_at'], 'calendar feed labels', AppClock::zone())
+        );
+    }
+
+    /**
+     * @param array<int, string> $before
+     * @param array<int, string> $after
+     */
+    private function isAnyRenamed(array $before, array $after): bool
+    {
+        foreach ($after as $calendarId => $label) {
+            if (isset($before[$calendarId]) && $before[$calendarId] !== $label) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
