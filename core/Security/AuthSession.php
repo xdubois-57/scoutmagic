@@ -255,16 +255,25 @@ class AuthSession
      * an identity, and the session is reopened first and must still hold the
      * same one (reopenedIdentity()). Neither 'issued_at' nor
      * 'authenticated_at' moves, so sessions_valid_from still ends it, and an
-     * extension never counts as a proof of identity. When another request
-     * extended it meanwhile, nothing is sent twice.
+     * extension never counts as a proof of identity. The session is reopened
+     * only on the day's due request, and checked again once reopened: when
+     * another request extended it meanwhile, nothing is sent twice.
      */
     public static function extendCookie(int $now): bool
     {
+        // Read from the copy in memory first: on the other requests of the
+        // day, the session file is neither reopened nor locked again.
+        if (!SessionManager::isDueForExtension(self::cookieExtendedAt(), $now)) {
+            return false;
+        }
         $before = SessionStore::get(self::SESSION_KEY, []);
         if (!is_array($before) || !isset($before['user_account_id']) || self::reopenedIdentity($before) === null) {
             return false;
         }
-        if (!SessionManager::isDueForExtension(self::cookieExtendedAt(), $now)) {
+        // Read again from the reopened session: another request may have
+        // extended it since this one read its copy.
+        $reopenedAt = SessionStore::get(self::COOKIE_EXTENDED_KEY);
+        if (!SessionManager::isDueForExtension(is_int($reopenedAt) ? $reopenedAt : null, $now)) {
             return false;
         }
         if (!SessionManager::sendExtendedCookie($now)) {

@@ -437,6 +437,28 @@ class AuthSessionTest extends TestCase
         $this->assertSame($now, AuthSession::cookieExtendedAt());
     }
 
+    /**
+     * The day's other requests read the date from the copy in memory: the
+     * session closed early by `public/index.php` is not reopened, so its
+     * file is not locked again for the rest of the request.
+     */
+    public function testARequestNotDueNeverReopensTheSession(): void
+    {
+        $this->startTestSession();
+        \Core\Security\CsrfGuard::generateToken();
+        AuthSession::login(42, 'pwa@example.com', 'identified');
+        $now = time() + 5;
+        $this->assertTrue(AuthSession::extendCookie($now));
+        session_write_close();
+
+        $this->assertFalse(AuthSession::extendCookie($now + 3600));
+        $this->assertNotSame(PHP_SESSION_ACTIVE, session_status());
+
+        // Leave no signed-in session file behind for the next test.
+        session_start();
+        session_destroy();
+    }
+
     /** Never an extension without an identity to extend. */
     public function testNothingIsExtendedWithoutASignedInSession(): void
     {
