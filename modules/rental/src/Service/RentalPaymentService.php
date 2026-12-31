@@ -2010,7 +2010,9 @@ class RentalPaymentService
     }
 
     /**
-     * @return array{id: int, name: string, iban: ?string, holder_name: ?string, section_id: ?int}|null
+     * @return array{
+     *     id: int, name: string, label: string, iban: ?string, holder_name: ?string, section_id: ?int
+     * }|null
      */
     private function accountById(?int $accountId): ?array
     {

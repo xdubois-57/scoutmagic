@@ -64,7 +64,12 @@ class ResponseColumns
      */
     private array $standings = [];
 
-    /** @var array<int, array{id: int, name: string, iban: ?string, holder_name: ?string, section_id: ?int}>|null */
+    /**
+     * @var array<
+     *     int,
+     *     array{id: int, name: string, label: string, iban: ?string, holder_name: ?string, section_id: ?int}
+     * >|null
+     */
     private ?array $accounts = null;
 
     public function __construct(
