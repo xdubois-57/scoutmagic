@@ -260,8 +260,9 @@ final class PaymentCampaignsArchive
      */
     private static function isStorable(array $values): bool
     {
-        return array_filter($values, 'is_string') === $values
-            && strlen((string) json_encode($values, JSON_UNESCAPED_UNICODE)) <= CampaignImportInterface::MAX_MERGE_BYTES;
+        $bytes = strlen((string) json_encode($values, JSON_UNESCAPED_UNICODE));
+
+        return array_filter($values, 'is_string') === $values && $bytes <= CampaignImportInterface::MAX_MERGE_BYTES;
     }
 
     private static function categoryKey(mixed $category): ?string
