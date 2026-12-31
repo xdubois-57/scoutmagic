@@ -45,7 +45,19 @@ final class PasskeyOffer
     public static function take(string $continueTo): void
     {
         SessionStore::remove(self::SESSION_KEY);
-        SessionStore::set(self::CONTINUE_KEY, $continueTo);
+        SessionStore::set(self::CONTINUE_KEY, self::isThisPage($continueTo) ? '/' : $continueTo);
+    }
+
+    /**
+     * Whether a target is this page itself, query string or not: a sign-in
+     * started at `/login?return=/connexion/cle-numerique` would otherwise
+     * go on to the page it is on, forever, on a device that cannot create a key.
+     */
+    public static function isThisPage(string $path): bool
+    {
+        $bare = strtok($path, '?#');
+
+        return rtrim($bare === false ? $path : $bare, '/') === self::PATH;
     }
 
     /** Where the page goes on: the sign-in's own target, kept by take(). */
@@ -63,7 +75,7 @@ final class PasskeyOffer
     {
         $path = SessionStore::get(self::CONTINUE_KEY);
 
-        return is_string($path) ? SafeRedirect::loginReturnPath($path) : null;
+        return is_string($path) && !self::isThisPage($path) ? SafeRedirect::loginReturnPath($path) : null;
     }
 
     public static function forget(): void

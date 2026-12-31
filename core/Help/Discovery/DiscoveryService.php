@@ -75,7 +75,8 @@ class DiscoveryService
      *
      * @var string[]
      */
-    private const NEVER_ON = ['/aide', '/api', '/cookies', '/login', '/offline'];
+    // `/connexion/cle-numerique` is a step of the sign-in (issue #2261, D15).
+    private const NEVER_ON = ['/aide', '/api', '/connexion/cle-numerique', '/cookies', '/login', '/offline'];
 
     public function __construct(
         private readonly HelpService $helpService,

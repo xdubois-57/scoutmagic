@@ -61,7 +61,8 @@ class PasskeyOfferController extends AbstractController
         } elseif ($choice === 'later') {
             PasskeyOfferCookie::postpone(time());
         }
-        PasskeyOffer::forget();
+        // The target stays: another tab of the same sign-in still goes on
+        // there. The next sign-in forgets it (AuthController::admit()).
 
         return $this->redirect($continueTo);
     }

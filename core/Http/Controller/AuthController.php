@@ -1023,22 +1023,42 @@ class AuthController extends AbstractController
         if (!PasskeyOfferCookie::allowsOffer(PasskeyOfferCookie::read(), time())) {
             return;
         }
-        if ($this->strongAuth?->statusOf($accountId, Role::fromString(AuthSession::getRole()))->isIncomplete()) {
-            return;
-        }
-        // The mandatory steps first (D15): an account that has not given its
-        // name yet meets « Complétez votre profil », never this.
-        $account = $this->authService->getUserById($accountId);
-        if ($account !== null && !ProfileCompletionGate::isComplete($account)) {
+        // Optional: a lookup that fails leaves the offer out, never the
+        // sign-in that is already established.
+        try {
+            if ($this->strongAuth?->statusOf($accountId, Role::fromString(AuthSession::getRole()))->isIncomplete()) {
+                return;
+            }
+            // The mandatory steps first (D15): an account that has not given
+            // its name yet meets « Complétez votre profil », never this.
+            $account = $this->authService->getUserById($accountId);
+            if ($account !== null && !ProfileCompletionGate::isComplete($account)) {
+                return;
+            }
+        } catch (\Throwable $error) {
+            error_log('ScoutMagic: the passkey offer was left out after a failed lookup (' . $error::class . ').');
             return;
         }
         PasskeyOffer::arm();
     }
 
-    /** Where a sign-in goes next: the key's offer when it is due, else the page asked for. */
+    /**
+     * Where a sign-in goes next: the key's offer when it is due, else the
+     * page asked for. A magic link's polling window that answers after the
+     * link's own tab has shown the offer finds the target moved there: it
+     * goes on to it too, unless a newer one was asked since (a
+     * reconfirmation keeps the offer's state, so its target comes first).
+     */
     private function afterSignIn(): string
     {
-        return PasskeyOffer::isArmed() ? PasskeyOffer::PATH : LoginReturn::consume();
+        if (PasskeyOffer::isArmed()) {
+            return PasskeyOffer::PATH;
+        }
+        if (LoginReturn::target() !== '/') {
+            return LoginReturn::consume();
+        }
+
+        return PasskeyOffer::keptTarget() ?? '/';
     }
 
     /**

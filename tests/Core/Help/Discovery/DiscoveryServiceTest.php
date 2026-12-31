@@ -529,6 +529,7 @@ class DiscoveryServiceTest extends TestCase
             'un autre endpoint' => ['/api/aide/decouverte'],
             'les préférences cookies' => ['/cookies'],
             'la connexion' => ['/login'],
+            'la proposition de clé numérique' => ['/connexion/cle-numerique'],
             'la page hors connexion' => ['/offline'],
         ];
     }

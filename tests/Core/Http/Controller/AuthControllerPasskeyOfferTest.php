@@ -164,11 +164,41 @@ final class AuthControllerPasskeyOfferTest extends TestCase
         $this->assertFalse(PasskeyOffer::isArmed());
     }
 
+    /** The offer is optional: a lookup that fails leaves it out, never the sign-in already made. */
+    public function testAFailedLookupLeavesTheOfferOutNotTheSignIn(): void
+    {
+        LoginReturn::remember('/r/abc123');
+
+        $data = $this->signInWithPassword($this->controller(lookupFails: true), 'down@example.com');
+
+        $this->assertTrue($data['success']);
+        $this->assertSame('/r/abc123', $data['redirect']);
+        $this->assertFalse(PasskeyOffer::isArmed());
+    }
+
+    /**
+     * A magic link's polling window that answers after the link's own tab
+     * has shown the offer goes on to the page the offer kept — unless a
+     * newer page was asked since.
+     */
+    public function testALatePollGoesOnWhereTheOfferKept(): void
+    {
+        $afterSignIn = new \ReflectionMethod(AuthController::class, 'afterSignIn');
+        $controller = $this->controller();
+        PasskeyOffer::take('/r/abc123');
+
+        $this->assertSame('/r/abc123', $afterSignIn->invoke($controller));
+
+        LoginReturn::remember('/r/newer');
+        $this->assertSame('/r/newer', $afterSignIn->invoke($controller));
+    }
+
     private function controller(
         bool $withWebAuthn = true,
         ?StrongAuthStatus $status = null,
         ?UserAccount $signsInByKey = null,
-        bool $profileOf = false
+        bool $profileOf = false,
+        bool $lookupFails = false
     ): AuthController {
         $twig = $this->createStub(Environment::class);
         $twig->method('render')->willReturn('<html></html>');
@@ -193,6 +223,11 @@ final class AuthControllerPasskeyOfferTest extends TestCase
                 $webAuthn->method('verifyAuthentication')->willReturn($signsInByKey);
             }
             $controller->setWebAuthnService($webAuthn);
+        }
+        if ($lookupFails) {
+            $policy = $this->createStub(StrongAuthPolicy::class);
+            $policy->method('statusOf')->willThrowException(new \RuntimeException('database down'));
+            $controller->setStrongAuth($policy);
         }
         if ($status !== null) {
             $policy = $this->createStub(StrongAuthPolicy::class);

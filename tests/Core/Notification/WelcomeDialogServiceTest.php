@@ -208,6 +208,7 @@ final class WelcomeDialogServiceTest extends TestCase
             'une réponse JSON' => ['/api/push-subscription'],
             'les préférences cookies' => ['/cookies'],
             'la page de connexion' => ['/login'],
+            'la proposition de clé numérique' => ['/connexion/cle-numerique'],
             'la page hors connexion' => ['/offline'],
         ];
     }

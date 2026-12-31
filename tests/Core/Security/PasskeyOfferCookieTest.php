@@ -25,6 +25,7 @@ final class PasskeyOfferCookieTest extends TestCase
     {
         CookieHelper::recordWith(null);
         unset($_COOKIE[PasskeyOfferCookie::NAME]);
+        unset($_COOKIE[PasskeyOfferCookie::NAME]);
     }
 
     public function testNoAnswerYetAllowsTheOffer(): void
@@ -89,6 +90,21 @@ final class PasskeyOfferCookieTest extends TestCase
             $this->assertGreaterThanOrEqual($before + $days * 86400, $options['expires']);
             $this->assertLessThanOrEqual($after + $days * 86400, $options['expires']);
         }
+    }
+
+    /** A key created in another tab meanwhile stays known: a late « Plus tard » or « Ne plus » writes nothing. */
+    public function testAKeyCreatedHereIsNeverOverwrittenByAnOlderAnswer(): void
+    {
+        $written = [];
+        CookieHelper::recordWith(static function (string $name, string $value) use (&$written): void {
+            $written[] = $name . '=' . $value;
+        });
+        $_COOKIE[PasskeyOfferCookie::NAME] = 'created';
+
+        PasskeyOfferCookie::decline();
+        PasskeyOfferCookie::postpone(self::NOW);
+
+        $this->assertSame([], $written);
     }
 
     public function testReadTakesTheBrowsersValue(): void

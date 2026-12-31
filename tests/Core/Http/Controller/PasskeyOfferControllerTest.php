@@ -143,6 +143,30 @@ final class PasskeyOfferControllerTest extends TestCase
         $this->assertSame('/r/abc123', $response->getHeaders()['Location']);
     }
 
+    /** A sign-in started at `/login?return=/connexion/cle-numerique` never goes on to the offer itself. */
+    public function testTheOfferIsNeverItsOwnDestination(): void
+    {
+        LoginReturn::remember(PasskeyOffer::PATH . '?x=1');
+        PasskeyOffer::arm();
+
+        $html = $this->controller->show(self::get(), [])->getBody();
+        $again = $this->controller->show(self::get(), []);
+
+        $this->assertStringContainsString('data-continue-to="/"', $html);
+        $this->assertSame('/', $again->getHeaders()['Location']);
+    }
+
+    /** Answered in one tab, the offer still sends another tab of the same sign-in on. */
+    public function testAnAnsweredOfferStillSendsAnotherTabOn(): void
+    {
+        $this->spendOffer('/r/abc123');
+        $this->controller->answer($this->answer('later'), []);
+
+        $other = $this->controller->show(self::get(), []);
+
+        $this->assertSame('/r/abc123', $other->getHeaders()['Location']);
+    }
+
     private function spendOffer(string $target): void
     {
         LoginReturn::remember($target);

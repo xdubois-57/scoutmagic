@@ -99,12 +99,26 @@ describe('passkey-offer.js', () => {
         expect(el('[data-offer-step="done"]').hidden).toBe(true);
     });
 
-    it('sends an old sign-in to confirm it again', async () => {
-        const { assign } = await boot({ result: { status: 'reauth', message: 'x', reauthUrl: '/login?reauth=1' } });
+    it('sends an old sign-in to confirm it again, back towards the page asked for', async () => {
+        const { assign } = await boot({
+            result: { status: 'reauth', message: 'x', reauthUrl: '/login?return=%2Faccount%2Fsecurity&reauth=1' },
+        });
 
         el('[data-offer-create-button]').click();
         await flush();
 
-        expect(assign).toHaveBeenCalledWith('/login?reauth=1');
+        expect(assign).toHaveBeenCalledWith('/login?return=%2Fr%2Fabc123&reauth=1');
+    });
+
+    it('never sends the confirmation back to the offer itself', async () => {
+        el('[data-passkey-offer]').dataset.continueTo = '/connexion/cle-numerique?x=1';
+        const { assign } = await boot({
+            result: { status: 'reauth', message: 'x', reauthUrl: '/login?return=%2Faccount%2Fsecurity' },
+        });
+
+        el('[data-offer-create-button]').click();
+        await flush();
+
+        expect(assign).toHaveBeenCalledWith('/login?return=%2Faccount%2Fsecurity');
     });
 });

@@ -75,14 +75,19 @@ final class PasskeyOfferCookie
         self::write(self::CREATED);
     }
 
+    /** Never over `created`: a key made in another tab meanwhile stays known. */
     public static function decline(): void
     {
-        self::write(self::NEVER);
+        if (!self::keyCreatedHere(self::read())) {
+            self::write(self::NEVER);
+        }
     }
 
     public static function postpone(int $now): void
     {
-        self::write(self::LATER . $now);
+        if (!self::keyCreatedHere(self::read())) {
+            self::write(self::LATER . $now);
+        }
     }
 
     /**

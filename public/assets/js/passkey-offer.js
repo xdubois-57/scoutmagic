@@ -17,6 +17,27 @@
     const continueTo = card.dataset.continueTo || '/';
     const passkeys = window.ScoutMagicPasskeys;
 
+    /**
+     * The sign-in again, after a page left open too long, goes back to the
+     * page that was asked for: the registration's own `return` is
+     * « Mon compte ». The sign-in then arms this offer again. Never this
+     * page itself, which would only send itself on.
+     *
+     * @param {string} reauthUrl
+     * @param {string} target
+     * @returns {string}
+     */
+    function reauthTowards(reauthUrl, target) {
+        if (target.split(/[?#]/)[0].replace(/\/+$/, '') === '/connexion/cle-numerique') {
+            return reauthUrl;
+        }
+        // Any base: only the path and the query are kept.
+        const url = new URL(reauthUrl, 'https://site.invalid');
+        url.searchParams.set('return', target);
+
+        return url.pathname + url.search + url.hash;
+    }
+
     function goOn() {
         window.location.replace(continueTo);
     }
@@ -71,7 +92,7 @@
                 return;
             }
             if (result.status === 'reauth' && result.reauthUrl) {
-                window.location.assign(result.reauthUrl);
+                window.location.assign(reauthTowards(result.reauthUrl, continueTo));
                 return;
             }
             say(result.message ?? 'L\'enregistrement a échoué.');
