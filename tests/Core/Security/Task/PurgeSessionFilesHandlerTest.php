@@ -170,6 +170,83 @@ class PurgeSessionFilesHandlerTest extends TestCase
         $this->assertFileExists($other, 'only PHP\'s own session files are this task\'s to judge');
     }
 
+    /**
+     * Issue #2261 (D17): the installed application's session lives 90 days
+     * after its last extension, so its file is kept while a browser session's
+     * file of the same age goes — the rule SessionRevalidator applies.
+     */
+    public function testAnInstalledAppSessionOutlivesABrowserOneUntilNinetyDays(): void
+    {
+        $day = 86400;
+        $browser = $this->file('sess_browser', '_auth|a:0:{}', 35 * $day);
+        $installed = $this->file('sess_installed', $this->extended($this->now - 40 * $day), 35 * $day);
+        $lastDay = $this->file('sess_last_day', $this->extended($this->now - 89 * $day), 89 * $day);
+        $spentMarker = $this->file('sess_spent', $this->extended($this->now - 91 * $day), 60 * $day);
+        $tooOld = $this->file('sess_too_old', $this->extended($this->now), 91 * $day);
+
+        $result = (new PurgeSessionFilesHandler($this->directory))->purge($this->now);
+
+        $this->assertSame(3, $result['deleted']);
+        $this->assertFileDoesNotExist($browser, 'a browser session ends 30 days after its sign-in');
+        $this->assertFileExists($installed, 'an installed app session extended 40 days ago is live');
+        $this->assertFileExists($lastDay, 'and still on its 89th day');
+        $this->assertFileDoesNotExist($spentMarker, 'an extension more than 90 days old has expired');
+        $this->assertFileDoesNotExist($tooOld, 'past 90 days idle, nothing is read and the file goes');
+    }
+
+    /** @return array<string, array{string}> */
+    public static function notAnExtension(): array
+    {
+        $at = (string) time();
+
+        return [
+            'the date further in the file, inside a value a visitor typed' => [
+                '_login_return|s:33:"_cookie_extended_at|i:' . $at . ';";_auth|a:0:{}',
+            ],
+            'the date after another key' => ['_auth|a:0:{}_cookie_extended_at|i:' . $at . ';'],
+            'a date that is not an integer' => ['_cookie_extended_at|s:10:"' . $at . '";_auth|a:0:{}'],
+        ];
+    }
+
+    /** Only the session's FIRST key, an integer, counts as an extension. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('notAnExtension')]
+    public function testOnlyTheFirstKeyCountsAsAnExtension(string $data): void
+    {
+        $file = $this->file('sess_forged', $data, 35 * 86400);
+
+        (new PurgeSessionFilesHandler($this->directory))->purge($this->now);
+
+        $this->assertFileDoesNotExist($file);
+    }
+
+    /**
+     * The extension's date is the first key of the file PHP really writes,
+     * even when other keys were written before and after it. Alone in its
+     * process: a session cannot start once PHPUnit has printed anything.
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    public function testTheExtensionIsTheFirstKeyOfTheFilePhpWrites(): void
+    {
+        $previous = $_SESSION ?? null;
+        ini_set('session.serialize_handler', 'php');
+        session_save_path($this->directory);
+        session_id('extended' . bin2hex(random_bytes(8)));
+        session_start(['use_cookies' => 0, 'use_strict_mode' => 0, 'cache_limiter' => '']);
+        \Core\Security\CsrfGuard::generateToken();
+        \Core\Security\AuthSession::login(7, 'pwa@example.com', 'identified', str_repeat('a', 64));
+        $this->assertTrue(\Core\Security\AuthSession::extendCookie($this->now - 40 * 86400));
+        \Core\Http\FlashMessage::set('success', 'Enregistré.');
+        $file = $this->directory . '/sess_' . session_id();
+        session_write_close();
+        $_SESSION = $previous;
+        touch($file, $this->now - 35 * 86400);
+
+        (new PurgeSessionFilesHandler($this->directory))->purge($this->now);
+
+        $this->assertFileExists($file);
+        $this->assertStringStartsWith('_cookie_extended_at|i:', (string) file_get_contents($file));
+    }
+
     public function testAPassStopsAtItsBoundAndSaysSo(): void
     {
         for ($i = 0; $i < 5; $i++) {
@@ -273,6 +350,12 @@ class PurgeSessionFilesHandlerTest extends TestCase
         $result = (new PurgeSessionFilesHandler($this->directory . '/absent'))->purge($this->now);
 
         $this->assertSame(['deleted' => 0, 'complete' => true, 'skip' => 0], $result);
+    }
+
+    /** A signed-in session the installed application extended at $at, as PHP writes it. */
+    private function extended(int $at): string
+    {
+        return '_cookie_extended_at|i:' . $at . ';_auth|a:1:{s:15:"user_account_id";i:7;}';
     }
 
     private function file(string $name, string $content, int $ageSeconds): string

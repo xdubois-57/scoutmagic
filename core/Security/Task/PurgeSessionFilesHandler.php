@@ -13,6 +13,7 @@ use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
+use Core\Security\AuthSession;
 use Core\Security\SessionManager;
 use Core\Security\WebAuthnService;
 
@@ -32,7 +33,12 @@ use Core\Security\WebAuthnService;
  *
  * - a file not written for longer than the cookie's lifetime: no browser
  *   still holds a cookie for it, and SessionRevalidator would refuse it
- *   anyway;
+ *   anyway. That lifetime is 30 days, or 90 after the installed
+ *   application last had the cookie sent again (issue #2261, D17): a file
+ *   idle for 30 to 90 days is read, and kept only while the date of that
+ *   extension, which SessionStore::prepend() writes as its FIRST key, is
+ *   less than 90 days old — the very rule SessionRevalidator applies.
+ *   Past 90 days it goes unread;
  * - a PASSING file older than a day: empty, or holding nothing but what a
  *   visit leaves behind by itself — the CSRF token every page writes, the
  *   page to return to after signing in, a flash message never shown
@@ -72,12 +78,16 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
     /** A passing file is a few hundred octets; a larger one is not read. */
     private const PASSING_FILE_MAX_BYTES = 16384;
 
+    /** Enough of a file's head to hold its first key when that is the extension's date. */
+    private const EXTENSION_HEAD_BYTES = 64;
+
     /**
      * What a visit writes without anybody doing anything: CsrfGuard's token,
      * LoginReturn's path and FlashMessage's message — and the challenge of a
      * passkey sign-in never finished, which lapses within minutes and which
      * anybody can ask for (issue #2043). Any other key — a
-     * sign-in, a link awaited, a code typed — keeps the file its 30 days.
+     * sign-in, a link awaited, a code typed — keeps the file its 30 days
+     * (or the installed application's 90, see above).
      */
     private const PASSING_KEYS = [
         '_csrf_token',
@@ -205,12 +215,22 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
             if ($stat === false || !$this->mayBeStale($stat['mtime'], $stat['size'], $now)) {
                 return false;
             }
-            if ($now - $stat['mtime'] <= SessionManager::COOKIE_LIFETIME_SECONDS) {
-                // A file that could not be read whole proves nothing: kept.
-                $data = stream_get_contents($file);
-                if ($data === false || strlen($data) !== $stat['size'] || !self::isPassing($data)) {
-                    return false;
-                }
+            $age = $now - $stat['mtime'];
+            if ($age > SessionManager::INSTALLED_APP_IDLE_LIFETIME_SECONDS) {
+                return @unlink($path);
+            }
+            if ($age > SessionManager::COOKIE_LIFETIME_SECONDS) {
+                // Past a browser's thirty days: only the installed
+                // application's session may still be live. A head that
+                // could not be read proves nothing: kept, until 90 days.
+                $head = fread($file, self::EXTENSION_HEAD_BYTES);
+
+                return $head !== false && !self::isExtendedBeyond($head, $now) && @unlink($path);
+            }
+            // A file that could not be read whole proves nothing: kept.
+            $data = stream_get_contents($file);
+            if ($data === false || strlen($data) !== $stat['size'] || !self::isPassing($data)) {
+                return false;
             }
 
             return @unlink($path);
@@ -229,6 +249,23 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
 
         return $age > SessionManager::COOKIE_LIFETIME_SECONDS
             || ($size <= self::PASSING_FILE_MAX_BYTES && $age > self::PASSING_FILE_MAX_AGE_SECONDS);
+    }
+
+    /**
+     * Whether a session file, of which $head is the start, was extended by the
+     * installed application less than its idle lifetime before $now
+     * (SessionManager::cookieExpiresAt()). Only its FIRST key is looked at,
+     * an integer and nothing else: a value further on, which a visitor may
+     * have typed, can never pass for it.
+     */
+    private static function isExtendedBeyond(string $head, int $now): bool
+    {
+        $pattern = '/\A' . preg_quote(AuthSession::COOKIE_EXTENDED_KEY, '/') . '\|i:(\d{1,19});/';
+        if (preg_match($pattern, $head, $match) !== 1) {
+            return false;
+        }
+
+        return min((int) $match[1], $now) + SessionManager::INSTALLED_APP_IDLE_LIFETIME_SECONDS > $now;
     }
 
     /**
