@@ -67,4 +67,20 @@ class StrongAuthRepository
 
         return $stmt->rowCount() > 0;
     }
+
+    /**
+     * The address no longer reaches any member (DetachedCredentialsService,
+     * issue #2043): the choice and the app were the former holder's, and
+     * left behind they would lock out whoever receives the address next —
+     * the choice refusing the link, the app asking a code only the former
+     * holder's phone produces. Both go with the password, in the caller's
+     * transaction.
+     */
+    public function retire(int $userAccountId): void
+    {
+        $this->pdo->prepare('UPDATE user_accounts SET strong_auth_chosen_at = NULL WHERE id = ?')
+            ->execute([$userAccountId]);
+        $this->pdo->prepare('DELETE FROM account_totp_secrets WHERE user_account_id = ?')
+            ->execute([$userAccountId]);
+    }
 }
