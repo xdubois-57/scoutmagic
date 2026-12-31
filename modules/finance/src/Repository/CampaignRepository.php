@@ -157,6 +157,13 @@ class CampaignRepository
         return $stmt !== false ? array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN)) : [];
     }
 
+    /** @param string[] $mergeColumns */
+    public function setMergeColumns(int $id, array $mergeColumns): void
+    {
+        $stmt = $this->pdo->prepare('UPDATE finance_campaigns SET merge_columns = ? WHERE id = ?');
+        $stmt->execute([json_encode(array_values($mergeColumns), JSON_UNESCAPED_UNICODE) ?: '[]', $id]);
+    }
+
     public function setStatus(int $id, string $status, ?string $closedAt): void
     {
         $stmt = $this->pdo->prepare('UPDATE finance_campaigns SET status = ?, closed_at = ? WHERE id = ?');

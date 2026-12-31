@@ -665,6 +665,13 @@ class ExpectedReceivableRepository
         return array_map([$this, 'hydrate'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
     }
 
+    /** Names the member who owes a receivable raised without one. */
+    public function setMember(int $id, int $memberId): void
+    {
+        $stmt = $this->pdo->prepare('UPDATE finance_expected_receivables SET member_id = ? WHERE id = ?');
+        $stmt->execute([$memberId, $id]);
+    }
+
     /**
      * Marks a receivable abandoned, or lifts the abandon ($at === null).
      *
