@@ -11,6 +11,7 @@ namespace Modules\Finance\Service;
 use Core\Money\TypedAmount;
 use Core\Service\SpreadsheetRows;
 use Core\Service\TextNormalizerService;
+use Modules\Finance\Api\CampaignImportInterface;
 use Modules\Finance\Repository\MemberLookupRepository;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx as XlsxReader;
 
@@ -55,7 +56,7 @@ class CampaignImportService
      * never gets this far ({@see TypedAmount}): the ceiling stops a
      * missing separator, « 4500 » cents typed as euros and the like.
      */
-    public const MAX_AMOUNT_CENTS = 500000;
+    public const MAX_AMOUNT_CENTS = CampaignImportInterface::MAX_AMOUNT_CENTS;
 
     /**
      * Above this many euros a value is not an amount anybody meant, and

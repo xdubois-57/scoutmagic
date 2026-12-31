@@ -114,6 +114,8 @@ final class CampaignImportOnMysqlTest extends TestCase
         $this->assertSame('', $campaign->sourceFilename);
         $this->assertNull($campaign->notifiedAt);
         $this->assertSame(['Section'], $campaign->mergeColumns);
+        $this->assertSame($this->accountId, $this->writer->accountIdOf($id));
+        $this->assertNull($this->writer->accountIdOf(999999));
         $this->assertSame(1, $this->journalled('campaign_imported'));
         $this->assertSame(0, $this->journalled('campaign_created'));
     }
@@ -151,6 +153,20 @@ final class CampaignImportOnMysqlTest extends TestCase
         $this->writer->addRow($id, $this->row(mergeFields: ['Section' => 'Louveteaux', 'Totem' => 'Bagheera']));
 
         $this->assertSame(['Section', 'Totem'], $this->campaigns->findById($id)?->mergeColumns);
+    }
+
+    /** The column holding them is a TEXT: cut short, the purge would no longer find the campaign. */
+    public function testALineWhoseNewColumnsNoLongerFitIsRefused(): void
+    {
+        $id = $this->campaign([str_repeat('a', 40000)]);
+
+        try {
+            $this->writer->addRow($id, $this->row(mergeFields: [str_repeat('b', 30000) => 'x']));
+            $this->fail('The line was written.');
+        } catch (FinanceException) {
+            $this->assertCount(1, $this->campaigns->findById($id)->mergeColumns ?? []);
+            $this->assertSame(0, $this->rows->countByCampaignId($id));
+        }
     }
 
     public function testAMovementOfTheCampaignPaysAndAnEarlierOneNeverDoes(): void

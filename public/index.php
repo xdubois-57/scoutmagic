@@ -15854,6 +15854,11 @@ if ($isEnabled('data_migration')) {
     $dataMigrationImporters->add(new \Modules\DataMigration\Importer\FinanceMovementNotesImporter(
         $financeMovementNoteImportForOthers ?? null
     ));
+    $dataMigrationImporters->add(new \Modules\DataMigration\Importer\PaymentCampaignsImporter(
+        $financeCampaignImportForOthers ?? null,
+        $memberRepo,
+        new \Modules\DataMigration\Repository\ItemMappingRepository($pdo)
+    ));
     $dataMigrationImporters->add(new \Modules\DataMigration\Importer\MemberPhotosImporter(
         $memberRepo,
         new \Core\Photo\ImportedMemberPhotoWriter(

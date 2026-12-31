@@ -11,6 +11,7 @@ namespace Modules\Finance\Service;
 use Core\File\EncryptedFileStorageService;
 use Core\Journal\JournalService;
 use Core\Security\Role;
+use Modules\Finance\Api\CampaignImportInterface;
 use Modules\Finance\Api\ExpectedReceivableInterface;
 use Modules\Finance\Api\FinanceException;
 use Modules\Finance\File\FinanceAccountOwnershipChecker;
@@ -50,8 +51,6 @@ use Modules\Finance\Repository\CampaignRowRepository;
 class CampaignService
 {
     public const SOURCE_MODULE = 'finance';
-    /** The width of `finance_campaigns.label`. */
-    public const MAX_LABEL_LENGTH = 150;
 
     /** The gestures a closed campaign refuses — the `action` its journal line names. */
     public const ACTION_REMINDER = 'reminder';
@@ -120,7 +119,7 @@ class CampaignService
         if ($label === '') {
             throw new FinanceException('Donnez un nom à la campagne.');
         }
-        if (mb_strlen($label) > self::MAX_LABEL_LENGTH) {
+        if (mb_strlen($label) > CampaignImportInterface::MAX_LABEL_LENGTH) {
             throw new FinanceException('Le nom de la campagne est trop long (150 caractères au maximum).');
         }
 

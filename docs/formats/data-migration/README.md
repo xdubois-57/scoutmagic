@@ -11,7 +11,7 @@ versions, les empreintes SHA-256, les identifiants stables et le
 dédoublonnage, les limites, les années scoutes passées). Le document de
 chaque format en précise le contenu.
 
-## Les neuf imports
+## Les dix imports
 
 Un import n'est proposé que si son module est actif sur le site qui
 importe, en plus du module « Migration de données » lui-même. ScoutMagic
@@ -29,6 +29,7 @@ majeure.
 | Endroits de camp | `scoutmagic-camp-places` | `1.0.0` | Camps (`camps`) | [`camp-places.md`](camp-places.md) |
 | Inscriptions de l'année suivante | `scoutmagic-next-year-registrations` | `1.0.0` | Inscriptions (`registration`) | [`next-year-registrations.md`](next-year-registrations.md) |
 | Catégories et commentaires des mouvements | — (un classeur Excel `.xlsx`, sans manifeste) | — | Finances (`finance`) | [`finance-movement-notes.md`](finance-movement-notes.md) |
+| Campagnes de paiement | `scoutmagic-payment-campaigns` | `1.0.0` | Finances (`finance`) | [`payment-campaigns.md`](payment-campaigns.md) |
 
 Le nom du format historique des courriels s'écrit avec un point
 (`scoutmagic.email-history`), les autres avec un tiret : c'est la valeur
@@ -55,6 +56,7 @@ se décrit mieux en code qu'en fichier binaire :
 | Endroits de camp | `scoutmagic-camp-places/` | `endroits-de-camp.zip` |
 | Inscriptions de l'année suivante | `scoutmagic-next-year-registrations/` | `exemple-valide.zip` |
 | Catégories et commentaires des mouvements | `finance-movement-notes/` | `exemple.xlsx` (un classeur, pas un ZIP) |
+| Campagnes de paiement | `scoutmagic-payment-campaigns/` | `exemple.zip` |
 
 Leurs données sont inventées et ne correspondent à aucune unité réelle.
 

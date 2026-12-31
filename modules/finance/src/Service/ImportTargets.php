@@ -18,9 +18,6 @@ use Modules\Finance\Repository\CategoryRepository;
 /** The accounts and categories a migration names: see Api\ImportTargetsInterface. */
 abstract class ImportTargets implements ImportTargetsInterface
 {
-    /** The width of `finance_categories.name`. */
-    private const MAX_CATEGORY_NAME = 100;
-
     public function __construct(
         protected AccountRepository $accounts,
         protected CategoryRepository $categories,

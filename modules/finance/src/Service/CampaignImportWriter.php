@@ -59,10 +59,15 @@ final class CampaignImportWriter extends ImportTargets implements CampaignImport
         return new CommunicationStanding($this->imposed->check($communication, $accountId));
     }
 
+    public function accountIdOf(int $campaignId): ?int
+    {
+        return $this->campaigns->findById($campaignId)?->accountId;
+    }
+
     public function createCampaign(ImportedCampaign $campaign): int
     {
         $label = trim($campaign->label);
-        if ($label === '' || mb_strlen($label) > CampaignService::MAX_LABEL_LENGTH) {
+        if ($label === '' || mb_strlen($label) > self::MAX_LABEL_LENGTH) {
             throw new FinanceException('Le nom de la campagne est vide ou trop long.');
         }
         if ($this->accounts->findById($campaign->accountId) === null) {
@@ -101,7 +106,7 @@ final class CampaignImportWriter extends ImportTargets implements CampaignImport
         if ($campaign === null) {
             throw new FinanceException("Cette campagne n'existe pas.");
         }
-        if ($row->amountCents <= 0 || $row->amountCents > CampaignImportService::MAX_AMOUNT_CENTS) {
+        if ($row->amountCents <= 0 || $row->amountCents > self::MAX_AMOUNT_CENTS) {
             throw new FinanceException('Le montant de cette ligne est nul, négatif ou au-delà du plafond.');
         }
         if (!DateInput::isIso($row->reconcileFrom)) {
@@ -121,7 +126,11 @@ final class CampaignImportWriter extends ImportTargets implements CampaignImport
         // announces would be kept for ever.
         $unannounced = array_diff(array_map('strval', array_keys($row->mergeFields)), $campaign->mergeColumns);
         if ($unannounced !== []) {
-            $this->campaigns->setMergeColumns($campaign->id, [...$campaign->mergeColumns, ...$unannounced]);
+            $columns = [...$campaign->mergeColumns, ...array_values($unannounced)];
+            if (strlen((string) json_encode($columns, JSON_UNESCAPED_UNICODE)) > self::MAX_MERGE_BYTES) {
+                throw new FinanceException('Les lignes de cette campagne ont trop de colonnes différentes.');
+            }
+            $this->campaigns->setMergeColumns($campaign->id, $columns);
         }
 
         $rowId = $this->rows->create(
