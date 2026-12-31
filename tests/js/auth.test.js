@@ -780,6 +780,131 @@ describe('auth.js: password login', () => {
     });
 });
 
+describe('auth.js: the authenticator app code after the password (#2261)', () => {
+    function buildDom() {
+        appendAll(
+            el('<button id="password-login-btn"></button>'),
+            el('<input id="password-email">'),
+            el('<input id="password-input" type="password">'),
+            el('<div id="password-code-section" class="d-none"><input id="password-code-input"><div id="password-code-error" class="d-none"></div></div>'),
+            el('<p id="password-code-lost" class="d-none"></p>'),
+            el('<div id="password-error" class="d-none"></div>'),
+            el('<div id="password-lockout" class="d-none"></div>'),
+            el('<input type="checkbox" id="policy-acknowledged-checkbox-password" value="0123456789ab" checked>'),
+            el('<div id="policy-acknowledged-error-password" class="d-none"></div>'),
+        );
+    }
+
+    const section = () => document.getElementById('password-code-section');
+    const codeInput = () => /** @type {HTMLInputElement} */ (document.getElementById('password-code-input'));
+    const click = () => document.getElementById('password-login-btn').dispatchEvent(new Event('click'));
+
+    async function ready() {
+        buildCoreDom();
+        buildDom();
+        /** @type {HTMLInputElement} */ (document.getElementById('password-email')).value = 'lea@example.org';
+        /** @type {HTMLInputElement} */ (document.getElementById('password-input')).value = 'pw';
+        await boot();
+    }
+
+    /** @param {...object} answers */
+    function answering(...answers) {
+        const queue = [...answers];
+        global.fetch = vi.fn(() => Promise.resolve({ json: () => Promise.resolve(queue.shift() ?? {}) }));
+    }
+
+    it('keeps the code field hidden after a wrong password', async () => {
+        await ready();
+        answering({ success: false, error: 'Identifiants invalides.' });
+        click();
+        await vi.waitFor(() => expect(document.getElementById('password-error').textContent).toBe('Identifiants invalides.'));
+        expect(section().classList.contains('d-none')).toBe(true);
+    });
+
+    it('reveals and focuses the code field in the same card when a code is required', async () => {
+        await ready();
+        answering({ success: false, code_required: true, code_token: 'abc' });
+        click();
+        await vi.waitFor(() => expect(section().classList.contains('d-none')).toBe(false));
+        expect(document.activeElement).toBe(codeInput());
+        expect(document.getElementById('password-code-lost').classList.contains('d-none')).toBe(false);
+        expect(document.getElementById('password-error').classList.contains('d-none')).toBe(true);
+    });
+
+    it('then sends the code with the page token, not the password again', async () => {
+        await ready();
+        answering({ success: false, code_required: true, code_token: 'abc' }, { success: true, redirect: '/r/x' });
+        Object.defineProperty(window, 'location', { configurable: true, value: { href: '' } });
+        click();
+        await vi.waitFor(() => expect(section().classList.contains('d-none')).toBe(false));
+        codeInput().value = '123 456';
+        click();
+        await vi.waitFor(() => expect(window.location.href).toBe('/r/x'));
+        expect(fetch).toHaveBeenLastCalledWith('/login/password/code', expect.objectContaining({
+            method: 'POST',
+            body: JSON.stringify({ code: '123 456', code_token: 'abc', _csrf_token: 'tok' }),
+        }));
+    });
+
+    it('shows a wrong code under the field and keeps the code step', async () => {
+        await ready();
+        answering({ success: false, code_required: true, code_token: 'abc' }, { success: false, error: 'Ce code ne correspond pas.' });
+        click();
+        await vi.waitFor(() => expect(section().classList.contains('d-none')).toBe(false));
+        codeInput().value = '000000';
+        click();
+        await vi.waitFor(() => expect(document.getElementById('password-code-error').textContent).toBe('Ce code ne correspond pas.'));
+        expect(section().classList.contains('d-none')).toBe(false);
+    });
+
+    it('asks nothing of the server for an empty code', async () => {
+        await ready();
+        answering({ success: false, code_required: true, code_token: 'abc' });
+        click();
+        await vi.waitFor(() => expect(section().classList.contains('d-none')).toBe(false));
+        click();
+        await Promise.resolve();
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(document.getElementById('password-code-error').classList.contains('d-none')).toBe(false);
+    });
+
+    it('goes back to the password step when the pending state expired', async () => {
+        await ready();
+        answering(
+            { success: false, code_required: true, code_token: 'abc' },
+            { success: false, code_expired: true, error: 'Le délai est dépassé. Saisissez de nouveau votre mot de passe.' },
+            {}
+        );
+        click();
+        await vi.waitFor(() => expect(section().classList.contains('d-none')).toBe(false));
+        codeInput().value = '123456';
+        click();
+        await vi.waitFor(() => expect(section().classList.contains('d-none')).toBe(true));
+        expect(document.getElementById('password-error').textContent).toContain('Le délai est dépassé');
+        click();
+        await vi.waitFor(() => expect(fetch).toHaveBeenLastCalledWith('/login/password', expect.anything()));
+    });
+
+    it('shows the lockout of the code', async () => {
+        await ready();
+        answering({ success: false, code_required: true, code_token: 'abc' }, { success: false, locked_seconds: 300 });
+        click();
+        await vi.waitFor(() => expect(section().classList.contains('d-none')).toBe(false));
+        codeInput().value = '123456';
+        click();
+        await vi.waitFor(() => expect(document.getElementById('password-lockout').textContent).toBe('Trop de tentatives. Réessayez dans 5 minute(s).'));
+    });
+
+    it('editing the address hides the code step again', async () => {
+        await ready();
+        answering({ success: false, code_required: true, code_token: 'abc' });
+        click();
+        await vi.waitFor(() => expect(section().classList.contains('d-none')).toBe(false));
+        document.getElementById('password-email').dispatchEvent(new Event('input'));
+        expect(section().classList.contains('d-none')).toBe(true);
+    });
+});
+
 describe('auth.js: "Mot de passe oublié ?"', () => {
     function buildForgotDom() {
         appendAll(

@@ -21,6 +21,7 @@ use Core\Photo\AccountPhotoService;
 use Core\Security\AccountAccessRevoker;
 use Core\Security\AccountSecurityAlertService;
 use Core\Security\AccountSecurityChange;
+use Core\Security\AuthenticatorAppService;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\Security\PasswordAuthMethod;
@@ -43,6 +44,17 @@ class AccountController extends AbstractController
     public function setTemporaryMemberExitJournal(TemporaryMemberExitJournal $exitJournal): void
     {
         $this->temporaryMemberExitJournal = $exitJournal;
+    }
+
+    private ?AuthenticatorAppService $authenticatorApps = null;
+
+    /**
+     * The « Application d'authentification » card (issue #2261). Unset,
+     * the card is not shown.
+     */
+    public function setAuthenticatorApps(AuthenticatorAppService $authenticatorApps): void
+    {
+        $this->authenticatorApps = $authenticatorApps;
     }
 
     public function __construct(
@@ -142,6 +154,9 @@ class AccountController extends AbstractController
             // this account reaches — a lasting access the holder could not
             // see anywhere before, beside « Déconnecter partout ».
             'secondary_emails' => $this->secondaryEmails?->listForAccount($account->email) ?? [],
+            // Issue #2261: its dates only, never its secret.
+            'authenticator_app_available' => $this->authenticatorApps !== null,
+            'authenticator_app' => $this->authenticatorApps?->find($account->id),
         ]);
     }
 

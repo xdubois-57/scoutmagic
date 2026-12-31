@@ -4900,6 +4900,10 @@ $router->addRoute('GET', '/rgpd/{version}', PageController::class, 'rgpdVersion'
 $router->addRoute('GET', '/login', AuthController::class, 'login', 'public', ['label' => 'Connexion', 'parents' => []]);
 $router->addRoute('POST', '/login/magic-link', AuthController::class, 'requestMagicLink', 'public');
 $router->addRoute('POST', '/login/password', AuthController::class, 'loginWithPassword', 'public');
+// The authenticator app's code after a right password (issue #2261): public,
+// since nobody is signed in yet — the pending state in the session and the
+// page's token are what it checks (Core\Security\PendingSecondFactor).
+$router->addRoute('POST', '/login/password/code', AuthController::class, 'loginWithCode', 'public');
 $router->addRoute('GET', '/login/passkey/options', AuthController::class, 'passkeyOptions', 'public');
 $router->addRoute('POST', '/login/passkey/verify', AuthController::class, 'passkeyVerify', 'public');
 $router->addRoute(
@@ -4993,6 +4997,32 @@ $router->addRoute(
 );
 $router->addRoute('POST', '/account/passkey/register', AccountController::class, 'passkeyRegister', 'identified');
 $router->addRoute('POST', '/account/passkey/delete', AccountController::class, 'passkeyDelete', 'identified');
+// « Application d'authentification » (issue #2261): configure it, change
+// phone, remove it — the session's own account only, each behind a recent
+// sign-in. The page carries the secret being added and is answered no-store.
+$router->addRoute(
+    'GET',
+    '/account/authenticator-app',
+    \Core\Http\Controller\AuthenticatorAppController::class,
+    'setup',
+    'identified',
+    ['label' => 'Application d\'authentification', 'parents' => [],
+        'ancestors' => [['label' => 'Mon compte', 'path' => '/account']]]
+);
+$router->addRoute(
+    'POST',
+    '/account/authenticator-app',
+    \Core\Http\Controller\AuthenticatorAppController::class,
+    'confirm',
+    'identified'
+);
+$router->addRoute(
+    'POST',
+    '/account/authenticator-app/delete',
+    \Core\Http\Controller\AuthenticatorAppController::class,
+    'remove',
+    'identified'
+);
 // « Déconnecter partout » (issue #1115): sessions, passkeys and devices.
 $router->addRoute(
     'POST',
@@ -8139,7 +8169,23 @@ $accountController = new AccountController(
     in_array('calendar', $moduleManager->getEnabledModuleIds(), true)
 );
 $accountController->setTemporaryMemberExitJournal(new \Core\Member\TemporaryMemberExitJournal($journalService));
+// The authenticator app (issue #2261): its code after the password, the card
+// and the page of « Mon compte ». Codes count in the login's own throttler.
+$authenticatorAppService = new \Core\Security\AuthenticatorAppService(
+    new \Core\Security\AuthenticatorAppRepository($pdo, $encryptionService),
+    $loginThrottler,
+    $encryptionService,
+    (string) $settingService->get('site_name'),
+    $accountSecurityAlertService,
+    $journalService
+);
+$authController->setAuthenticatorApps($authenticatorAppService);
+$accountController->setAuthenticatorApps($authenticatorAppService);
 $frontController->registerController(AccountController::class, $accountController);
+$frontController->registerController(
+    \Core\Http\Controller\AuthenticatorAppController::class,
+    new \Core\Http\Controller\AuthenticatorAppController($twig, $authenticatorAppService)
+);
 $frontController->registerController(
     \Core\Signature\Controller\AccountSignatureController::class,
     new \Core\Signature\Controller\AccountSignatureController($twig, $personalSignatureService)

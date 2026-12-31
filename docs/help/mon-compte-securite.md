@@ -9,12 +9,12 @@ question: Comment définir un mot de passe pour me connecter ?
 question: Comment se connecter avec l'empreinte ou le visage ?
 question: Comment supprimer une clé numérique ?
 paths: /account/security
-related: mon-compte, se-connecter, alerte-securite-compte
+related: mon-compte, se-connecter, alerte-securite-compte, application-authentification
 ---
 
 L'onglet « Sécurité » de « Mon compte » rassemble les façons d'entrer
-dans votre compte : votre mot de passe, vos clés numériques, et le geste
-qui les retire toutes, « Déconnecter partout ».
+dans votre compte : votre mot de passe, l'application d'authentification,
+vos clés numériques, et « Déconnecter partout ».
 
 ## Mot de passe
 
@@ -27,6 +27,13 @@ actuel ».
 > Changer votre mot de passe déconnecte vos autres appareils. Seul
 > l'écran où vous faites le changement reste connecté — c'est une
 > protection, par exemple après la perte d'un téléphone.
+
+## Application d'authentification
+
+Une application de votre téléphone affiche un code à 6 chiffres, demandé
+après votre mot de passe une fois configurée. « Configurer », puis suivez
+les trois étapes ; le sujet « Application d'authentification » les
+détaille.
 
 ## Clés numériques
 
