@@ -423,6 +423,76 @@ class MagicLinkWindowIdentityTest extends TestCase
      * after the GET that renders it (which hands that session its CSRF
      * token). $code null sends no code field at all.
      */
+
+    /**
+     * A link asked for before the connexion renforcée was turned on (issue
+     * #2261, D11) is spent without opening a session: not by its button in
+     * the browser that asked, not by the waiting window's poll.
+     */
+    public function testALinkAskedForBeforeTheConnexionRenforceeOpensNoSession(): void
+    {
+        $this->startTestSession();
+        $magicLinkId = $this->requestLink(self::EMAIL);
+        $requestingSession = $_SESSION;
+        $this->turnOnStrongAuth(chosen: true);
+
+        $page = $this->confirm($magicLinkId, null);
+
+        $this->assertStringContainsString('La connexion renforcée est active sur ce compte', $page->getBody());
+        $this->assertFalse(AuthSession::isAuthenticated());
+        $_SESSION = $requestingSession;
+        $this->poll($magicLinkId);
+        $this->assertFalse(AuthSession::isAuthenticated());
+    }
+
+    /**
+     * The collection itself refuses (issue #2261): confirmed from another
+     * browser before the connexion renforcée was turned on, the link is
+     * still waiting to be collected — the poll of the browser that asked,
+     * afterwards, opens no session.
+     */
+    public function testALinkConfirmedElsewhereBeforeTheConnexionRenforceeIsNotCollected(): void
+    {
+        $this->startTestSession();
+        $magicLinkId = $this->requestLink(self::EMAIL);
+        $code = (string) $this->matchCode;
+        $requestingSession = $_SESSION;
+
+        $_SESSION = [];
+        $this->confirm($magicLinkId, $code);
+        $this->turnOnStrongAuth(chosen: true);
+
+        $_SESSION = $requestingSession;
+        $this->poll($magicLinkId);
+        $this->assertFalse(AuthSession::isAuthenticated());
+    }
+
+    /** D4: an app without the connexion renforcée changes nothing for the link. */
+    public function testAnAppAloneLeavesTheLinkWorking(): void
+    {
+        $this->startTestSession();
+        $magicLinkId = $this->requestLink(self::EMAIL);
+        $this->turnOnStrongAuth(chosen: false);
+
+        $this->confirm($magicLinkId, null);
+
+        $this->assertTrue(AuthSession::isAuthenticated());
+    }
+
+    private function turnOnStrongAuth(bool $chosen): void
+    {
+        $accounts = new UserAccountRepository($this->pdo, $this->encryption);
+        $id = (int) $accounts->findByEmail(self::EMAIL)?->id;
+        $this->pdo->prepare('UPDATE user_accounts SET password_hash = ? WHERE id = ?')
+            ->execute([password_hash('Synthetique-2026!', PASSWORD_DEFAULT), $id]);
+        (new \Core\Security\AuthenticatorAppRepository($this->pdo, $this->encryption))
+            ->save($id, random_bytes(\Core\Security\Totp::SECRET_BYTES), 1);
+        $choices = new \Core\Security\StrongAuthRepository($this->pdo);
+        if ($chosen) {
+            $choices->choose($id, new \DateTimeImmutable());
+        }
+        $this->controller->setStrongAuth(new \Core\Security\StrongAuthPolicy($choices, static fn(): string => ''));
+    }
     private function confirm(int $magicLinkId, ?string $code): \Core\Http\Response
     {
         $get = $this->verifyRequestFor($magicLinkId);

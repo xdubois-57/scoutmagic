@@ -79,6 +79,9 @@
                 {% if code_spent|default(false) %}
                     <h3 class="h5 mb-3">Lien annulé</h3>
                     <p>Trop de codes erronés : ce lien de connexion ne peut plus servir. Demandez-en un nouveau.</p>
+                {% elseif strong_auth|default(false) %}
+                    <h3 class="h5 mb-3">Lien sans effet</h3>
+                    <p>La connexion renforcée est active sur ce compte : le lien de connexion par e-mail n'y fonctionne plus. Connectez-vous avec votre mot de passe et le code de votre application d'authentification, ou avec une clé numérique.</p>
                 {% elseif not_a_member is defined and not_a_member %}
                     <h3 class="h5 mb-3">Compte non autorisé</h3>
                     <p>Aucun membre actif n'est associé à cette adresse email. Contactez un(e) responsable de l'unité.</p>

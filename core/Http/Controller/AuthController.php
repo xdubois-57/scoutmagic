@@ -35,6 +35,7 @@ use Core\Security\MagicLinkCodeMismatch;
 use Core\Security\PendingAuthenticatorEnrolment;
 use Core\Security\PendingMagicLink;
 use Core\Security\PendingSecondFactor;
+use Core\Security\StrongAuthPolicy;
 use Core\Security\RecentAuthentication;
 use Core\Security\Role;
 use Core\Security\RoleResolver;
@@ -83,6 +84,7 @@ class AuthController extends AbstractController
     private ?NotificationService $notificationService = null;
     private ?PrivacyPolicyService $privacyPolicy = null;
     private ?AuthenticatorAppService $authenticatorApps = null;
+    private ?StrongAuthPolicy $strongAuth = null;
     private string $installationGeneration;
 
     /** The answer to a wrong code from the authenticator app (issue #2261). */
@@ -167,6 +169,16 @@ class AuthController extends AbstractController
     public function setAuthenticatorApps(AuthenticatorAppService $authenticatorApps): void
     {
         $this->authenticatorApps = $authenticatorApps;
+    }
+
+    /**
+     * The connexion renforcée (issue #2261, decisions D2, D11): a magic
+     * link never opens — nor reconfirms — a session of an account in it.
+     * Unset, every link works, as before.
+     */
+    public function setStrongAuth(StrongAuthPolicy $strongAuth): void
+    {
+        $this->strongAuth = $strongAuth;
     }
 
     /**
@@ -419,6 +431,13 @@ class AuthController extends AbstractController
             return $this->render('auth/verify.html.twig', ['valid' => false]);
         }
 
+        // A link asked for before the connexion renforcée was turned on, or
+        // a role made it required since (D11): spent, and refused. Whoever
+        // holds it read the mailbox, so this page may say why.
+        if ($this->refusesMagicLink($verified->userAccountId, $verified->email)) {
+            return $this->render('auth/verify.html.twig', ['valid' => false, 'strong_auth' => true]);
+        }
+
         if ($isRequestingSession) {
             if (!$this->admit(
                 $verified->userAccountId,
@@ -597,7 +616,7 @@ class AuthController extends AbstractController
                         reconfirmation: true,
                         policyShown: $this->linkPolicyVersion($id)
                     );
-                } else {
+                } elseif (!$this->refusesMagicLink($user->id, $user->email)) {
                     AuthSession::markAuthenticatedNow();
                 }
             }
@@ -957,6 +976,9 @@ class AuthController extends AbstractController
 
             return false;
         }
+        if ($method === LoginMethod::MagicLink && $this->refusesMagicLink($accountId, $email)) {
+            return false;
+        }
 
         if ($reconfirmation) {
             if (!AuthSession::markAuthenticatedNow()) {
@@ -989,6 +1011,23 @@ class AuthController extends AbstractController
         } catch (\Throwable $e) {
             error_log('ScoutMagic: the ' . $what . ' could not be recorded (' . $e::class . ').');
         }
+    }
+
+    /**
+     * Whether a magic link may not sign this account in: the connexion
+     * renforcée is on with both its pieces (StrongAuthStatus::isEnforced()).
+     * On but incomplete, the link still opens a session — limited to
+     * « Protégez votre compte » — or nobody could ever complete it.
+     */
+    private function refusesMagicLink(int $accountId, string $email): bool
+    {
+        if ($this->strongAuth === null) {
+            return false;
+        }
+
+        return $this->strongAuth
+            ->statusOf($accountId, Role::fromString($this->resolveRole($email, $accountId)))
+            ->isEnforced();
     }
 
     /**

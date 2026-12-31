@@ -28,8 +28,8 @@ quand le droit superadmin est accordé ou retiré. Son seul lien mène à
 Quelqu'un a peut-être utilisé votre compte. Deux gestes, dans cet ordre :
 
 1. **« Déconnecter partout »**, en bas de l'onglet « Sécurité » : toutes vos
-   sessions se ferment, y compris celle où vous êtes, toutes vos clés
-   numériques sont retirées, vos appareils synchronisés et ceux qui
+   sessions se ferment, celle-ci comprise, vos clés numériques et votre
+   application d'authentification sont retirées, vos appareils synchronisés et ceux qui
    reçoivent vos notifications déconnectés et **votre mot de passe
    supprimé**, car c'est peut-être celui que
    quelqu'un d'autre a défini. Cochez « Conserver mon mot de passe »

@@ -70,6 +70,46 @@ describe('authenticator-app.js', () => {
         expect(step('code').hidden).toBe(false);
     });
 
+    it('stays on a step whose required field is empty, and says so', async () => {
+        document.body.innerHTML = `
+            <div id="authenticator-app-setup">
+                <section data-setup-step="password">
+                    <input type="password" id="a" required><input type="password" id="b" required>
+                    <button type="button" data-setup-next="install">Continuer</button>
+                </section>
+                <section data-setup-step="install"><button type="button" data-setup-next="password">Retour</button></section>
+            </div>`;
+        await boot();
+        const next = /** @type {HTMLButtonElement} */ (document.querySelector('[data-setup-next="install"]'));
+        const first = /** @type {HTMLInputElement} */ (document.getElementById('a'));
+        const second = /** @type {HTMLInputElement} */ (document.getElementById('b'));
+        const reported = vi.spyOn(first, 'reportValidity');
+
+        next.click();
+        expect(step('password').hidden).toBe(false);
+        expect(reported).toHaveBeenCalled();
+
+        first.value = 'Un-mot-de-passe-1';
+        second.value = 'Un-autre-mot-2';
+        next.click();
+        expect(step('password').hidden).toBe(false);
+        expect(second.validationMessage).toBe('Les deux mots de passe diffèrent.');
+
+        second.value = first.value;
+        next.click();
+        expect(step('install').hidden).toBe(false);
+    });
+
+    it('goes back without asking for the step it leaves', async () => {
+        page('code');
+        document.getElementById('authenticator-app-code')?.setAttribute('required', '');
+        await boot();
+
+        /** @type {HTMLButtonElement} */ (document.querySelector('[data-setup-step="code"] button')).click();
+
+        expect(step('add').hidden).toBe(false);
+    });
+
     it('shows the QR code on a computer', async () => {
         page();
         await boot(false);

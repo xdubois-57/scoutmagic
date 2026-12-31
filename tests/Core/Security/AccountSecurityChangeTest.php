@@ -113,6 +113,8 @@ final class AccountSecurityChangeTest extends TestCase
                 AccountSecurityChange::SecondaryEmailAdded,
                 AccountSecurityChange::SecondaryEmailConfirmed,
                 AccountSecurityChange::SecondaryEmailReactivated,
+                AccountSecurityChange::StrongAuthEnabled,
+                AccountSecurityChange::StrongAuthDisabled,
             ],
             '/account/notifications' => [AccountSecurityChange::PushDeviceAdded],
             '/account/devices' => [AccountSecurityChange::DeviceCredentialCreated],
@@ -150,8 +152,27 @@ final class AccountSecurityChangeTest extends TestCase
                 'authenticator_app_replaced',
                 'authenticator_app_removed',
                 'authenticator_app_removed_by_staff',
+                'strong_auth_enabled',
+                'strong_auth_disabled',
             ],
             array_map(static fn(AccountSecurityChange $c): string => $c->value, AccountSecurityChange::cases())
         );
+    }
+
+    /**
+     * Turning the connexion renforcée on or off is journaled by the alert
+     * itself (issue #2261): « Mon compte » has no other line to write it.
+     */
+    public function testTheStrongAuthenticationSwitchSaysWhatChangedAndIsJournaled(): void
+    {
+        $on = AccountSecurityChange::StrongAuthEnabled;
+        $off = AccountSecurityChange::StrongAuthDisabled;
+
+        $this->assertStringContainsString("le lien de connexion par e-mail n'y fonctionne plus", $on->label());
+        $this->assertStringContainsString('fonctionne de nouveau', $off->label());
+        $this->assertSame('Connexion renforcée activée sur votre compte', $on->subject());
+        $this->assertSame('Connexion renforcée désactivée sur votre compte', $off->subject());
+        $this->assertSame('strong_auth_enabled', $on->journalEntry()['action'] ?? null);
+        $this->assertSame('strong_auth_disabled', $off->journalEntry()['action'] ?? null);
     }
 }

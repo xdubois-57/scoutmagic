@@ -204,6 +204,50 @@ final class DetachedCredentialsServiceTest extends TestCase
     }
 
     /**
+     * The former holder's connexion renforcée and app (issue #2261): left
+     * behind, the next holder's first password would make the account ask
+     * for a code only the former holder's phone has, with no link left.
+     */
+    public function testTheFormerHoldersConnexionRenforceeAndAppGoWithThePassword(): void
+    {
+        (new \Core\Security\AuthenticatorAppRepository($this->pdo, $this->encryption))
+            ->save($this->accountId, random_bytes(\Core\Security\Totp::SECRET_BYTES), 1);
+        $choices = new \Core\Security\StrongAuthRepository($this->pdo);
+        $choices->choose($this->accountId, new \DateTimeImmutable('2026-09-15 10:00:00'));
+        $this->import('2026-09-20 10:00:00');
+
+        $this->runOn('2026-10-01');
+        $this->assertTrue((bool) $choices->factsOf($this->accountId)['chosen'], 'Kept during the delay.');
+        $this->runOn('2026-11-01');
+
+        $this->assertSame(
+            ['chosen' => false, 'has_password' => false, 'has_app' => false],
+            $choices->factsOf($this->accountId)
+        );
+    }
+
+    /** Nothing else left — « Déconnecter partout » took the password —: the choice and the app alone are looked at. */
+    public function testTheConnexionRenforceeAndAppAloneAreLookedAtToo(): void
+    {
+        $this->accounts->clearPassword($this->accountId);
+        $this->pdo->prepare('DELETE FROM webauthn_credentials WHERE user_account_id = ?')->execute([$this->accountId]);
+        $this->pdo->prepare('DELETE FROM device_credentials WHERE user_account_id = ?')->execute([$this->accountId]);
+        (new \Core\Security\AuthenticatorAppRepository($this->pdo, $this->encryption))
+            ->save($this->accountId, random_bytes(\Core\Security\Totp::SECRET_BYTES), 1);
+        $choices = new \Core\Security\StrongAuthRepository($this->pdo);
+        $choices->choose($this->accountId, new \DateTimeImmutable('2026-09-15 10:00:00'));
+        $this->import('2026-09-20 10:00:00');
+
+        $this->runOn('2026-10-01');
+        $this->runOn('2026-11-01');
+
+        $this->assertSame(
+            ['chosen' => false, 'has_password' => false, 'has_app' => false],
+            $choices->factsOf($this->accountId)
+        );
+    }
+
+    /**
      * The address came back and went again while the scheduler was stopped:
      * the mark of the first loss does not count for the second.
      */

@@ -97,6 +97,44 @@ final class AccountSecurityAlertServiceTest extends TestCase
         ];
     }
 
+    /**
+     * Issue #2261: the connexion renforcée's switch can be flipped as often
+     * as a recent sign-in lasts — four alerts a day, both ways together,
+     * and every flip still journaled.
+     */
+    public function testTheConnexionRenforceesSwitchAlertsWithinABudget(): void
+    {
+        $service = $this->service();
+        $service->setPushDeviceAlertSlots(new \Core\Security\SecurityAlertSlotRepository($this->pdo));
+
+        $reached = [];
+        for ($i = 0; $i < 6; $i++) {
+            $reached[] = $service->report(
+                $this->accountId,
+                $i % 2 === 0 ? AccountSecurityChange::StrongAuthEnabled : AccountSecurityChange::StrongAuthDisabled
+            );
+        }
+
+        $this->assertSame([true, true, true, true, false, false], $reached);
+        $this->assertCount(AccountSecurityAlertService::STRONG_AUTH_ALERTS_PER_WINDOW, $this->sent);
+        $actions = array_column($this->journalEntries(), 'event_type');
+        $this->assertSame(3, count(array_keys($actions, 'strong_auth_enabled', true)));
+        $this->assertSame(3, count(array_keys($actions, 'strong_auth_disabled', true)));
+        $this->assertSame(2, count(array_keys($actions, 'strong_auth_alert_suppressed', true)));
+    }
+
+    /** The other changes are not counted against it. */
+    public function testThePasswordAlertsAreNotInTheSwitchBudget(): void
+    {
+        $service = $this->service();
+        $service->setPushDeviceAlertSlots(new \Core\Security\SecurityAlertSlotRepository($this->pdo));
+        for ($i = 0; $i < 5; $i++) {
+            $service->report($this->accountId, AccountSecurityChange::StrongAuthEnabled);
+        }
+
+        $this->assertTrue($service->report($this->accountId, AccountSecurityChange::PasswordChanged));
+    }
+
     #[DataProvider('changes')]
     public function testEachChangeSendsOneEmailToTheAccountsOwnAddress(
         AccountSecurityChange $change,

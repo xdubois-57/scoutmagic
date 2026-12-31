@@ -121,6 +121,15 @@ CREATE TABLE user_accounts (
     -- so there is nothing left for it to do. NULL means the card may show,
     -- which is every row predating this column.
     getting_started_hidden_at DATETIME,
+    -- When the holder turned the « connexion renforcée » on for themselves
+    -- from « Mon compte › Sécurité » (issue #2261, decision D6), NULL when
+    -- they did not. Only the holder's own choice: the unit's requirement by
+    -- role is computed from the current role and the setting
+    -- `strong_auth_required_roles` (Core\Security\StrongAuthPolicy), so that
+    -- unticking a role gives the magic link back to whoever had not chosen
+    -- it themselves (decision D9) without writing a single row. NULL is the
+    -- value of every row predating this column: nothing changes on deploy.
+    strong_auth_chosen_at DATETIME,
     -- The account's WebAuthn user handle (`user.id` of every passkey it
     -- registers, issue #1131): 32 random bytes minted by
     -- Core\Security\WebAuthnService the first time the account asks to

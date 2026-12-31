@@ -119,6 +119,33 @@ class AuthenticatorAppRepository
     }
 
     /**
+     * save(), and $alongside in the same transaction: both are written, or
+     * neither (issue #2261, the assistant's app and password).
+     *
+     * @param \Closure(): bool $alongside false undoes the app too
+     * @return bool|null whether an app was replaced; null when $alongside refused
+     */
+    public function saveAlongside(int $userAccountId, string $secret, int $acceptedPeriod, \Closure $alongside): ?bool
+    {
+        $this->pdo->beginTransaction();
+        try {
+            $replaced = $this->save($userAccountId, $secret, $acceptedPeriod);
+            if (!$alongside()) {
+                $this->pdo->rollBack();
+                return null;
+            }
+            $this->pdo->commit();
+
+            return $replaced;
+        } catch (\Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
      * Take $period as the last one accepted, if it is later than the last
      * one: one conditional UPDATE, so two requests carrying the same code
      * cannot both be accepted.

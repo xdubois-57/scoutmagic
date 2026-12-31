@@ -226,6 +226,7 @@ class DatabaseTestHelper
             push_invitation_dismissed_at TEXT,
             passkey_invitation_dismissed_at TEXT,
             getting_started_hidden_at TEXT,
+            strong_auth_chosen_at TEXT,
             webauthn_user_handle BLOB UNIQUE,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             last_login_at TEXT

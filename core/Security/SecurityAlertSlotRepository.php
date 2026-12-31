@@ -11,10 +11,11 @@ namespace Core\Security;
 /**
  * A security-alert budget as a fixed number of slots per account and kind
  * of alert, each claimed by one statement (issue #1531, schema/core.sql:
- * security_alert_slots). Two kinds today: KIND_PUSH_DEVICE, the
- * « nouvel appareil de notification » alerts of an account, and
+ * security_alert_slots). Three kinds today: KIND_PUSH_DEVICE, the
+ * « nouvel appareil de notification » alerts of an account,
  * KIND_SUPER_ADMIN_REACTIVATED, the alerts every super admin receives when
- * one account is reactivated.
+ * one account is reactivated, and KIND_STRONG_AUTH_SWITCH, the alerts of
+ * the connexion renforcée's switch.
  *
  * Counting sent alerts and then sending is a read followed by a write, and
  * two registrations running side by side — the advisory lock of Core\
@@ -36,6 +37,8 @@ class SecurityAlertSlotRepository
 {
     public const KIND_PUSH_DEVICE = 'push_device_added';
     public const KIND_SUPER_ADMIN_REACTIVATED = 'super_admin_reactivated';
+    /** The connexion renforcée's switch, on and off together (issue #2261). */
+    public const KIND_STRONG_AUTH_SWITCH = 'strong_auth_switch';
 
     public function __construct(private \PDO $pdo)
     {

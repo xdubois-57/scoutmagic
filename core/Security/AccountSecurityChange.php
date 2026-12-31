@@ -44,6 +44,9 @@ enum AccountSecurityChange: string
     case AuthenticatorAppReplaced = 'authenticator_app_replaced';
     case AuthenticatorAppRemoved = 'authenticator_app_removed';
     case AuthenticatorAppRemovedByStaff = 'authenticator_app_removed_by_staff';
+    // The connexion renforcée turned on or off by the holder (issue #2261, D6).
+    case StrongAuthEnabled = 'strong_auth_enabled';
+    case StrongAuthDisabled = 'strong_auth_disabled';
 
     /**
      * The sentence the holder reads, in the e-mail and in the
@@ -83,6 +86,10 @@ enum AccountSecurityChange: string
                 . 'aucun code n\'est plus demandé après votre mot de passe',
             self::AuthenticatorAppRemovedByStaff => 'L\'application d\'authentification de votre compte a été '
                 . 'retirée par le staff d\'unité : aucun code n\'est plus demandé après votre mot de passe',
+            self::StrongAuthEnabled => 'La connexion renforcée a été activée sur votre compte : le lien de '
+                . 'connexion par e-mail n\'y fonctionne plus',
+            self::StrongAuthDisabled => 'La connexion renforcée a été désactivée sur votre compte : le lien de '
+                . 'connexion par e-mail fonctionne de nouveau',
         };
     }
 
@@ -117,6 +124,8 @@ enum AccountSecurityChange: string
             self::AuthenticatorAppRemoved => 'L\'application d\'authentification a été retirée de votre compte',
             self::AuthenticatorAppRemovedByStaff => 'Un responsable a retiré l\'application d\'authentification '
                 . 'de votre compte',
+            self::StrongAuthEnabled => 'Connexion renforcée activée sur votre compte',
+            self::StrongAuthDisabled => 'Connexion renforcée désactivée sur votre compte',
         };
     }
 
@@ -138,7 +147,7 @@ enum AccountSecurityChange: string
             // staff member they asked from somebody they did not.
             self::AuthenticatorAppRemovedByStaff => 'Retirée par',
             self::PasswordSet, self::PasswordChanged, self::AuthenticatorAppAdded, self::AuthenticatorAppReplaced,
-            self::AuthenticatorAppRemoved => null,
+            self::AuthenticatorAppRemoved, self::StrongAuthEnabled, self::StrongAuthDisabled => null,
         };
     }
 
@@ -177,7 +186,8 @@ enum AccountSecurityChange: string
             self::PasswordSet, self::PasswordChanged, self::PasskeyAdded, self::PasskeyRemoved,
             self::SecondaryEmailAdded, self::SecondaryEmailConfirmed,
             self::SecondaryEmailReactivated, self::AuthenticatorAppAdded, self::AuthenticatorAppReplaced,
-            self::AuthenticatorAppRemoved, self::AuthenticatorAppRemovedByStaff => '/account/security',
+            self::AuthenticatorAppRemoved, self::AuthenticatorAppRemovedByStaff, self::StrongAuthEnabled,
+            self::StrongAuthDisabled => '/account/security',
         };
     }
 
@@ -246,6 +256,14 @@ enum AccountSecurityChange: string
             self::AuthenticatorAppRemoved => [
                 'action' => 'authenticator_app_removed',
                 'description' => 'Application d\'authentification retirée depuis « Mon compte »',
+            ],
+            self::StrongAuthEnabled => [
+                'action' => 'strong_auth_enabled',
+                'description' => 'Connexion renforcée activée depuis « Mon compte »',
+            ],
+            self::StrongAuthDisabled => [
+                'action' => 'strong_auth_disabled',
+                'description' => 'Connexion renforcée désactivée depuis « Mon compte »',
             ],
             self::DeviceCredentialCreated,
             self::SecondaryEmailAdded,

@@ -148,7 +148,9 @@ final class EncryptedCoreColumnsAreAccountedForTest extends TestCase
         // Issue #1812 added getting_started_hidden_at, the date « Ne plus
         // afficher » was chosen on the home page's getting-started card;
         // docs/privacy/core.md § « Carte « Bien démarrer dans votre unité » ».
-        'user_accounts' => [21, 'the document\'s opening sections (a member\'s or a leader\'s account)'],
+        // Issue #2261 added strong_auth_chosen_at, the date its holder turned
+        // the connexion renforcée on; docs/privacy/core.md section 2.1.
+        'user_accounts' => [22, 'the document\'s opening sections (a member\'s or a leader\'s account)'],
         // Chantier RGPD IT-06: which version of the privacy policy an
         // address took note of when its session opened. The address is the
         // one encrypted column; section 1.3 says what is kept and why,

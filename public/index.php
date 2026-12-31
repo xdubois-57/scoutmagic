@@ -5032,6 +5032,39 @@ $router->addRoute(
     'remove',
     'identified'
 );
+// « Protégez votre compte » (issue #2261, D13): the connexion renforcée's
+// assistant, and the switch of « Mon compte › Sécurité ». The session's own
+// account only; the assistant is answered no-store (it carries a secret).
+$router->addRoute(
+    'GET',
+    '/account/strong-auth',
+    \Core\Http\Controller\StrongAuthController::class,
+    'wizard',
+    'identified',
+    ['label' => 'Protégez votre compte', 'parents' => [],
+        'ancestors' => [['label' => 'Mon compte', 'path' => '/account']]]
+);
+$router->addRoute(
+    'POST',
+    '/account/strong-auth',
+    \Core\Http\Controller\StrongAuthController::class,
+    'complete',
+    'identified'
+);
+$router->addRoute(
+    'POST',
+    '/account/strong-auth/enable',
+    \Core\Http\Controller\StrongAuthController::class,
+    'enable',
+    'identified'
+);
+$router->addRoute(
+    'POST',
+    '/account/strong-auth/disable',
+    \Core\Http\Controller\StrongAuthController::class,
+    'disable',
+    'identified'
+);
 // « Déconnecter partout » (issue #1115): sessions, passkeys and devices.
 $router->addRoute(
     'POST',
@@ -7453,6 +7486,36 @@ $helpDiscoveryService = new \Core\Help\Discovery\DiscoveryService(
 $profileGate = \Core\Security\ProfileCompletionGate::forAccount($currentAccountForAvatar);
 $profileComplete = !$profileGate->isProfileIncomplete();
 
+// Connexion renforcée (issue #2261). The roles it is required of are kept
+// in a setting that the generic Paramètres page does not show: they are
+// ticked on Membres > Sécurité, which says what each one implies. The
+// session's own status decides the gate: an account in it but missing a
+// piece reaches « Protégez votre compte » and nothing else (D14).
+$settingService->register(
+    \Core\Security\StrongAuthPolicy::SETTING_REQUIRED_ROLES,
+    '',
+    'string',
+    'Connexion renforcée exigée',
+    'Les rôles pour lesquels l\'unité exige la connexion renforcée.',
+    null,
+    null,
+    null,
+    false
+);
+$strongAuthRepository = new \Core\Security\StrongAuthRepository($pdo);
+$strongAuthPolicy = new \Core\Security\StrongAuthPolicy(
+    $strongAuthRepository,
+    static fn(): string => (string) $settingService->get(\Core\Security\StrongAuthPolicy::SETTING_REQUIRED_ROLES)
+);
+$strongAuthGate = \Core\Security\StrongAuthGate::forStatus(
+    AuthSession::isAuthenticated() && AuthSession::getUserAccountId() !== null
+        ? $strongAuthPolicy->statusOf(
+            (int) AuthSession::getUserAccountId(),
+            \Core\Security\Role::fromString(AuthSession::getRole())
+        )
+        : null
+);
+
 // « Bienvenue dans votre application ! » (Core\Notification,
 // ARCHITECTURE.md §8.111, #1810) — the same server-side shape as the tips
 // dialog (decided just before dispatch, below): the global is set only when this account may be
@@ -7648,7 +7711,8 @@ $frontController = new FrontController(
     // Built from the account this request is signed in as — the same row
     // the avatar's initials already read, so this costs no extra query.
     $profileGate,
-    $redirectResolver
+    $redirectResolver,
+    $strongAuthGate
 );
 
 // Entity change history pages (Core\Audit) — registered here rather than
@@ -8190,10 +8254,36 @@ $authenticatorAppService = new \Core\Security\AuthenticatorAppService(
 );
 $authController->setAuthenticatorApps($authenticatorAppService);
 $accountController->setAuthenticatorApps($authenticatorAppService);
+// Connexion renforcée (issue #2261): no magic link for an account in it —
+// an explanatory e-mail instead (D11), and a link reached anyway refused —,
+// and its app cannot be removed while it is on (D8).
+$authController->setStrongAuth($strongAuthPolicy);
+$accountController->setStrongAuth($strongAuthPolicy);
+$authService->setStrongAuthCheck(
+    static fn(int $userAccountId, string $email): bool => $strongAuthPolicy->statusOf(
+        $userAccountId,
+        \Core\Security\Role::fromString(
+            $roleResolver->resolveAcrossYears($email, $authorizationYearService->resolve())
+        )
+    )->isEnforced()
+);
 $frontController->registerController(AccountController::class, $accountController);
+$authenticatorAppController = new \Core\Http\Controller\AuthenticatorAppController($twig, $authenticatorAppService);
+$authenticatorAppController->setRemovalGuard($strongAuthPolicy);
 $frontController->registerController(
     \Core\Http\Controller\AuthenticatorAppController::class,
-    new \Core\Http\Controller\AuthenticatorAppController($twig, $authenticatorAppService)
+    $authenticatorAppController
+);
+$frontController->registerController(
+    \Core\Http\Controller\StrongAuthController::class,
+    new \Core\Http\Controller\StrongAuthController(
+        $twig,
+        $strongAuthPolicy,
+        $strongAuthRepository,
+        $authenticatorAppService,
+        $userAccountRepo,
+        $accountSecurityAlertService
+    )
 );
 $frontController->registerController(
     \Core\Signature\Controller\AccountSignatureController::class,

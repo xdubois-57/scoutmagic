@@ -40,7 +40,9 @@ use Core\Service\DateInput;
  * - a super-admin is never concerned.
  *
  * Whoever comes back later signs in with the e-mail link and sets a new
- * password; nobody has to intervene.
+ * password; nobody has to intervene. The connexion renforcée chosen under
+ * the former credentials, and the authenticator app, go with them
+ * (issue #2261): left behind, they would lock that person out.
  */
 final class DetachedCredentialsService
 {
@@ -173,6 +175,9 @@ final class DetachedCredentialsService
                 null,
                 $this->accounts->clearPassword($account['id'])
             );
+            // The connexion renforcée and its app go too (issue #2261):
+            // kept, they would close the e-mail link promised above.
+            (new StrongAuthRepository($this->pdo))->retire($account['id']);
             $this->accounts->setUnreferencedSince($account['id'], null);
             $this->pdo->commit();
         } catch (\Throwable $error) {

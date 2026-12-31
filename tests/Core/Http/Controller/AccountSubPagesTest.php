@@ -54,6 +54,8 @@ final class AccountSubPagesTest extends TestCase
     private UserAccountRepository $userRepo;
     private WebAuthnCredentialRepository $webAuthnRepo;
     private int $userId;
+    /** The roles the connexion renforcée is required of (issue #2261). */
+    private string $strongAuthRoles = '';
 
     protected function setUp(): void
     {
@@ -108,8 +110,20 @@ final class AccountSubPagesTest extends TestCase
             null,
             $signatures ?? $this->signatures()
         );
-        // Wired, with no app configured: the card offers « Configurer ».
-        $controller->setAuthenticatorApps($this->createStub(AuthenticatorAppService::class));
+        // Wired over the test database: with no app saved, the card offers
+        // « Configurer ».
+        $connection = $this->createStub(\Core\Database\Connection::class);
+        $connection->method('getPdo')->willReturn($this->pdo);
+        $controller->setAuthenticatorApps(new AuthenticatorAppService(
+            new \Core\Security\AuthenticatorAppRepository($this->pdo, $this->encryption),
+            new \Core\Security\LoginThrottler($connection, $this->encryption),
+            $this->encryption,
+            'Test Unité'
+        ));
+        $controller->setStrongAuth(new \Core\Security\StrongAuthPolicy(
+            new \Core\Security\StrongAuthRepository($this->pdo),
+            fn(): string => $this->strongAuthRoles
+        ));
         $action = self::ACTIONS[$path];
         $response = $controller->$action(new Request('GET', $path, [], [], [], []), []);
         $this->assertInstanceOf(Response::class, $response);
@@ -273,12 +287,108 @@ final class AccountSubPagesTest extends TestCase
 
         preg_match_all('#<h2 class="h5[^"]*">([^<]+)</h2>#u', $html, $headings);
         $this->assertSame(
-            ['Mot de passe', "Application d'authentification", 'Clés numériques', 'Déconnecter partout'],
+            [
+                'Connexion renforcée',
+                'Mot de passe',
+                "Application d'authentification",
+                'Clés numériques',
+                'Déconnecter partout',
+            ],
             array_map('trim', $headings[1])
         );
         $this->assertStringContainsString('action="/account/password"', $html);
         $this->assertStringContainsString('action="/account/sign-out-everywhere"', $html);
         $this->assertStringContainsString('src="/assets/js/account-passkeys.js', $html);
+        $this->assertStringContainsString('Recommandé', $html, 'D19: the keys are the recommended way in.');
+    }
+
+    /** Off, a piece missing: the switch opens « Protégez votre compte ». */
+    public function testTheSwitchOpensTheAssistantWhileAPieceIsMissing(): void
+    {
+        $card = self::strongAuthCard($this->page('/account/security'));
+
+        $this->assertStringContainsString('method="get" action="/account/strong-auth"', $card);
+        // Off: no `checked` attribute, and the switch says so (Web:S6807).
+        $this->assertDoesNotMatchRegularExpression('#\schecked[\s>]#', $card);
+        $this->assertStringContainsString('aria-checked="false"', $card);
+    }
+
+    /** Off, both pieces there: the switch turns it on in one POST. */
+    public function testTheSwitchTurnsItOnWhenNothingIsMissing(): void
+    {
+        $this->givePasswordAndApp();
+
+        $card = self::strongAuthCard($this->page('/account/security'));
+
+        $this->assertStringContainsString('action="/account/strong-auth/enable"', $card);
+    }
+
+    /** On by choice: turning it off asks first, and the app cannot be removed (D8). */
+    public function testOnByChoiceTheSwitchAsksBeforeTurningItOff(): void
+    {
+        $this->givePasswordAndApp();
+        (new \Core\Security\StrongAuthRepository($this->pdo))->choose($this->userId, new \DateTimeImmutable());
+
+        $html = $this->page('/account/security');
+        $card = self::strongAuthCard($html);
+
+        $this->assertStringContainsString('action="/account/strong-auth/disable"', $card);
+        $this->assertStringContainsString('data-confirm-title="Désactiver la connexion renforcée ?"', $card);
+        $this->assertMatchesRegularExpression('#\schecked[\s>]#', $card);
+        $this->assertStringContainsString('aria-checked="true"', $card);
+        $this->assertStringNotContainsString('action="/account/authenticator-app/delete"', $html);
+        $this->assertStringContainsString('Nécessaire à la connexion renforcée', $html);
+    }
+
+    /** Required by the role: ticked, greyed, and why — no form to turn it off. */
+    public function testRequiredTheSwitchIsGreyedWithTheReason(): void
+    {
+        $this->strongAuthRoles = 'identified';
+
+        $card = self::strongAuthCard($this->page('/account/security'));
+
+        $this->assertMatchesRegularExpression('#role="switch"[^>]*checked disabled#', $card);
+        $this->assertStringContainsString('Exigée par l&#039;unité pour les membres et parents.', $card);
+        $this->assertStringNotContainsString('<form', $card);
+    }
+
+    /** What the card says of the e-mail link follows the state: off, on and incomplete, enforced. */
+    public function testTheCardSaysWhatBecomesOfTheLinkInEachState(): void
+    {
+        $this->assertStringContainsString(
+            'Une fois activée',
+            self::strongAuthCard($this->page('/account/security'))
+        );
+
+        $choices = new \Core\Security\StrongAuthRepository($this->pdo);
+        $choices->choose($this->userId, new \DateTimeImmutable());
+        $this->assertStringContainsString(
+            'Le lien de connexion par e-mail fonctionne encore',
+            self::strongAuthCard($this->page('/account/security'))
+        );
+
+        $this->givePasswordAndApp();
+        $html = $this->page('/account/security');
+        $this->assertStringContainsString('ne fonctionne plus pour votre compte', self::strongAuthCard($html));
+        // « Déconnecter partout » takes the app too, and says what is left to redo.
+        $this->assertStringContainsString('La connexion renforcée est à configurer de nouveau ensuite', $html);
+    }
+
+    private function givePasswordAndApp(): void
+    {
+        $this->pdo->prepare('UPDATE user_accounts SET password_hash = ? WHERE id = ?')
+            ->execute([password_hash('Synthetique-2026!', PASSWORD_DEFAULT), $this->userId]);
+        (new \Core\Security\AuthenticatorAppRepository($this->pdo, $this->encryption))
+            ->save($this->userId, random_bytes(\Core\Security\Totp::SECRET_BYTES), 1);
+    }
+
+    private static function strongAuthCard(string $html): string
+    {
+        $start = strpos($html, 'id="account-strong-auth"');
+        self::assertNotFalse($start, 'The card is on the page.');
+        $end = strpos($html, 'id="account-password"', $start) ?: strpos($html, '<h2 class="h5 mb-3">Mot de passe', $start);
+
+        return substr($html, $start, ($end ?: strlen($html)) - $start);
     }
 
     /** Notifications opens on what reaches the account, chosen on /notifications/preferences. */
