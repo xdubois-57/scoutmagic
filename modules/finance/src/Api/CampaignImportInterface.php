@@ -27,10 +27,20 @@ interface CampaignImportInterface extends ImportTargetsInterface
     public const MAX_LABEL_LENGTH = 150;
 
     /**
+     * The most a campaign's column names, or one line's merge fields, may
+     * weigh as JSON: a TEXT and a BLOB hold 65 535 bytes, encryption
+     * included.
+     */
+    public const MAX_MERGE_BYTES = 60000;
+
+    /**
      * Whether a receivable of $accountId can carry this communication, and
      * the movements that would pay for it. Writes and reserves nothing.
      */
     public function communicationStanding(string $communication, int $accountId): CommunicationStanding;
+
+    /** The account a campaign is paid on, or null when it does not exist. */
+    public function accountIdOf(int $campaignId): ?int;
 
     /**
      * Creates the open campaign, without its lines, and returns its id.

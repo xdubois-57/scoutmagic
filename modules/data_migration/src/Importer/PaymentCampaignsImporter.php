@@ -250,7 +250,12 @@ final class PaymentCampaignsImporter implements ReportingImporter
                 ? ItemVerdict::ignored(self::REASON_ACCOUNT)
                 : ItemVerdict::ambiguous(self::REASON_SEVERAL_ACCOUNTS);
         }
-        $category = $campaign['category'];
+
+        return $this->categoryProblem($campaign['category'], $context);
+    }
+
+    private function categoryProblem(string $category, ImportContext $context): ?ItemVerdict
+    {
         if ($this->finance()->categoryIdByName($category) === null && !$this->finance()->canCreateCategory($category)) {
             return ItemVerdict::ignored(self::REASON_CATEGORY);
         }
@@ -264,16 +269,25 @@ final class PaymentCampaignsImporter implements ReportingImporter
     private function inspectRow(array $row, ImportContext $context): ItemVerdict
     {
         $campaign = $this->archive($context->source)->campaign($row['campaign_id']);
-        $written = $this->campaignId($row, $context) !== null;
-        $problem = $campaign !== null ? $this->campaignProblem($campaign, $context) : null;
-        // Once the import runs, every campaign that could be written is: one
-        // that is not here failed, or its scout year was not created.
-        if ($campaign === null || (!$written && ($problem !== null || $context->executing))) {
+        $campaignId = $this->campaignId($row, $context);
+        // A campaign already here keeps its account, whatever a later
+        // archive names; the line is paid on that one.
+        $accountId = $campaignId !== null ? $this->finance()->accountIdOf($campaignId) : null;
+        if ($campaign === null || ($campaignId !== null && $accountId === null)) {
             return ItemVerdict::ignored(self::REASON_UNKNOWN_CAMPAIGN);
         }
+        // Once the import runs, every campaign that could be written is: one
+        // that is not here failed, or its scout year was not created.
+        if (
+            $campaignId === null
+            && ($context->executing || $this->campaignProblem($campaign, $context) !== null)
+        ) {
+            return ItemVerdict::ignored(self::REASON_UNKNOWN_CAMPAIGN);
+        }
+        $problem = $this->categoryProblem($campaign['category'], $context);
         if ($problem !== null) {
-            // The campaign is here, and its category or its account no
-            // longer usable: that is what has to be put right.
+            // The campaign is here, and its category no longer usable: that
+            // is what has to be put right.
             return $problem;
         }
         if ($this->members->findByDeskId($row['desk_id']) === null) {
@@ -282,7 +296,7 @@ final class PaymentCampaignsImporter implements ReportingImporter
 
         $standing = $this->finance()->communicationStanding(
             $row['communication'],
-            $this->finance()->accountIdsForIban($campaign['account_iban'])[0]
+            $accountId ?? $this->finance()->accountIdsForIban($campaign['account_iban'])[0]
         );
         $refused = $this->communicationProblem($row, $standing, $context) ?? self::amountProblem($row['amount_cents']);
         if ($refused !== null) {
@@ -303,7 +317,7 @@ final class PaymentCampaignsImporter implements ReportingImporter
         $verdict = ItemVerdict::import()->tagged(...$tags);
 
         // Not written yet: the line goes with its campaign's year.
-        return $written ? $verdict : $verdict->needingScoutYear($campaign['scout_year']);
+        return $campaignId !== null ? $verdict : $verdict->needingScoutYear($campaign['scout_year']);
     }
 
     /** @param array<string, mixed> $row */

@@ -68,7 +68,10 @@ final class PaymentCampaignsArchive
             $this->items[] = $item = self::item(self::KIND_CAMPAIGN, 'campagne', $position, $line, $seen);
             // Counted even when the rest of its line cannot be read: the
             // two campaigns were given the same communications all the same.
-            self::count($this->categories, self::categoryKey($line['category'] ?? null));
+            // Not when it repeats an identifier: it is then no other campaign.
+            if ($item->unreadableReason !== self::REASON_DUPLICATE_ID) {
+                self::count($this->categories, self::categoryKey($line['category'] ?? null));
+            }
             if (!$item->isUnreadable()) {
                 $this->campaigns[$item->sourceId] = $item->data;
             }
@@ -76,8 +79,10 @@ final class PaymentCampaignsArchive
 
         $seen = [];
         foreach (self::lines($source, self::ROWS, self::MAX_ROWS) as $position => $line) {
-            $this->items[] = self::item(self::KIND_ROW, 'ligne', $position, $line, $seen);
-            self::count($this->communications, self::communicationKey($line['communication'] ?? null));
+            $this->items[] = $item = self::item(self::KIND_ROW, 'ligne', $position, $line, $seen);
+            if ($item->unreadableReason !== self::REASON_DUPLICATE_ID) {
+                self::count($this->communications, self::communicationKey($line['communication'] ?? null));
+            }
         }
     }
 
@@ -181,7 +186,7 @@ final class PaymentCampaignsArchive
             return 'reconcile_from';
         }
         $columns = $line['merge_columns'] ?? [];
-        if (!is_array($columns) || !array_is_list($columns) || !self::allStrings($columns)) {
+        if (!is_array($columns) || !array_is_list($columns) || !self::isStorable($columns)) {
             return 'merge_columns';
         }
 
@@ -222,7 +227,7 @@ final class PaymentCampaignsArchive
             return 'note';
         }
         $fields = $line['merge_fields'] ?? [];
-        if (!is_array($fields) || ($fields !== [] && array_is_list($fields)) || !self::allStrings($fields)) {
+        if (!is_array($fields) || ($fields !== [] && array_is_list($fields)) || !self::isStorable($fields)) {
             return 'merge_fields';
         }
         $sourceLine = $line['source_line'] ?? null;
@@ -248,10 +253,15 @@ final class PaymentCampaignsArchive
         return is_string($value) && trim($value) !== '' ? trim($value) : null;
     }
 
-    /** @param array<array-key, mixed> $values */
-    private static function allStrings(array $values): bool
+    /**
+     * Texts only, and short enough together for the finance module to keep.
+     *
+     * @param array<array-key, mixed> $values
+     */
+    private static function isStorable(array $values): bool
     {
-        return array_filter($values, 'is_string') === $values;
+        return array_filter($values, 'is_string') === $values
+            && strlen((string) json_encode($values, JSON_UNESCAPED_UNICODE)) <= CampaignImportInterface::MAX_MERGE_BYTES;
     }
 
     private static function categoryKey(mixed $category): ?string

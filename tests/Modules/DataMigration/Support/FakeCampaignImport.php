@@ -34,6 +34,12 @@ final class FakeCampaignImport implements CampaignImportInterface
     /** @var array<string, true> names a disabled category bears */
     public array $disabled = [];
 
+    /** @var array<int, int> campaign id here => account id */
+    public array $accountsByCampaign = [];
+
+    /** @var list<int> the accounts a communication was looked up on */
+    public array $askedOn = [];
+
     public bool $historyComplete = true;
 
     /**
@@ -72,6 +78,7 @@ final class FakeCampaignImport implements CampaignImportInterface
 
     public function communicationStanding(string $communication, int $accountId): CommunicationStanding
     {
+        $this->askedOn[] = $accountId;
         $digits = (string) preg_replace('/\D+/', '', $communication);
         $valid = strlen($digits) === 12
             && ((int) substr($digits, 0, 10) % 97 ?: 97) === (int) substr($digits, 10);
@@ -90,6 +97,11 @@ final class FakeCampaignImport implements CampaignImportInterface
             ),
             $this->historyComplete
         ));
+    }
+
+    public function accountIdOf(int $campaignId): ?int
+    {
+        return $this->accountsByCampaign[$campaignId] ?? null;
     }
 
     public function createCampaign(ImportedCampaign $campaign): int

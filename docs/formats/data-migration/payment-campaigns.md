@@ -64,7 +64,7 @@ deux autres avec leur empreinte SHA-256.
 | `scout_year` | chaîne | oui | L'année scoute, `AAAA-AAAA` : `"2026-2027"`. |
 | `account_iban` | chaîne | oui | L'IBAN du compte de l'unité qui encaisse, avec ou sans espaces. |
 | `reconcile_from` | chaîne | oui | Le premier jour de la campagne, `AAAA-MM-JJ`. **Aucun virement antérieur ne la paie.** |
-| `merge_columns` | liste de chaînes | non | Les noms des autres colonnes du fichier d'origine, proposés dans le brouillon de rappel. |
+| `merge_columns` | liste de chaînes | non | Les noms des autres colonnes du fichier d'origine, proposés dans le brouillon de rappel. 60 000 octets au plus en tout. |
 
 **`reconcile_from` se prend sur `FROM_DATE`, jamais sur `TO_DATE`.**
 L'ancien site réécrit `TO_DATE` : quatorze jours après la clôture, sept jours
@@ -83,7 +83,7 @@ lui attribue ceux de l'année d'avant.
 | `amount_cents` | nombre entier | oui | Le montant demandé **en centimes** : `4500` pour 45 €. De `1` à `500000`. |
 | `waived` | booléen | non | `true` si la ligne a été clôturée à la main sans être soldée : elle n'est plus réclamée. Absent : `false`. |
 | `note` | chaîne | non | La note du trésorier, 5 000 caractères au plus. Jamais montrée à la famille. |
-| `merge_fields` | objet | non | Les autres colonnes du fichier d'origine : `{"Section": "Louveteaux"}`. Chaque valeur est une **chaîne**. |
+| `merge_fields` | objet | non | Les autres colonnes du fichier d'origine : `{"Section": "Louveteaux"}`. Chaque valeur est une **chaîne**. 60 000 octets au plus en tout. Un objet dont les noms sont `0`, `1`, `2`… est pris pour une liste et refusé. |
 | `source_line` | nombre entier | non | Le numéro de la ligne dans le fichier d'origine. |
 
 **Reconstituez le montant depuis `ORIGINAL_FIELDS`.** Sur l'ancien site, une
@@ -96,14 +96,21 @@ ce champ vaut `1` tant que personne n'a modifié la ligne à la main. Une ligne
 abandonnée est une ligne où `CLOSED` vaut `1`, `CLOSED_AUTOMATICALLY` vaut `0`
 et le solde n'est pas atteint.
 
+Un champ facultatif à `null` vaut un champ absent.
+
 ## 5. Identifiants et dédoublonnage
+
+**Ne mettez jamais un nom de personne ni une communication dans un `id` ou
+dans `category`** : le bilan montre les identifiants, et le journal du site le
+nom d'une catégorie créée.
 
 ScoutMagic retient chaque campagne et chaque ligne importée sous son type
 (`campaign` ou `row`) et son `id`. Avec `source.installation_id` et le format,
 c'est la clé de [`conventions.md`](conventions.md) § 5 : redéposer la même
 archive, ou une archive corrigée, n'ajoute que ce qui manque et ne modifie
 rien de ce qui est là. Une ligne ajoutée à une campagne déjà importée la
-rejoint ; l'archive doit encore contenir cette campagne.
+rejoint et se paie sur le compte que cette campagne a déjà ; l'archive doit
+encore contenir cette campagne.
 
 ## 6. Contrôles
 

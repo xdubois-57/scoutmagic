@@ -114,6 +114,8 @@ final class CampaignImportOnMysqlTest extends TestCase
         $this->assertSame('', $campaign->sourceFilename);
         $this->assertNull($campaign->notifiedAt);
         $this->assertSame(['Section'], $campaign->mergeColumns);
+        $this->assertSame($this->accountId, $this->writer->accountIdOf($id));
+        $this->assertNull($this->writer->accountIdOf(999999));
         $this->assertSame(1, $this->journalled('campaign_imported'));
         $this->assertSame(0, $this->journalled('campaign_created'));
     }

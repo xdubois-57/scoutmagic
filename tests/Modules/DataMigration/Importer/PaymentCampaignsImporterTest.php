@@ -116,6 +116,9 @@ final class PaymentCampaignsImporterTest extends TestCase
         yield 'columns that are no list' => [
             ['merge_columns' => ['a' => 'Section']], $ignored, $unreadable('merge_columns'),
         ];
+        yield 'column names too heavy to keep' => [
+            ['merge_columns' => [str_repeat('a', 60000)]], $ignored, $unreadable('merge_columns'),
+        ];
         yield 'a numeric identifier' => [['id' => 412], $ignored, $unreadable('id')];
     }
 
@@ -196,6 +199,9 @@ final class PaymentCampaignsImporterTest extends TestCase
         yield 'a waiver that is no boolean' => [['waived' => 1], $ignored, $unreadable('waived')];
         yield 'too long a note' => [['note' => str_repeat('é', 5001)], $ignored, $unreadable('note')];
         yield 'merge fields without names' => [['merge_fields' => ['a', 'b']], $ignored, $unreadable('merge_fields')];
+        yield 'merge fields too heavy to keep' => [
+            ['merge_fields' => ['Notes' => str_repeat('a', 60000)]], $ignored, $unreadable('merge_fields'),
+        ];
         yield 'a merge field that is no text' => [
             ['merge_fields' => ['Âge' => 9]], $ignored, $unreadable('merge_fields'),
         ];
@@ -240,9 +246,44 @@ final class PaymentCampaignsImporterTest extends TestCase
         $this->assertSame(PaymentCampaignsArchive::REASON_DUPLICATE_ID, $second->reason);
     }
 
+    /** The same line twice is one line: its first occurrence shares nothing with anyone. */
+    public function testAnObjectRepeatedAsItIsDoesNotMakeItselfAmbiguous(): void
+    {
+        $source = $this->source([self::campaign(), self::campaign()], [self::row(), self::row()]);
+
+        $this->assertSame([
+            [ItemVerdict::IMPORT, null],
+            [ItemVerdict::IGNORED, PaymentCampaignsArchive::REASON_DUPLICATE_ID],
+            [ItemVerdict::IMPORT, null],
+            [ItemVerdict::IGNORED, PaymentCampaignsArchive::REASON_DUPLICATE_ID],
+        ], array_map(static fn (ItemVerdict $v): array => [$v->outcome, $v->reason], $this->verdicts($source)));
+    }
+
+    /** An archive put right may name another account: the campaign here does not change its own. */
+    public function testALineOfACampaignAlreadyHereIsLookedUpOnTheAccountItHas(): void
+    {
+        $this->written = ['412' => 31];
+        $this->finance->accountsByCampaign = [31 => 12];
+
+        $verdict = $this->verdicts($this->source([self::campaign()], [self::row()]))[1];
+
+        $this->assertSame(ItemVerdict::IMPORT, $verdict->outcome);
+        $this->assertSame([12], $this->finance->askedOn);
+    }
+
+    public function testALineOfACampaignDeletedSinceIsIgnored(): void
+    {
+        $this->written = ['412' => 31];
+
+        $verdict = $this->verdicts($this->source([self::campaign()], [self::row()]))[1];
+
+        $this->assertSame(PaymentCampaignsImporter::REASON_UNKNOWN_CAMPAIGN, $verdict->reason);
+    }
+
     public function testALineIsWrittenUnderItsCampaignAsTheArchiveGivesIt(): void
     {
         $this->written = ['412' => 31];
+        $this->finance->accountsByCampaign = [31 => 7];
         $source = $this->source([self::campaign()], [self::row([
             'waived' => true,
             'note' => ' Paie en deux fois ',
@@ -279,6 +320,7 @@ final class PaymentCampaignsImporterTest extends TestCase
     public function testALineOfACampaignAlreadyHereSaysWhatIsWrongWithItNow(): void
     {
         $this->written = ['412' => 31];
+        $this->finance->accountsByCampaign = [31 => 7];
         $this->finance->categories = [];
         $this->finance->disabled = ['Cotisations' => true];
 

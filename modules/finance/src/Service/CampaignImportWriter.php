@@ -59,6 +59,11 @@ final class CampaignImportWriter extends ImportTargets implements CampaignImport
         return new CommunicationStanding($this->imposed->check($communication, $accountId));
     }
 
+    public function accountIdOf(int $campaignId): ?int
+    {
+        return $this->campaigns->findById($campaignId)?->accountId;
+    }
+
     public function createCampaign(ImportedCampaign $campaign): int
     {
         $label = trim($campaign->label);

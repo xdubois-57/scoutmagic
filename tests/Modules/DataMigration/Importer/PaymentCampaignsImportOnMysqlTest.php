@@ -372,11 +372,23 @@ final class PaymentCampaignsImportOnMysqlTest extends TestCase
     /** @return list<list<mixed>> */
     private function select(string $sql): array
     {
-        return $this->pdo->query($sql)->fetchAll(\PDO::FETCH_NUM);
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute();
+
+        return $stmt->fetchAll(\PDO::FETCH_NUM);
     }
 
     private function rowsIn(string $table): int
     {
+        // A table name cannot be bound, so it must be one of these.
+        $tables = [
+            'finance_campaigns', 'finance_campaign_rows', 'finance_expected_receivables', 'finance_categories',
+            'data_migration_items', 'notifications', 'mail_deferred_messages', 'mail_send_receipts',
+        ];
+        if (!in_array($table, $tables, true)) {
+            throw new \InvalidArgumentException('Unexpected table: ' . $table);
+        }
+
         return (int) $this->select('SELECT COUNT(*) FROM ' . $table)[0][0];
     }
 
