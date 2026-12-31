@@ -367,9 +367,11 @@ test.describe('Rentals — one booking from the request to the deposit back', ()
         await page.getByRole('button', { name: 'Confirmer la réservation' }).first().click();
         await expect(milestone(page, 'Réservation confirmée')).toContainText(DONE);
 
-        // Signed for that contract alone: nothing was kept in Mon compte.
+        // Signed for that contract alone: nothing was kept in Mon compte,
+        // whose « Signature » tab is offered only to an account that keeps
+        // one (issue #2261, decision D18).
         await page.goto('/account', { waitUntil: 'load' });
-        await expect(page.getByText('Aucune signature enregistrée.')).toBeVisible();
+        await expect(page.locator('#account-page-picker').getByRole('link', { name: 'Signature' })).toHaveCount(0);
 
         // The signing account is told, and its notification opens the
         // booking's Documents page (issue #926, decision Q1).
@@ -455,7 +457,8 @@ test.describe('Rentals — one booking from the request to the deposit back', ()
         await expect(page.getByText('Votre signature est enregistrée dans Mon compte.').first()).toBeVisible();
 
         await page.goto('/account', { waitUntil: 'load' });
-        await expect(page.getByText(/Signature enregistrée le/)).toBeVisible();
+        await page.locator('#account-page-picker').getByRole('link', { name: 'Signature' }).click();
+        await expect(page.getByText(/Enregistrée le/)).toBeVisible();
 
         await page.goto(`${dashboard}/modifications`, { waitUntil: 'load' });
         await expect(page.getByText('Appliquée', { exact: true }).first()).toBeVisible();

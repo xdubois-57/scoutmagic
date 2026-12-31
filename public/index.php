@@ -3633,8 +3633,12 @@ $roleLabelMap = [
 $sessionGeneration = new \Core\Security\SessionGeneration($settingService);
 $sessionRevalidator = new \Core\Security\SessionRevalidator($userAccountRepo, $roleResolver, $sessionGeneration);
 $sessionRevalidator->setJournalService($journalService);
+// In the installed application, a session that survives is lengthened to 90
+// days after its last use (issue #2261, D17); the cookie saying so is the
+// client's own, so it lengthens a session already held and opens none.
 $sessionRevalidator->revalidate(
-    static fn(): \Core\ScoutYear\AuthorizationYears => $authorizationYearService->resolve()
+    static fn(): \Core\ScoutYear\AuthorizationYears => $authorizationYearService->resolve(),
+    \Core\File\Held\InstalledAppFileInterceptor::isInstalledApp($_COOKIE)
 );
 
 // A temporary member lasts one hour (ARCHITECTURE.md §8.42, issue #2021):
@@ -3958,11 +3962,16 @@ $twig->addGlobal(
 // page, no logout. The cookie is sent with its 30-day lifetime only when the
 // session id is (re)issued — at login — and PHP does not renew it on later
 // visits, so its end is counted from when the cookie was last issued, not
-// from this page. 0 for a visitor.
+// from this page; or, in the installed application, from its last extension
+// (issue #2261). 0 for a visitor.
 $twig->addGlobal(
     'push_recipient_expires_at',
     $pushRecipientAccountId !== null
-        ? \Core\Security\SessionManager::cookieExpiresAt(AuthSession::cookieIssuedAt(), time()) * 1000
+        ? \Core\Security\SessionManager::cookieExpiresAt(
+            AuthSession::cookieIssuedAt(),
+            time(),
+            AuthSession::cookieExtendedAt()
+        ) * 1000
         : 0
 );
 
@@ -4941,6 +4950,36 @@ $router->addRoute(
     'index',
     'identified',
     ['label' => 'Mon compte', 'parents' => []],
+);
+// The other « Mon compte » sub-pages (issue #2261, decision D18), on the
+// rail of account/_header.html.twig with /account/signature and
+// /account/devices below. Every one acts on the session's own account.
+$router->addRoute(
+    'GET',
+    '/account/security',
+    AccountController::class,
+    'security',
+    'identified',
+    ['label' => 'Sécurité', 'parents' => [],
+        'ancestors' => [['label' => 'Mon compte', 'path' => '/account']]]
+);
+$router->addRoute(
+    'GET',
+    '/account/notifications',
+    AccountController::class,
+    'notifications',
+    'identified',
+    ['label' => 'Notifications', 'parents' => [],
+        'ancestors' => [['label' => 'Mon compte', 'path' => '/account']]]
+);
+$router->addRoute(
+    'GET',
+    '/account/preferences',
+    AccountController::class,
+    'preferences',
+    'identified',
+    ['label' => 'Préférences', 'parents' => [],
+        'ancestors' => [['label' => 'Mon compte', 'path' => '/account']]]
 );
 $router->addRoute('POST', '/account/profile', AccountController::class, 'updateProfile', 'identified');
 // The interstitial screen an identified account meets while its first or
@@ -8176,7 +8215,7 @@ $deviceCredentialService = new \Core\Contact\Device\DeviceCredentialService(
 );
 $frontController->registerController(
     \Core\Contact\Controller\DeviceCredentialController::class,
-    new \Core\Contact\Controller\DeviceCredentialController($twig, $deviceCredentialService)
+    new \Core\Contact\Controller\DeviceCredentialController($twig, $deviceCredentialService, $personalSignatureService)
 );
 $frontController->registerController(
     \Core\Contact\Controller\ContactSyncConfigController::class,

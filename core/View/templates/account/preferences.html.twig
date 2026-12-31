@@ -1,0 +1,53 @@
+{% extends 'base.html.twig' %}
+{% block title %}Préférences — Mon compte — {{ site_name }}{% endblock %}
+{#
+  « Mon compte › Préférences » (/account/preferences, issue #2261): the
+  astuces and the cookie choice, moved from /account unchanged.
+#}
+{% block content %}
+<div class="page-medium">
+    {% include 'account/_header.html.twig' %}
+
+    {# « Revoir les astuces » (ARCHITECTURE.md §8.95, §8.131). Offered only
+       to an account that has something to get back — a tip already shown,
+       or the « Bien démarrer » card hidden or a step of it settled by hand
+       (#1829) — so the button never stands there proposing to undo
+       nothing. One button for both: the person asks to see the guidance
+       again, not to pick which. #}
+    {% set _tips_seen = discovery_tips_seen|default(0) %}
+    {% if _tips_seen > 0 or getting_started_resettable|default(false) %}
+    <div class="card mb-3">
+        <div class="card-body">
+            <h2 class="h5 mb-3">Astuces</h2>
+            <p class="text-body-secondary small mb-3">
+                {% if _tips_seen > 0 %}
+                    Le site vous propose de temps en temps une astuce dans une petite fenêtre. Vous en avez déjà vu
+                    {{ _tips_seen }}.
+                {% else %}
+                    Le site vous propose de temps en temps une astuce dans une petite fenêtre.
+                {% endif %}
+                Vous pouvez repartir de zéro : vous reverrez les astuces et retrouverez sur l'accueil les étapes
+                de la carte « Bien démarrer » qu'il vous reste à faire. Vos réglages restent inchangés.
+            </p>
+            <form method="post" action="/account/discovery/reset"
+                  data-confirm="Vous reverrez les astuces depuis le début et pourrez retrouver les étapes de la carte « Bien démarrer ». Vos réglages restent inchangés. Continuer ?">
+                {{ csrf_field()|raw }}
+                <button type="submit" class="btn btn-outline-secondary">Revoir les astuces</button>
+            </form>
+        </div>
+    </div>
+    {% endif %}
+
+    {# Cookie preferences link #}
+    <div class="card mb-3">
+        <div class="card-body">
+            <h2 class="h5 mb-3">Préférences cookies</h2>
+            <p class="text-body-secondary small mb-3">
+                Gérez vos préférences concernant les cookies utilisés par le site.
+            </p>
+            <a href="/cookies" class="btn btn-outline-secondary">Modifier les préférences cookies</a>
+        </div>
+    </div>
+
+</div>
+{% endblock %}

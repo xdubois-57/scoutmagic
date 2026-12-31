@@ -415,6 +415,88 @@ class AuthSessionTest extends TestCase
         $_SESSION = $thisRequest;
     }
 
+    /**
+     * Issue #2261: the installed application's extension is dated as the
+     * session's FIRST key, the one the session purge reads, and moves no
+     * stamp revocation or recent authentication is judged on.
+     */
+    public function testAnExtensionIsTheFirstKeyAndMovesNoOtherStamp(): void
+    {
+        $this->startTestSession();
+        \Core\Security\CsrfGuard::generateToken();
+        AuthSession::login(42, 'pwa@example.com', 'identified');
+        $before = $_SESSION['_auth'];
+        $now = time() + 5;
+
+        $this->assertTrue(AuthSession::extendCookie($now));
+
+        $this->assertSame(AuthSession::COOKIE_EXTENDED_KEY, array_key_first($_SESSION));
+        $this->assertSame($now, AuthSession::cookieExtendedAt());
+        $this->assertSame($before, $_SESSION['_auth']);
+        $this->assertFalse(AuthSession::extendCookie($now + 3600), 'not again within the day');
+        $this->assertSame($now, AuthSession::cookieExtendedAt());
+    }
+
+    /**
+     * The day's other requests read the date from the copy in memory: the
+     * session closed early by `public/index.php` is not reopened, so its
+     * file is not locked again for the rest of the request.
+     */
+    public function testARequestNotDueNeverReopensTheSession(): void
+    {
+        $this->startTestSession();
+        \Core\Security\CsrfGuard::generateToken();
+        AuthSession::login(42, 'pwa@example.com', 'identified');
+        $now = time() + 5;
+        $this->assertTrue(AuthSession::extendCookie($now));
+        session_write_close();
+
+        $this->assertFalse(AuthSession::extendCookie($now + 3600));
+        $this->assertNotSame(PHP_SESSION_ACTIVE, session_status());
+
+        // Leave no signed-in session file behind for the next test.
+        session_start();
+        session_destroy();
+    }
+
+    /** Never an extension without an identity to extend. */
+    public function testNothingIsExtendedWithoutASignedInSession(): void
+    {
+        $this->startTestSession();
+
+        $this->assertFalse(AuthSession::extendCookie(time()));
+        $this->assertNull(AuthSession::cookieExtendedAt());
+        $this->assertArrayNotHasKey(AuthSession::COOKIE_EXTENDED_KEY, $_SESSION);
+    }
+
+    /**
+     * Wherever PHP sends the cookie itself, with the browser's 30 days, the
+     * extension's date goes: it must always name the cookie the browser holds.
+     *
+     * @param callable(): mixed $reissue
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('cookieReissues')]
+    public function testACookieReissuedByPhpForgetsTheExtension(callable $reissue): void
+    {
+        $this->startTestSession();
+        AuthSession::login(42, 'pwa@example.com', 'identified');
+        $this->assertTrue(AuthSession::extendCookie(time()));
+
+        $reissue();
+
+        $this->assertNull(AuthSession::cookieExtendedAt());
+    }
+
+    /** @return array<string, array{callable(): mixed}> */
+    public static function cookieReissues(): array
+    {
+        return [
+            'a new sign-in' => [static fn() => AuthSession::login(42, 'pwa@example.com', 'identified')],
+            'a sign-out' => [static fn() => AuthSession::logout()],
+            'a proof of identity' => [static fn() => AuthSession::markAuthenticatedNow()],
+        ];
+    }
+
     private function startTestSession(): void
     {
         if (session_status() !== PHP_SESSION_ACTIVE) {

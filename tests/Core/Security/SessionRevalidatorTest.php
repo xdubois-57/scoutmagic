@@ -303,6 +303,138 @@ class SessionRevalidatorTest extends TestCase
         $this->assertFalse($this->revalidator->revalidate(fn(): AuthorizationYears => $this->authorizationYears()));
     }
 
+    /**
+     * Issue #2261 (D17): in the installed application the session lives 90
+     * days after its last use, whatever its sign-in's age.
+     */
+    public function testAnInstalledAppSessionLivesNinetyDaysAfterItsLastUse(): void
+    {
+        $account = $this->pwaSession('pwa@test.com', 29);
+
+        $this->assertTrue($this->revalidate(installedApp: true));
+        $extendedAt = AuthSession::cookieExtendedAt();
+        $this->assertNotNull($extendedAt, 'a use in the installed application extends the session');
+        $this->assertGreaterThanOrEqual(time() - 5, $extendedAt);
+
+        // Long past the browser's 30 days, last used 89 days ago.
+        $_SESSION['_auth']['authenticated_at'] = time() - 200 * 86400;
+        $_SESSION[AuthSession::COOKIE_EXTENDED_KEY] = time() - 89 * 86400;
+        $this->assertTrue($this->revalidate(installedApp: true));
+        $this->assertSame($account->id, AuthSession::getUserAccountId());
+    }
+
+    /** Beyond 90 days without a use, it is over, standalone cookie or not. */
+    public function testAnInstalledAppSessionIdleForNinetyDaysIsRevoked(): void
+    {
+        $this->pwaSession('idle@test.com', 200);
+        $_SESSION[AuthSession::COOKIE_EXTENDED_KEY] = time() - SessionManager::INSTALLED_APP_IDLE_LIFETIME_SECONDS - 1;
+
+        $this->assertFalse($this->revalidate(installedApp: true));
+        $this->assertFalse(AuthSession::isAuthenticated());
+        $this->assertNull(AuthSession::cookieExtendedAt(), 'nothing extended a session being revoked');
+    }
+
+    /** The cookie is sent again at most once a day. */
+    public function testTheExtensionIsRenewedAtMostOnceADay(): void
+    {
+        $this->pwaSession('daily@test.com', 40);
+        $anHourAgo = time() - 3600;
+        $_SESSION[AuthSession::COOKIE_EXTENDED_KEY] = $anHourAgo;
+
+        $this->assertTrue($this->revalidate(installedApp: true));
+        $this->assertSame($anHourAgo, AuthSession::cookieExtendedAt(), 'not renewed within the day');
+
+        $_SESSION[AuthSession::COOKIE_EXTENDED_KEY] = time() - 86400;
+        $this->assertTrue($this->revalidate(installedApp: true));
+        $this->assertGreaterThanOrEqual(time() - 5, AuthSession::cookieExtendedAt(), 'renewed after a day');
+    }
+
+    /** A browser keeps 30 days from the sign-in, however much it is used. */
+    public function testABrowserSessionEndsThirtyDaysAfterItsSignInEvenWhenUsed(): void
+    {
+        $this->pwaSession('browser@test.com', 29);
+        for ($use = 0; $use < 3; $use++) {
+            $this->assertTrue($this->revalidate(installedApp: false));
+        }
+        $this->assertNull(AuthSession::cookieExtendedAt(), 'a browser use extends nothing');
+
+        $_SESSION['_auth']['authenticated_at'] = time() - SessionManager::COOKIE_LIFETIME_SECONDS - 1;
+        $this->assertFalse($this->revalidate(installedApp: false));
+    }
+
+    /**
+     * The client writes the standalone cookie itself: it never opens a
+     * session, nor revives one already past the browser's 30 days.
+     */
+    public function testTheStandaloneCookieAloneNeverOpensOrRevivesASession(): void
+    {
+        $this->assertTrue($this->revalidate(installedApp: true));
+        $this->assertFalse(AuthSession::isAuthenticated());
+        $this->assertArrayNotHasKey(AuthSession::COOKIE_EXTENDED_KEY, $_SESSION);
+
+        $this->pwaSession('expired@test.com', 31);
+        $this->assertFalse($this->revalidate(installedApp: true));
+        $this->assertFalse(AuthSession::isAuthenticated());
+        $this->assertNull(AuthSession::cookieExtendedAt());
+    }
+
+    /** @return array<string, array{callable(UserAccountRepository, int): void}> */
+    public static function revocations(): array
+    {
+        return [
+            '« Déconnecter partout »' => [
+                static fn(UserAccountRepository $repo, int $id) => $repo->revokeSessions($id),
+            ],
+            'a password change' => [
+                static fn(UserAccountRepository $repo, int $id) => $repo->updatePasswordHash(
+                    $id,
+                    password_hash('BrandNewPassword1!', PASSWORD_DEFAULT)
+                ),
+            ],
+        ];
+    }
+
+    /**
+     * An extended session is still judged on its sign-in: « Déconnecter
+     * partout » and a password change end it, extension or not.
+     *
+     * @param callable(UserAccountRepository, int): void $revoke
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('revocations')]
+    public function testARevocationEndsAnExtendedSession(callable $revoke): void
+    {
+        $account = $this->pwaSession('revoked@test.com', 1);
+        $_SESSION['_auth']['issued_at'] = time() - 86400;
+        $this->assertTrue($this->revalidate(installedApp: true));
+        $this->assertNotNull(AuthSession::cookieExtendedAt());
+
+        $revoke($this->userRepo, $account->id);
+
+        $this->assertFalse($this->revalidate(installedApp: true));
+        $this->assertFalse(AuthSession::isAuthenticated());
+        $this->assertNull(AuthSession::cookieExtendedAt());
+    }
+
+    /** A signed-in session whose cookie was issued $daysAgo days ago. */
+    private function pwaSession(string $email, int $daysAgo): \Core\Security\UserAccount
+    {
+        $account = $this->userRepo->create($email, true);
+        AuthSession::login(
+            $account->id,
+            $account->email,
+            'superadmin',
+            \Tests\SessionGenerationFixture::forPdo($this->pdo)->current()
+        );
+        $_SESSION['_auth']['authenticated_at'] = time() - $daysAgo * 86400;
+
+        return $account;
+    }
+
+    private function revalidate(bool $installedApp): bool
+    {
+        return $this->revalidator->revalidate(fn(): AuthorizationYears => $this->authorizationYears(), $installedApp);
+    }
+
     public function testASessionForADeletedAccountIsRevoked(): void
     {
         $account = $this->userRepo->create('ghost@test.com', true);

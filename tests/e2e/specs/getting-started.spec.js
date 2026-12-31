@@ -115,7 +115,7 @@ test('a new parent finds the card after the obligations, follows a shortcut, set
     // ---- « Revoir les astuces » gives the card back (#1829) ----------------
     // This account has seen no tip: the hidden card alone is reason enough
     // to offer the button. Cancelling changes nothing.
-    await page.goto('/account', { waitUntil: 'load' });
+    await page.goto('/account/preferences', { waitUntil: 'load' });
     await waitForConfirmReady(page);
     await page.getByRole('button', { name: 'Revoir les astuces' }).click();
     const question = await answerConfirmation(page, { accept: false });
@@ -123,11 +123,11 @@ test('a new parent finds the card after the obligations, follows a shortcut, set
     await page.goto('/', { waitUntil: 'load' });
     await expect(page.getByRole('heading', { name: TITLE }), 'a cancelled reset leaves the card hidden').toHaveCount(0);
 
-    await page.goto('/account', { waitUntil: 'load' });
+    await page.goto('/account/preferences', { waitUntil: 'load' });
     await waitForConfirmReady(page);
     await page.getByRole('button', { name: 'Revoir les astuces' }).click();
     await answerConfirmation(page);
-    await page.waitForURL('**/account', { waitUntil: 'load' });
+    await page.waitForURL('**/account/preferences', { waitUntil: 'load' });
     // The flash message, not the page's help text, which may say the same.
     await expect(
         page.getByRole('alert').filter({ hasText: /la carte « Bien démarrer » revient sur l'accueil/ })

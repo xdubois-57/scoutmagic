@@ -54,13 +54,13 @@ const TEMP_PASSWORD = 'Compte-E2E-mdp-7!';
  * @param {string} newPassword
  */
 async function submitPasswordChange(page, currentPassword, newPassword) {
-    await page.goto('/account', { waitUntil: 'domcontentloaded' });
+    await page.goto('/account/security', { waitUntil: 'domcontentloaded' });
     const form = page.locator('#account-password-form');
     await form.getByLabel('Mot de passe actuel').fill(currentPassword);
     await form.getByLabel('Nouveau mot de passe', { exact: true }).fill(newPassword);
     await form.getByLabel('Confirmer le nouveau mot de passe', { exact: true }).fill(newPassword);
     await form.getByRole('button', { name: 'Changer le mot de passe' }).click();
-    await page.waitForURL('**/account', { waitUntil: 'domcontentloaded' });
+    await page.waitForURL('**/account/security', { waitUntil: 'domcontentloaded' });
 }
 
 test('the account page updates the profile, replaces the photo through the client-side downscale, and a password change signs the other devices out', async ({ page, browser }) => {
@@ -222,6 +222,7 @@ test('the account page updates the profile, replaces the photo through the clien
     // the subscribe round trip itself needs the service worker the
     // suite's config deliberately blocks, and stays with Vitest.
     // ---------------------------------------------------------------
+    await page.goto('/account/notifications', { waitUntil: 'domcontentloaded' });
     const pushToggle = page.locator('#push-toggle');
     await expect(pushToggle).toBeVisible();
     expect(await pushToggle.getAttribute('data-vapid-public-key')).not.toBe('');

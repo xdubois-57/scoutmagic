@@ -146,7 +146,7 @@ class HelpDiscoveryController extends AbstractController
             return $this->redirect('/login');
         }
 
-        if (($guard = $this->guardCsrf($request, '/account')) !== null) {
+        if (($guard = $this->guardCsrf($request, '/account/preferences')) !== null) {
             return $guard;
         }
 
@@ -160,7 +160,7 @@ class HelpDiscoveryController extends AbstractController
         } catch (\PDOException) {
             FlashMessage::set('error', 'Les astuces n\'ont pas pu être remises à zéro. Réessayez dans un instant.');
 
-            return $this->redirect('/account');
+            return $this->redirect('/account/preferences');
         }
         FlashMessage::set(
             'success',
@@ -170,7 +170,7 @@ class HelpDiscoveryController extends AbstractController
                 : 'Les astuces vous seront proposées à nouveau.'
         );
 
-        return $this->redirect('/account');
+        return $this->redirect('/account/preferences');
     }
 
     /**

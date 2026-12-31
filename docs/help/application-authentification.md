@@ -10,7 +10,7 @@ question: Que faire quand je change de téléphone ?
 question: J'ai perdu mon téléphone, comment me connecter ?
 question: Le code est-il demandé avec une clé numérique ou un lien par e-mail ?
 paths: /account/authenticator-app
-related: mon-compte, se-connecter, alerte-securite-compte
+related: mon-compte-securite, se-connecter, alerte-securite-compte
 ---
 
 Une application d'authentification affiche sur votre téléphone un code
@@ -21,7 +21,8 @@ téléphone. C'est facultatif.
 
 ## La configurer
 
-Dans « Mon compte », carte « Application d'authentification »,
+Dans « Mon compte », onglet « Sécurité », carte « Application
+d'authentification »,
 « Configurer ». Le site peut vous demander de vous reconnecter d'abord.
 
 1. Installez une application si vous n'en avez pas : Google

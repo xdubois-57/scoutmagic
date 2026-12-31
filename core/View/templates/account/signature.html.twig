@@ -23,7 +23,9 @@
 #}
 {% block content %}
     <div class="page-medium">
-        {% include 'partials/page_header.html.twig' with { title: 'Ma signature' } only %}
+        {# « Mon compte › Signature »: the sub-page rail of
+           account/_header.html.twig (issue #2261). #}
+        {% include 'account/_header.html.twig' %}
 
         <div class="card mb-4">
             <div class="card-body">

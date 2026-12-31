@@ -140,7 +140,7 @@ final class AuthenticatorAppControllerTest extends TestCase
         $response = $this->controller->confirm($this->post(Totp::codeAt($secret, Totp::periodAt(time()))), []);
 
         $this->assertSame(302, $response->getStatusCode());
-        $this->assertSame('/account#account-authenticator-app', $response->getHeaders()['Location']);
+        $this->assertSame('/account/security#account-authenticator-app', $response->getHeaders()['Location']);
         $this->assertTrue($this->service->isConfigured($this->userId));
         $this->assertNull(PendingAuthenticatorEnrolment::pendingFor($this->userId));
         $this->assertStringContainsString('configurée', (string) (FlashMessage::get()['message'] ?? ''));
@@ -195,7 +195,7 @@ final class AuthenticatorAppControllerTest extends TestCase
 
         $response = $this->controller->remove($this->post(null), []);
 
-        $this->assertSame('/account#account-authenticator-app', $response->getHeaders()['Location']);
+        $this->assertSame('/account/security#account-authenticator-app', $response->getHeaders()['Location']);
         $this->assertFalse($this->service->isConfigured($this->userId));
     }
 
@@ -264,7 +264,7 @@ final class AuthenticatorAppControllerTest extends TestCase
             $this->createStub(WebAuthnService::class)
         );
         $account->setAuthenticatorApps($this->service);
-        $html = $account->index(new Request('GET', '/account', [], [], [], []), [])->getBody();
+        $html = $account->security(new Request('GET', '/account/security', [], [], [], []), [])->getBody();
 
         $key = Base32::encode($secret);
         $this->assertStringContainsString('Application configurée', $html);
@@ -283,7 +283,7 @@ final class AuthenticatorAppControllerTest extends TestCase
             $this->createStub(WebAuthnService::class)
         );
         $account->setAuthenticatorApps($this->service);
-        $html = $account->index(new Request('GET', '/account', [], [], [], []), [])->getBody();
+        $html = $account->security(new Request('GET', '/account/security', [], [], [], []), [])->getBody();
 
         $this->assertStringContainsString('id="account-authenticator-app"', $html);
         $this->assertStringContainsString('Configurer', $html);

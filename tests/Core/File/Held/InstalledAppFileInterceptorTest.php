@@ -109,6 +109,15 @@ final class InstalledAppFileInterceptorTest extends TestCase
         $this->assertSame(0, $this->heldCount());
     }
 
+    /** The exact value only: what lengthens a session to 90 days (issue #2261). */
+    public function testOnlyTheStandaloneValueSaysInstalledApp(): void
+    {
+        $this->assertTrue(InstalledAppFileInterceptor::isInstalledApp(['sm_display' => 'standalone']));
+        $this->assertFalse(InstalledAppFileInterceptor::isInstalledApp([]));
+        $this->assertFalse(InstalledAppFileInterceptor::isInstalledApp(['sm_display' => 'browser']));
+        $this->assertFalse(InstalledAppFileInterceptor::isInstalledApp(['sm_display' => ['standalone']]));
+    }
+
     public function testAFetchGetsTheFileUnchanged(): void
     {
         $file = $this->pdf();

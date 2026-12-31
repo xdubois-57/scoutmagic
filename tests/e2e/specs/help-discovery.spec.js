@@ -140,7 +140,7 @@ test('a tip is offered, walked and closed — and then leaves the reader alone',
     await expect(page.locator('#help-discovery-modal')).toHaveCount(0);
 
     // ---- « Revoir les astuces » puts it all back ----------------------
-    await page.goto('/account', { waitUntil: 'load' });
+    await page.goto('/account/preferences', { waitUntil: 'load' });
     await waitForConfirmReady(page);
 
     const revoir = page.getByRole('button', { name: 'Revoir les astuces' });
@@ -198,7 +198,7 @@ test('a tip is offered, walked and closed — and then leaves the reader alone',
 
     // Leave the instance as the fixture provisioned it. Reset once more,
     // then consume the tips before disabling discovery for the other specs.
-    await page.goto('/account', { waitUntil: 'load' });
+    await page.goto('/account/preferences', { waitUntil: 'load' });
     await waitForConfirmReady(page);
     const finalBatch = await openModal(page, DIALOG_ID, async () => {
         await page.getByRole('button', { name: 'Revoir les astuces' }).click();

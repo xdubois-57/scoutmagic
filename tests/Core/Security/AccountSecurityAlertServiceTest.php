@@ -120,7 +120,8 @@ final class AccountSecurityAlertServiceTest extends TestCase
             // Where to reset the password is written out, never linked.
             $this->assertStringContainsString('unite.example, page de connexion, « Mot de passe oublié ? »', $body);
             $this->assertStringNotContainsString('https://unite.example/login', $body);
-            $this->assertStringContainsString('https://unite.example/account', $body);
+            // The « Mon compte » sub-page that lists what changed (issue #2261).
+            $this->assertStringContainsString('https://unite.example' . $change->reviewPath(), $body);
             $this->assertMatchesRegularExpression('#\d{2}/\d{2}/\d{4} à \d{2}:\d{2}#', $body);
             $this->assertStringNotContainsString('Nom indiqué', $body);
             if ($label !== null) {
@@ -134,7 +135,7 @@ final class AccountSecurityAlertServiceTest extends TestCase
 
         // One link only, to the page where the reader checks.
         preg_match_all('#href="([^"]+)"#', $email['html'], $links);
-        $this->assertSame(['https://unite.example/account'], array_values(array_filter(
+        $this->assertSame(['https://unite.example' . $change->reviewPath()], array_values(array_filter(
             $links[1],
             static fn (string $href): bool => !str_contains($href, '/rgpd') && !str_contains($href, 'unsubscribe')
         )));
@@ -224,7 +225,7 @@ final class AccountSecurityAlertServiceTest extends TestCase
                 $this->identicalTo($this->accountId),
                 $this->identicalTo(AccountSecurityChange::PasskeyAdded->subject()),
                 $this->stringContains(AccountSecurityChange::PasskeyAdded->label()),
-                $this->identicalTo('/account')
+                $this->identicalTo('/account/security')
             );
 
         $this->service(null, $notifications)
@@ -297,7 +298,7 @@ final class AccountSecurityAlertServiceTest extends TestCase
                 $this->identicalTo($this->accountId),
                 AccountSecurityChange::PasswordChanged->subject(),
                 $this->anything(),
-                '/account'
+                '/account/security'
             );
 
         $this->service($mailService, $notifications)->report($this->accountId, AccountSecurityChange::PasswordChanged);
@@ -331,7 +332,7 @@ final class AccountSecurityAlertServiceTest extends TestCase
                     $this->stringContains(AccountSecurityChange::SecondaryEmailAdded->label()),
                     $this->logicalNot($this->stringContains('nouvelle@example.com'))
                 ),
-                '/account'
+                '/account/security'
             );
 
         $this->service(null, $notifications)->reportToAddresses(

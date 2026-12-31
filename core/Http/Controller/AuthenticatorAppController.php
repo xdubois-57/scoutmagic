@@ -35,7 +35,7 @@ class AuthenticatorAppController extends AbstractController
     public const PAGE = '/account/authenticator-app';
 
     /** Where « Mon compte » lists the app; the card's id. */
-    private const ACCOUNT_CARD = '/account#account-authenticator-app';
+    private const ACCOUNT_CARD = '/account/security#account-authenticator-app';
 
     private ?AuthenticatorAppRemovalGuard $removalGuard = null;
 

@@ -15,7 +15,8 @@ use Core\Journal\JournalService;
  * request, before anything reads the role.
  *
  * Two things were previously decided once at login and then trusted for the
- * lifetime of a 30-day session cookie:
+ * lifetime of a 30-day session cookie (90 days after its last use in the
+ * installed application, issue #2261):
  *
  * 1. Whether the session should still exist at all. A password reset is
  *    supposed to recover a compromised account, but PHP's file-based
@@ -72,9 +73,16 @@ class SessionRevalidator
      * — a bug that would look like a broken session rather than like a
      * missing year.
      *
+     * $installedApp says the request came from the installed application
+     * (the `sm_display=standalone` cookie, Core\File\Held\
+     * InstalledAppFileInterceptor::isInstalledApp()). The client sets that
+     * cookie itself, so it only ever lengthens a session that passed every
+     * check below, to 90 days after its last use (issue #2261, D17); it opens
+     * none, and revives none.
+     *
      * @param callable(): \Core\ScoutYear\AuthorizationYears $authorizationYears
      */
-    public function revalidate(callable $authorizationYears): bool
+    public function revalidate(callable $authorizationYears, bool $installedApp = false): bool
     {
         if (!AuthSession::isAuthenticated()) {
             return true;
@@ -87,12 +95,14 @@ class SessionRevalidator
 
         // A session older than its cookie's lifetime is over (issue #1537),
         // whether or not its file is still on disk. The browser drops the
-        // cookie after 30 days; a copy of the session id kept elsewhere,
+        // cookie after 30 days — 90 after the installed application last
+        // had it sent again; a copy of the session id kept elsewhere,
         // on a host where PHP never collects old session files, would
         // otherwise stay valid until the account's next revocation. Counted
-        // from when the cookie was last issued, the same clock the cookie
+        // from when the cookie was last sent, the same clock the cookie
         // itself runs on — so nobody still within it is signed out.
-        if ($this->hasExpired(time())) {
+        $now = time();
+        if ($this->hasExpired($now)) {
             $this->revoke('expired', $userAccountId);
             return false;
         }
@@ -151,6 +161,19 @@ class SessionRevalidator
             \Core\ScoutYear\ScoutYearSession::clear();
         }
 
+        // Last, once the session has proved it is still valid: the extension
+        // lengthens a live session, never one being judged.
+        if ($installedApp) {
+            $wasOpen = SessionManager::isActive();
+            AuthSession::extendCookie($now);
+            // The extension reopened the session closed early: close it again,
+            // so this request does not hold its lock to the end. A later write
+            // reopens it without sending the cookie again.
+            if (!$wasOpen && SessionManager::isActive()) {
+                session_write_close();
+            }
+        }
+
         return true;
     }
 
@@ -177,15 +200,17 @@ class SessionRevalidator
     }
 
     /**
-     * Whether this session's cookie lifetime is spent. A session with no
-     * time at all to count from predates both stamps, and cannot be shown
-     * to be younger than the lifetime: it is over too.
+     * Whether this session's cookie lifetime is spent: 30 days from the
+     * sign-in, or 90 from the installed application's last extension. A
+     * session with no time at all to count from predates both stamps, and
+     * cannot be shown to be younger than the lifetime: it is over too.
      */
     private function hasExpired(int $now): bool
     {
         $issuedAt = AuthSession::cookieIssuedAt();
 
-        return $issuedAt === null || SessionManager::cookieExpiresAt($issuedAt, $now) <= $now;
+        return $issuedAt === null
+            || SessionManager::cookieExpiresAt($issuedAt, $now, AuthSession::cookieExtendedAt()) <= $now;
     }
 
     private function revoke(string $reason, int $userAccountId): void

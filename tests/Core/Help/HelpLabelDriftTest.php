@@ -90,7 +90,7 @@ final class HelpLabelDriftTest extends TestCase
         'actualites' => ['Il reste N places'],
         // An example value a unit would type.
         'attestations' => ['Attestation présence camp 2026'],
-        'mon-compte' => ['Téléphone de Marie'],
+        'mon-compte-securite' => ['Téléphone de Marie'],
         // A word typed into the search field, quoted to show that accents
         // and plurals do not matter.
         'recherche-dans-l-aide' => ['médailles'],

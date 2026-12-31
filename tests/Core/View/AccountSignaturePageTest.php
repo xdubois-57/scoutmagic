@@ -141,9 +141,9 @@ final class AccountSignaturePageTest extends TestCase
     /**
      * @param array<string, mixed> $context
      */
-    private function account(array $context): string
+    private function account(array $context, string $template = 'account/index.html.twig'): string
     {
-        return $this->twig->render('account/index.html.twig', $context + [
+        return $this->twig->render($template, $context + [
             'is_authenticated' => true,
             'config_mode' => false,
             'cookie_consent_given' => true,
@@ -151,30 +151,42 @@ final class AccountSignaturePageTest extends TestCase
         ]);
     }
 
-    public function testTheAccountCardSaysThereIsNoneAndLinksToThePage(): void
+    /**
+     * « Signature » is a tab of the « Mon compte » rail only for an account
+     * that keeps one (issue #2261, decision D18).
+     */
+    public function testAnAccountWithoutASignatureIsOfferedNoTab(): void
     {
-        $html = $this->account(['has_personal_signature' => false]);
-
-        $this->assertStringContainsString('Aucune signature enregistrée.', $html);
-        $this->assertStringContainsString('href="/account/signature"', $html);
-        $this->assertStringContainsString('Gérer ma signature', $html);
+        $this->assertStringNotContainsString('href="/account/signature"', $this->account([]));
+        $this->assertStringNotContainsString(
+            'href="/account/signature"',
+            $this->account(['account_has_signature' => false])
+        );
     }
 
-    public function testTheAccountCardNeverCarriesTheImage(): void
+    public function testAnAccountThatKeepsOneHasTheTabAndNeverTheImage(): void
     {
-        $html = $this->account([
-            'has_personal_signature' => true,
-            'personal_signature_saved_at' => new \DateTimeImmutable('2026-10-21 09:30:00'),
-        ]);
+        $html = $this->account(['account_has_signature' => true]);
 
-        $this->assertStringContainsString('Signature enregistrée le 21/10/2026.', $html);
+        $this->assertStringContainsString('href="/account/signature"', $html);
         $this->assertStringNotContainsString('/account/signature/image', $html);
         $this->assertStringNotContainsString('data:image/png', $html);
     }
 
-    /** With no signature service wired, the card is not offered at all. */
-    public function testWithoutTheServiceTheCardIsAbsent(): void
+    /** On its own page the tab is there whatever the answer: the page being read is never missing. */
+    public function testTheSignaturePageAlwaysShowsItsOwnTabSelected(): void
     {
-        $this->assertStringNotContainsString('Gérer ma signature', $this->account([]));
+        $twig = TestTwig::create([], ['param' => fn (string $key): string => 'Test Unité']);
+        $twig->addGlobal('current_path', '/account/signature');
+        $html = $twig->render('account/signature.html.twig', [
+            'is_authenticated' => true,
+            'config_mode' => false,
+            'cookie_consent_given' => true,
+            'has_signature' => false,
+            'saved_at' => null,
+            'return_to' => null,
+        ]);
+
+        $this->assertMatchesRegularExpression('#<a[^>]*href="/account/signature"[^>]*aria-current="page"#', $html);
     }
 }
