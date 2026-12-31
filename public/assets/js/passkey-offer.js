@@ -28,10 +28,14 @@
      * @returns {string}
      */
     function reauthTowards(reauthUrl, target) {
-        if (target.split(/[?#]/)[0].replace(/\/+$/, '') === '/connexion/cle-numerique') {
+        // Any base: only the path and the query are kept.
+        let path = new URL(target, 'https://site.invalid').pathname;
+        while (path.endsWith('/')) {
+            path = path.slice(0, -1);
+        }
+        if (path === '/connexion/cle-numerique') {
             return reauthUrl;
         }
-        // Any base: only the path and the query are kept.
         const url = new URL(reauthUrl, 'https://site.invalid');
         url.searchParams.set('return', target);
 
