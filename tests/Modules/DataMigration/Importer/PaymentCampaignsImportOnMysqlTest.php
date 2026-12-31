@@ -380,16 +380,20 @@ final class PaymentCampaignsImportOnMysqlTest extends TestCase
 
     private function rowsIn(string $table): int
     {
-        // A table name cannot be bound, so it must be one of these.
-        $tables = [
-            'finance_campaigns', 'finance_campaign_rows', 'finance_expected_receivables', 'finance_categories',
-            'data_migration_items', 'notifications', 'mail_deferred_messages', 'mail_send_receipts',
-        ];
-        if (!in_array($table, $tables, true)) {
-            throw new \InvalidArgumentException('Unexpected table: ' . $table);
-        }
+        // A table name cannot be bound, so each one has its whole statement.
+        $sql = match ($table) {
+            'finance_campaigns' => 'SELECT COUNT(*) FROM finance_campaigns',
+            'finance_campaign_rows' => 'SELECT COUNT(*) FROM finance_campaign_rows',
+            'finance_expected_receivables' => 'SELECT COUNT(*) FROM finance_expected_receivables',
+            'finance_categories' => 'SELECT COUNT(*) FROM finance_categories',
+            'data_migration_items' => 'SELECT COUNT(*) FROM data_migration_items',
+            'notifications' => 'SELECT COUNT(*) FROM notifications',
+            'mail_deferred_messages' => 'SELECT COUNT(*) FROM mail_deferred_messages',
+            'mail_send_receipts' => 'SELECT COUNT(*) FROM mail_send_receipts',
+            default => throw new \InvalidArgumentException('Unexpected table: ' . $table),
+        };
 
-        return (int) $this->select('SELECT COUNT(*) FROM ' . $table)[0][0];
+        return (int) $this->select($sql)[0][0];
     }
 
     private function imported(string $fixture): Run
