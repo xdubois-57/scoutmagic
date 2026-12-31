@@ -301,6 +301,10 @@ final class EncryptedCoreColumnsAreAccountedForTest extends TestCase
         // section 2.1 and names WebAuthn again in section 6.2 as a security
         // measure; a column added here would still be worth a look, since
         // `device_label` is a name its owner typed.
+        // The authenticator app's shared secret (issue #2261), under its own
+        // context `account_totp_secrets.secret`: unlike a passkey, a TOTP
+        // secret is the credential itself.
+        'account_totp_secrets' => [5, 'section 2.1 « Application d\'authentification »'],
         'webauthn_credentials' => [8, 'section 2.1 « Clés WebAuthn »: the BLOB is a public key, not ciphertext'],
     ];
 

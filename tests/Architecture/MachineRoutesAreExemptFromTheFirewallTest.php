@@ -47,6 +47,7 @@ final class MachineRoutesAreExemptFromTheFirewallTest extends TestCase
         '/login/passkey/options',
         '/login/passkey/verify',
         '/login/password',
+        '/login/password/code',
         '/manifest.webmanifest',
         '/members/emails/confirm/{id}',
         '/offline',

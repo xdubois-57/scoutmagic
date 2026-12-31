@@ -20,6 +20,7 @@ use Core\Privacy\PrivacyPolicyService;
 use Core\ScoutYear\AuthorizationYearService;
 use Core\ScoutYear\ScoutYearResolver;
 use Core\ScoutYear\ScoutYearSession;
+use Core\Security\AuthenticatorAppService;
 use Core\Security\AuthService;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
@@ -30,7 +31,9 @@ use Core\Security\LoginReturn;
 use Core\Security\LoginThrottler;
 use Core\Security\PasswordAuthMethod;
 use Core\Security\MagicLinkCodeMismatch;
+use Core\Security\PendingAuthenticatorEnrolment;
 use Core\Security\PendingMagicLink;
+use Core\Security\PendingSecondFactor;
 use Core\Security\RecentAuthentication;
 use Core\Security\Role;
 use Core\Security\RoleResolver;
@@ -78,7 +81,15 @@ class AuthController extends AbstractController
     private ?PasskeyVerifyThrottle $passkeyThrottle = null;
     private ?NotificationService $notificationService = null;
     private ?PrivacyPolicyService $privacyPolicy = null;
+    private ?AuthenticatorAppService $authenticatorApps = null;
     private string $installationGeneration;
+
+    /** The answer to a wrong code from the authenticator app (issue #2261). */
+    public const WRONG_CODE = 'Ce code ne correspond pas. Prenez celui qui est affiché maintenant : '
+        . 'il change toutes les 30 secondes.';
+
+    /** The answer once « mot de passe juste, code attendu » has gone: five minutes, or another page. */
+    public const CODE_EXPIRED = 'Le délai est dépassé. Saisissez de nouveau votre mot de passe.';
 
     public function __construct(
         protected Environment $twig,
@@ -146,6 +157,15 @@ class AuthController extends AbstractController
     public function setPrivacyPolicy(PrivacyPolicyService $privacyPolicy): void
     {
         $this->privacyPolicy = $privacyPolicy;
+    }
+
+    /**
+     * The authenticator app asked after a right password (issue #2261,
+     * decision D10). Unset, a right password signs in at once, as before.
+     */
+    public function setAuthenticatorApps(AuthenticatorAppService $authenticatorApps): void
+    {
+        $this->authenticatorApps = $authenticatorApps;
     }
 
     /**
@@ -634,12 +654,99 @@ class AuthController extends AbstractController
 
         $account = $result['account'];
 
+        // An account with an authenticator app is not signed in by its
+        // password (issue #2261, D10): the session only remembers, for five
+        // minutes and for this page, that the password was right. The answer
+        // is sent only now, after a right password, so a wrong one never
+        // reveals that the account has an app.
+        if ($this->authenticatorApps?->isConfigured($account->id) === true) {
+            $codeToken = PendingSecondFactor::remember(
+                $account->id,
+                $account->email,
+                $this->installationGeneration,
+                $policyShown,
+                $result['credentials_read_at'] ?? null
+            );
+
+            return $this->json(['success' => false, 'code_required' => true, 'code_token' => $codeToken]);
+        }
+
         $admitted = $this->admit(
             $account->id,
             $account->email,
             LoginMethod::Password,
             policyShown: $policyShown,
             credentialsReadAt: $result['credentials_read_at'] ?? null
+        );
+        if (!$admitted) {
+            return $this->json(['success' => false, 'error' => 'Aucun membre actif n\'est associé à cette adresse '
+                . 'email. Contactez un(e) responsable de l\'unité.']);
+        }
+
+        $this->rememberLoginMethod('password');
+
+        return $this->json(['success' => true, 'redirect' => LoginReturn::consume()]);
+    }
+
+    /**
+     * POST /login/password/code — the code of the authenticator app, after
+     * a right password (issue #2261, JSON). The session is opened here, by
+     * admit(), and only on a right code: the password alone opened nothing.
+     *
+     * The pending state must be this session's, carry the token the page
+     * was handed, and be less than five minutes old
+     * (Core\Security\PendingSecondFactor); otherwise the password is asked
+     * again (`code_expired`). Each code is counted before it is compared,
+     * and accepted once (Core\Security\AuthenticatorAppService).
+     *
+     * @param array<string, string> $params
+     */
+    public function loginWithCode(Request $request, array $params): Response
+    {
+        if ($this->authenticatorApps === null) {
+            return $this->json(['success' => false, 'error' => 'Méthode non disponible.']);
+        }
+
+        $body = json_decode((string) $request->getRawBody(), true);
+        if (!is_array($body)) {
+            return $this->json(['success' => false, 'error' => 'Données invalides.']);
+        }
+
+        $csrfToken = (string) ($body['_csrf_token'] ?? '');
+        if (($guard = $this->guardCsrfJson($request, $csrfToken)) !== null) {
+            return $guard;
+        }
+
+        $token = $body['code_token'] ?? null;
+        $pending = PendingSecondFactor::find(is_string($token) ? $token : null, $this->installationGeneration);
+        if ($pending === null) {
+            return $this->json(['success' => false, 'code_expired' => true, 'error' => self::CODE_EXPIRED]);
+        }
+
+        $code = $body['code'] ?? '';
+        $check = $this->authenticatorApps->verifyLoginCode(
+            $pending['user_account_id'],
+            is_string($code) ? $code : '',
+            (string) $request->getServer('REMOTE_ADDR', '')
+        );
+        if ($check->isLocked()) {
+            return $this->json([
+                'success' => false,
+                'error' => 'Trop de tentatives.',
+                'locked_seconds' => $check->lockedSeconds,
+            ]);
+        }
+        if (!$check->accepted) {
+            return $this->json(['success' => false, 'error' => self::WRONG_CODE]);
+        }
+
+        PendingSecondFactor::forget();
+        $admitted = $this->admit(
+            $pending['user_account_id'],
+            $pending['email'],
+            LoginMethod::Password,
+            policyShown: $pending['policy_shown'],
+            credentialsReadAt: $pending['credentials_read_at']
         );
         if (!$admitted) {
             return $this->json(['success' => false, 'error' => 'Aucun membre actif n\'est associé à cette adresse '
@@ -753,6 +860,8 @@ class AuthController extends AbstractController
         );
         AuthSession::logout();
         PendingMagicLink::forget();
+        PendingSecondFactor::forget();
+        PendingAuthenticatorEnrolment::forget();
         LoginReturn::forget();
         ScoutYearSession::clear();
         TemporaryMemberSession::clear();
