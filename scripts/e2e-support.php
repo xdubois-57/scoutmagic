@@ -63,6 +63,12 @@ declare(strict_types=1);
  *                              confirmed secondary address produces — and
  *                              print its address and password as JSON;
  *                              see e2eSeedIncompleteProfileAccount().
+ *   seed-strong-auth-accounts <instance> <stamp>
+ *                              Seed the two accounts the connexion
+ *                              renforcée journey needs — a member with a
+ *                              password, and an animateur with none — and
+ *                              print them as JSON; see
+ *                              e2eSeedStrongAuthAccounts().
  *   seed-ticketed-event <instance> <stamp>
  *                              Seed a published article whose form
  *                              delivers a ticket — what the door screen
@@ -287,6 +293,25 @@ function e2eSupportMain(array $argv): void
             e2eApplyApplicationClock();
             echo json_encode(
                 e2eSeedIncompleteProfileAccount($instanceDir, $stamp),
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE
+            ), "\n";
+            exit(0);
+
+        case 'seed-strong-auth-accounts':
+            $instanceDir = $argv[2] ?? '';
+            $stamp = $argv[3] ?? '';
+            if ($instanceDir === '' || !is_file($instanceDir . '/storage/config/secrets.enc')
+                || preg_match('/^[0-9a-z]{1,16}$/', $stamp) !== 1) {
+                fwrite(
+                    STDERR,
+                    "Usage: e2e-support.php seed-strong-auth-accounts <instance-dir> <stamp: [0-9a-z]{1,16}>\n"
+                );
+                exit(1);
+            }
+            require_once $repoRoot . '/vendor/autoload.php';
+            e2eApplyApplicationClock();
+            echo json_encode(
+                e2eSeedStrongAuthAccounts($instanceDir, $stamp),
                 JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE
             ), "\n";
             exit(0);
@@ -2831,6 +2856,126 @@ function e2eSeedIncompleteProfileAccount(string $instanceDir, string $stamp): ar
     }
 
     return ['email' => $email, 'password' => $password];
+}
+
+/**
+ * The two accounts of the connexion renforcée journey (issue #2261, lot G,
+ * tests/e2e/specs/connexion-renforcee.spec.js), seeded per scenario so that
+ * no shared account of the harness ever has an app, a choice or a password
+ * it did not have before:
+ *
+ *  - `self`: an ordinary member who signs in with a password and turns the
+ *    connexion renforcée on for themselves;
+ *  - `chief`: a member whose main function is the harness's animateur one
+ *    (`E2E-ROLE-CHF`, role `chief`, e2eRoleAccounts()), with an account and
+ *    a name but NO password — the case the unit's requirement must guide
+ *    from the magic link to a password and an app.
+ *
+ * Both accounts carry a name, so Core\Security\ProfileCompletionGate stays
+ * out of the way. The animateur sits in the role fixtures' hidden section,
+ * looked up rather than re-created, so no visible staff list changes.
+ *
+ * @return array{
+ *     self: array{email: string, password: string, member_year_id: int, name: string},
+ *     chief: array{email: string, member_year_id: int, name: string}
+ * }
+ */
+function e2eSeedStrongAuthAccounts(string $instanceDir, string $stamp): array
+{
+    [$encryption, $pdo] = e2eEncryptionAndDatabase($instanceDir);
+
+    $selfEmail = 'renforcee-' . $stamp . '@example.invalid';
+    $chiefEmail = 'animateur-renforce-' . $stamp . '@example.invalid';
+    $password = 'E2e-' . bin2hex(random_bytes(16));
+    // The year the login resolves, as in e2eSeedIncompleteProfileAccount().
+    $scoutYear = (new Core\ScoutYear\ScoutYearResolver(
+        new Core\Config\ScoutYearService($pdo),
+        new Core\Config\SettingService(new Core\Config\SettingRepository($pdo)),
+        new Core\Import\MemberYearRepository($pdo)
+    ))->getCurrentPublicYear();
+    $scoutYearId = (int) $scoutYear['id'];
+    $startDate = e2eFixtureStartDate($scoutYear);
+
+    $lookup = static function (string $sql, string $code) use ($pdo): int {
+        $statement = $pdo->prepare($sql);
+        $statement->execute([$code]);
+        $id = $statement->fetchColumn();
+        if ($id === false) {
+            throw new RuntimeException("E2E fixture '{$code}' is missing — was the instance provisioned?");
+        }
+
+        return (int) $id;
+    };
+    $codes = e2eRoleFixtureCodes();
+    $chiefFunctionCode = '';
+    foreach (e2eRoleAccounts() as $account) {
+        if ($account['role'] === Core\Security\Role::CHIEF) {
+            $chiefFunctionCode = $account['function_code'];
+        }
+    }
+    $functionId = $lookup('SELECT id FROM functions WHERE desk_code = ?', $chiefFunctionCode);
+    $sectionId = $lookup('SELECT id FROM sections WHERE desk_code = ?', $codes['section']);
+    $ageBranchId = $lookup('SELECT id FROM age_branches WHERE desk_code = ?', $codes['age_branch']);
+
+    $pdo->beginTransaction();
+    try {
+        $accounts = new Core\Security\UserAccountRepository($pdo, $encryption);
+
+        [, $selfMemberYearId] = e2eInsertActiveMember(
+            $pdo,
+            $encryption,
+            "E2E-SAS-{$stamp}",
+            $scoutYearId,
+            'Raksha',
+            'Renforcee',
+            $selfEmail
+        );
+        $selfAccount = $accounts->create($selfEmail, false);
+        $accounts->updatePasswordHash($selfAccount->id, password_hash($password, PASSWORD_DEFAULT));
+        $accounts->updateProfile($selfAccount->id, 'Raksha', 'Renforcee');
+
+        [$chiefMemberId, $chiefMemberYearId] = e2eInsertActiveMember(
+            $pdo,
+            $encryption,
+            "E2E-SAC-{$stamp}",
+            $scoutYearId,
+            'Hathi',
+            'Animateur',
+            $chiefEmail
+        );
+        $pdo->prepare(
+            'INSERT INTO member_section_periods (member_id, section_id, scout_year_id, start_date, end_date)'
+            . ' VALUES (?, ?, ?, ?, NULL)'
+        )->execute([$chiefMemberId, $sectionId, $scoutYearId, $startDate]);
+        $pdo->prepare(
+            'INSERT INTO member_functions (member_year_id, function_id, section_id, age_branch_id, start_date,'
+            . ' is_main_function) VALUES (?, ?, ?, ?, ?, 1)'
+        )->execute([$chiefMemberYearId, $functionId, $sectionId, $ageBranchId, $startDate]);
+        $chiefAccount = $accounts->create($chiefEmail, false);
+        $accounts->updateProfile($chiefAccount->id, 'Hathi', 'Animateur');
+
+        $pdo->commit();
+        // The scenario signs in right after this: let the seconds the password
+        // was stamped in go by (issue #2099).
+        sleep(2);
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+
+    return [
+        'self' => [
+            'email' => $selfEmail,
+            'password' => $password,
+            'member_year_id' => $selfMemberYearId,
+            'name' => 'Raksha Renforcee',
+        ],
+        'chief' => [
+            'email' => $chiefEmail,
+            'member_year_id' => $chiefMemberYearId,
+            'name' => 'Hathi Animateur',
+        ],
+    ];
 }
 
 /** @return array{id: int, label: string, start_date: string, end_date: string} */
