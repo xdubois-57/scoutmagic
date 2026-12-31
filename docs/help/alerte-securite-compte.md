@@ -9,8 +9,8 @@ question: Alerte de sécurité pour une clé que je n'ai pas ajoutée, que faire
 question: Comment déconnecter tous mes appareils d'un coup ?
 question: Que deviennent mes clés numériques quand je réinitialise mon mot de passe ?
 question: Pourquoi le site me demande-t-il de me reconnecter pour ajouter une adresse ?
-paths: /account, /password-reset/*
-related: mon-compte, se-connecter, appareils-synchronises
+paths: /account/security, /password-reset/*
+related: mon-compte-securite, se-connecter, appareils-synchronises
 ---
 
 Le site vous prévient par e-mail et par une notification chaque fois
@@ -27,7 +27,7 @@ quand le droit superadmin est accordé ou retiré. Son seul lien mène à
 
 Quelqu'un a peut-être utilisé votre compte. Deux gestes, dans cet ordre :
 
-1. **« Déconnecter partout »**, en bas de « Mon compte » : toutes vos
+1. **« Déconnecter partout »**, en bas de l'onglet « Sécurité » : toutes vos
    sessions se ferment, y compris celle où vous êtes, toutes vos clés
    numériques sont retirées, vos appareils synchronisés et ceux qui
    reçoivent vos notifications déconnectés et **votre mot de passe

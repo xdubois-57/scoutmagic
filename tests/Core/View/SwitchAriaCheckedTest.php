@@ -51,7 +51,7 @@ class SwitchAriaCheckedTest extends TestCase
     public function testAccountPushToggleDefaultsAriaCheckedFalse(): void
     {
         $twig = $this->createTwig();
-        $html = $twig->render('account/index.html.twig', [
+        $html = $twig->render('account/notifications.html.twig', [
             'is_authenticated' => true,
             'config_mode' => false,
             'cookie_consent_given' => true,

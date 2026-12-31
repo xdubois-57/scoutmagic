@@ -1,79 +1,67 @@
 ---
 id: mon-compte
 title: Gérer « Mon compte »
-summary: Votre photo, votre nom, votre mot de passe, vos clés numériques, les astuces et les notifications de cet appareil.
+summary: Les onglets de « Mon compte » — votre photo et votre nom, les notifications de cet appareil, les astuces et les cookies.
 category: Espace membres
 role_min: identified
 discovery: off
 question: Comment changer ma photo de profil ?
-question: Comment définir un mot de passe pour me connecter ?
-question: Comment se connecter avec l'empreinte ou le visage ?
+question: Comment activer les notifications sur mon téléphone ?
 question: Comment revoir les astuces du site ?
-paths: /account
-related: se-connecter, envoyer-une-photo, notifications-preferences, cookies, ma-signature, alerte-securite-compte
+question: Où trouver les réglages de mon compte ?
+paths: /account, /account/notifications, /account/preferences
+related: mon-compte-securite, se-connecter, envoyer-une-photo, notifications-preferences, cookies, ma-signature
 ---
 
 La page « Mon compte » rassemble ce qui appartient à votre connexion —
 à la personne, pas à un animé. Vous l'ouvrez en touchant votre avatar
-en haut de l'écran.
+en haut de l'écran. Elle est rangée en onglets :
+
+- « Profil » : votre photo et votre nom ;
+- « Sécurité » : mot de passe, clés numériques et « Déconnecter
+  partout » (sujet « Sécuriser son compte ») ;
+- « Notifications » : ce que vous recevez et les appareils qui le
+  reçoivent ;
+- « Signature », si vous en gardez une (sujet « Ma signature ») ;
+- « Carnet d'adresses », pour le Staff d'U seulement ;
+- « Préférences » : les astuces et les cookies.
+
+L'adresse e-mail affichée sous le titre est celle de votre connexion :
+elle ne se change pas ici — les adresses se gèrent depuis la page de
+chaque animé.
 
 ## Votre photo et votre nom
 
-La photo de cette page vous représente partout où le site vous montre :
-dans le menu, en haut de l'écran, à côté de vos messages dans les
-groupes. Sans photo, vos initiales s'affichent. Touchez le bouton sur
-la photo pour la remplacer, « Retirer la photo » pour revenir aux
+La photo de l'onglet « Profil » vous représente partout où le site vous
+montre : dans le menu, en haut de l'écran, à côté de vos messages dans
+les groupes. Sans photo, vos initiales s'affichent. Touchez le bouton
+sur la photo pour la remplacer, « Retirer la photo » pour revenir aux
 initiales. C'est une photo différente de celle d'un animé, qui se
 change depuis sa propre page.
 
 Les champs « Prénom » et « Nom » servent au même endroit : c'est le nom
 sous lequel les autres vous voient.
 
-## Mot de passe
+## Notifications
 
-Définir un mot de passe est facultatif : le lien magique fonctionne
-toujours. Si vous en voulez un, la page vérifie sa solidité pendant la
-saisie (12 caractères au moins, majuscule, minuscule, chiffre,
-caractère spécial).
+La carte « Ce que vous recevez » mène aux « Préférences de
+notification », où vous choisissez les types de notifications.
+L'interrupteur « Notifications push » autorise **cet appareil** à les
+recevoir ; votre navigateur demandera son accord. Dessous, la liste des
+appareils qui reçoivent vos notifications : retirez celui que vous ne
+reconnaissez pas.
 
-> Changer votre mot de passe déconnecte vos autres appareils. Seul
-> l'écran où vous faites le changement reste connecté — c'est une
-> protection, par exemple après la perte d'un téléphone.
-
-## Clés numériques
-
-Une clé numérique permet de se connecter avec l'empreinte, le visage ou
-une clé de sécurité, sans rien taper. « Ajouter une clé » : donnez-lui
-un nom, obligatoire (« Téléphone de Marie »), puis suivez la demande de votre
-appareil. Chaque appareil enregistre la sienne. Supprimer une clé
-empêche définitivement de se connecter avec.
-
-Une alerte pour un ajout que vous n'avez pas fait ? Le sujet « Reprendre
-la main sur son compte » explique « Déconnecter partout ».
-
-## Les astuces
+## Les astuces et les cookies
 
 De temps en temps, une petite fenêtre « Le saviez-vous ? » vous propose
-un sujet d'aide que vous n'avez encore jamais vu — pour vous faire
-découvrir ce que le site sait faire, sans que vous ayez rien demandé.
-« Pas avant une semaine » la met en pause, « Ne plus me proposer » vide
-ce qui reste ; ce choix vaut pour toutes les astuces. S'il n'est pas
-enregistré, « Réessayer » apparaît et la fenêtre reste ouverte. Fermée à
-la main, elle revient une fois, puis un message signale l'échec.
+un sujet d'aide que vous n'avez encore jamais vu. « Pas avant une
+semaine » la met en pause, « Ne plus me proposer » vide ce qui reste ;
+ce choix vaut pour toutes les astuces. S'il n'est pas enregistré,
+« Réessayer » apparaît et la fenêtre reste ouverte.
 
-« Revoir les astuces » repart de zéro : astuces reproposées, et carte
-« Bien démarrer » de retour sur l'accueil s'il vous reste une étape. Vos
-réglages restent inchangés. Le bouton apparaît si vous avez vu une
-astuce, masqué cette carte ou marqué une de ses étapes.
-
-## Notifications et cookies
-
-L'interrupteur « Notifications push » autorise **cet appareil** à
-recevoir des notifications ; votre navigateur demandera son accord. Le
-choix des types de notifications se fait ailleurs, depuis la page
-Notifications, entrée « Préférences de notification ». Le bouton
-« Modifier les préférences cookies » ouvre la page des cookies.
-
-L'adresse e-mail affichée sous le titre est celle de votre connexion :
-elle ne se change pas ici — les adresses se gèrent depuis la page de
-chaque animé.
+Dans l'onglet « Préférences », « Revoir les astuces » repart de zéro :
+astuces reproposées, et carte « Bien démarrer » de retour sur l'accueil
+s'il vous reste une étape. Vos réglages restent inchangés. Le bouton
+apparaît si vous avez vu une astuce, masqué cette carte ou marqué une
+de ses étapes. « Modifier les préférences cookies » ouvre la page des
+cookies.

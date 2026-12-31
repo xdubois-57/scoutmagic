@@ -84,15 +84,43 @@ final class AccountSecurityChangeTest extends TestCase
             );
             $this->assertSame($aboutOperators, $change->concernsSuperAdmins(), $change->value);
             $aboutRequest = $change->concernsRequest();
-            $this->assertSame(
-                $aboutOperators ? '/config/superadmins' : ($aboutRequest ? '/' : '/account'),
-                $change->reviewPath()
-            );
+            if ($aboutOperators || $aboutRequest) {
+                $this->assertSame($aboutOperators ? '/config/superadmins' : '/', $change->reviewPath());
+            } else {
+                $this->assertStringStartsWith('/account/', $change->reviewPath(), $change->value);
+            }
             $this->assertStringContainsString(
                 $aboutOperators ? 'comptes superadmin' : ($aboutRequest ? 'suivi de votre demande' : '« Mon compte »'),
                 $change->advice(),
                 $change->value
             );
+        }
+    }
+
+    /**
+     * The reader's own changes lead to the « Mon compte » sub-page that
+     * lists what changed (issue #2261), never to the Profil page, which
+     * lists none of it.
+     */
+    public function testEachChangeToTheReadersAccountLeadsToTheSubPageThatListsIt(): void
+    {
+        $expected = [
+            '/account/security' => [
+                AccountSecurityChange::PasswordSet,
+                AccountSecurityChange::PasswordChanged,
+                AccountSecurityChange::PasskeyAdded,
+                AccountSecurityChange::PasskeyRemoved,
+                AccountSecurityChange::SecondaryEmailAdded,
+                AccountSecurityChange::SecondaryEmailConfirmed,
+                AccountSecurityChange::SecondaryEmailReactivated,
+            ],
+            '/account/notifications' => [AccountSecurityChange::PushDeviceAdded],
+            '/account/devices' => [AccountSecurityChange::DeviceCredentialCreated],
+        ];
+        foreach ($expected as $path => $changes) {
+            foreach ($changes as $change) {
+                $this->assertSame($path, $change->reviewPath(), $change->value);
+            }
         }
     }
 

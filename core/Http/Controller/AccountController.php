@@ -27,6 +27,7 @@ use Core\Security\PasswordAuthMethod;
 use Core\Security\PasswordPolicy;
 use Core\Security\ProfileCompletionGate;
 use Core\Security\RecentAuthentication;
+use Core\Security\UserAccount;
 use Core\Security\UserAccountRepository;
 use Core\Security\WebAuthnChallengeExpired;
 use Core\Security\WebAuthnCredentialRepository;
@@ -89,52 +90,126 @@ class AccountController extends AbstractController
     }
 
     /**
-     * GET /account — render the Mon compte page.
+     * The « Mon compte » sub-pages (issue #2261, decision D18), each the
+     * address a form on it comes back to. /account/signature and
+     * /account/devices, the other two, have controllers of their own.
+     */
+    public const PROFILE_PAGE = '/account';
+    public const SECURITY_PAGE = '/account/security';
+    public const NOTIFICATIONS_PAGE = '/account/notifications';
+    public const PREFERENCES_PAGE = '/account/preferences';
+
+    /**
+     * GET /account — « Mon compte › Profil »: the photo and the name.
      *
      * @param array<string, string> $params
      */
     public function index(Request $request, array $params): Response
     {
-        $userId = AuthSession::getUserAccountId();
-        if ($userId === null) {
-            return $this->redirect('/login');
-        }
-
-        $account = $this->userAccountRepo->findById($userId);
+        $account = $this->sessionAccount();
         if ($account === null) {
             return $this->redirect('/login');
         }
 
-        $passkeys = $this->webAuthnCredentialRepo->findByUserAccountId($userId);
-        $hasPassword = $this->userAccountRepo->hasPassword($userId);
-
-        return $this->render('account/index.html.twig', [
+        return $this->renderPage('account/index.html.twig', $account->id, [
             'account' => $account,
-            'has_password' => $hasPassword,
-            'calendar_enabled' => $this->calendarEnabled,
-            'passkeys' => $passkeys,
-            'password_changed_at' => $account->passwordChangedAt,
             // Only to decide whether "Retirer la photo" is offered — the
             // avatar itself resolves the photo on its own
             // (person_avatar(), Core\View\TwigFactory).
-            'has_account_photo' => $this->accountPhotoService?->resolveFileId($userId) !== null,
+            'has_account_photo' => $this->accountPhotoService?->resolveFileId($account->id) !== null,
+        ]);
+    }
+
+    /**
+     * GET /account/security — « Mon compte › Sécurité »: the password, the
+     * passkeys and « Déconnecter partout », in decision D19's order.
+     *
+     * @param array<string, string> $params
+     */
+    public function security(Request $request, array $params): Response
+    {
+        $account = $this->sessionAccount();
+        if ($account === null) {
+            return $this->redirect('/login');
+        }
+
+        return $this->renderPage('account/security.html.twig', $account->id, [
+            'has_password' => $this->userAccountRepo->hasPassword($account->id),
+            'calendar_enabled' => $this->calendarEnabled,
+            'passkeys' => $this->webAuthnCredentialRepo->findByUserAccountId($account->id),
+            'password_changed_at' => $account->passwordChangedAt,
+            // Issue #1531: the secondary addresses on the member records
+            // this account reaches — a lasting access the holder could not
+            // see anywhere before, beside « Déconnecter partout ».
+            'secondary_emails' => $this->secondaryEmails?->listForAccount($account->email) ?? [],
+        ]);
+    }
+
+    /**
+     * GET /account/notifications — « Mon compte › Notifications »: where
+     * to choose what is received, this browser's push switch, and the
+     * devices the server sends to.
+     *
+     * @param array<string, string> $params
+     */
+    public function notifications(Request $request, array $params): Response
+    {
+        $account = $this->sessionAccount();
+        if ($account === null) {
+            return $this->redirect('/login');
+        }
+
+        return $this->renderPage('account/notifications.html.twig', $account->id, [
+            // Issue #1531: every device that receives this account's
+            // notifications, not only this one.
+            'push_devices' => $this->notifications?->devicesOf($account->id) ?? [],
+        ]);
+    }
+
+    /**
+     * GET /account/preferences — « Mon compte › Préférences »: the tips and
+     * the cookie choice.
+     *
+     * @param array<string, string> $params
+     */
+    public function preferences(Request $request, array $params): Response
+    {
+        $account = $this->sessionAccount();
+        if ($account === null) {
+            return $this->redirect('/login');
+        }
+
+        return $this->renderPage('account/preferences.html.twig', $account->id, [
             // Only to decide whether « Revoir les astuces » is offered
             // at all (ARCHITECTURE.md §8.95) — a button proposing to undo
             // nothing is a button that reads as broken.
-            'discovery_tips_seen' => $this->seenHelpTopics?->countSeen($userId) ?? 0,
+            'discovery_tips_seen' => $this->seenHelpTopics?->countSeen($account->id) ?? 0,
             // And whether the « Bien démarrer » card has something to give
             // back — hidden, or a step settled by hand (#1829): the same
             // button resets both, so either one is reason to offer it.
-            'getting_started_resettable' => $this->gettingStarted?->hasAnythingToReset($userId) ?? false,
-            // Null without the service, which hides the card.
-            'has_personal_signature' => $this->personalSignatures?->has($userId),
-            'personal_signature_saved_at' => $this->personalSignatures?->savedAt($userId),
-            // Issue #1531: the devices that receive this account's
-            // notifications, and the secondary addresses on the member
-            // records it reaches — two lasting accesses the holder could
-            // not see anywhere before, beside « Déconnecter partout ».
-            'push_devices' => $this->notifications?->devicesOf($userId) ?? [],
-            'secondary_emails' => $this->secondaryEmails?->listForAccount($account->email) ?? [],
+            'getting_started_resettable' => $this->gettingStarted?->hasAnythingToReset($account->id) ?? false,
+        ]);
+    }
+
+    private function sessionAccount(): ?UserAccount
+    {
+        $userId = AuthSession::getUserAccountId();
+
+        return $userId === null ? null : $this->userAccountRepo->findById($userId);
+    }
+
+    /**
+     * Renders one sub-page with what account/_header.html.twig needs to
+     * draw the rail: whether the « Signature » tab is offered. Only whether
+     * there is one — never the image, since /account is cached for offline
+     * reading (issue #926).
+     *
+     * @param array<string, mixed> $context
+     */
+    private function renderPage(string $template, int $userId, array $context): Response
+    {
+        return $this->render($template, $context + [
+            'account_has_signature' => $this->personalSignatures?->has($userId) ?? false,
         ]);
     }
 
@@ -154,7 +229,7 @@ class AccountController extends AbstractController
             return $this->redirect('/login');
         }
 
-        if (($guard = $this->guardCsrf($request, '/account')) !== null) {
+        if (($guard = $this->guardCsrf($request, self::NOTIFICATIONS_PAGE)) !== null) {
             return $guard;
         }
 
@@ -166,7 +241,7 @@ class AccountController extends AbstractController
                 : 'Cet appareil n\'est plus enregistré pour vos notifications.'
         );
 
-        return $this->redirect('/account');
+        return $this->redirect(self::NOTIFICATIONS_PAGE);
     }
 
     /**
@@ -187,7 +262,7 @@ class AccountController extends AbstractController
             return $this->redirect('/login');
         }
 
-        if (($guard = $this->guardCsrf($request, '/account')) !== null) {
+        if (($guard = $this->guardCsrf($request, self::SECURITY_PAGE)) !== null) {
             return $guard;
         }
 
@@ -203,7 +278,7 @@ class AccountController extends AbstractController
                 : 'Cette adresse n\'est plus sur vos fiches.'
         );
 
-        return $this->redirect('/account');
+        return $this->redirect(self::SECURITY_PAGE);
     }
 
     /**
@@ -223,14 +298,14 @@ class AccountController extends AbstractController
             return $this->redirect('/login');
         }
 
-        if (($guard = $this->guardCsrf($request, '/account')) !== null) {
+        if (($guard = $this->guardCsrf($request, self::PROFILE_PAGE)) !== null) {
             return $guard;
         }
 
         $this->accountPhotoService?->removePhoto($userId);
         FlashMessage::set('success', 'Photo retirée.');
 
-        return $this->redirect('/account');
+        return $this->redirect(self::PROFILE_PAGE);
     }
 
     /**
@@ -251,7 +326,7 @@ class AccountController extends AbstractController
             return $this->redirect('/login');
         }
 
-        if (($guard = $this->guardCsrf($request, '/account')) !== null) {
+        if (($guard = $this->guardCsrf($request, self::PROFILE_PAGE)) !== null) {
             return $guard;
         }
 
@@ -260,13 +335,13 @@ class AccountController extends AbstractController
 
         if ($firstName === '' || $lastName === '') {
             FlashMessage::set('error', 'Votre prénom et votre nom sont obligatoires.');
-            return $this->redirect('/account');
+            return $this->redirect(self::PROFILE_PAGE);
         }
 
         $this->userAccountRepo->updateProfile($userId, $firstName, $lastName);
 
         FlashMessage::set('success', 'Profil mis à jour.');
-        return $this->redirect('/account');
+        return $this->redirect(self::PROFILE_PAGE);
     }
 
     /**
@@ -360,7 +435,7 @@ class AccountController extends AbstractController
             return $this->redirect('/login');
         }
 
-        if (($guard = $this->guardCsrf($request, '/account')) !== null) {
+        if (($guard = $this->guardCsrf($request, self::SECURITY_PAGE)) !== null) {
             return $guard;
         }
 
@@ -370,7 +445,7 @@ class AccountController extends AbstractController
         // so it needs a recent login (issue #1115). A change is not gated:
         // the current password it checks below is that proof.
         if (!$hasPassword && !RecentAuthentication::isRecent()) {
-            return $this->redirect(RecentAuthentication::loginUrl('/account'));
+            return $this->redirect(RecentAuthentication::loginUrl(self::SECURITY_PAGE));
         }
 
         $currentPassword = (string) $request->getBody('current_password', '');
@@ -382,17 +457,17 @@ class AccountController extends AbstractController
         // password they tried was right, without changing anything.
         if (!PasswordPolicy::isValid($newPassword)) {
             FlashMessage::set('error', 'Le mot de passe ne respecte pas les critères de sécurité requis.');
-            return $this->redirect('/account');
+            return $this->redirect(self::SECURITY_PAGE);
         }
 
         if ($newPassword !== $confirmPassword) {
             FlashMessage::set('error', 'Les mots de passe ne correspondent pas.');
-            return $this->redirect('/account');
+            return $this->redirect(self::SECURITY_PAGE);
         }
 
         if ($hasPassword && ($refusal = $this->refuseCurrentPassword($userId, $currentPassword)) !== null) {
             FlashMessage::set('error', $refusal);
-            return $this->redirect('/account');
+            return $this->redirect(self::SECURITY_PAGE);
         }
 
         $hash = password_hash($newPassword, PASSWORD_DEFAULT);
@@ -429,7 +504,7 @@ class AccountController extends AbstractController
         );
 
         FlashMessage::set('success', $hasPassword ? 'Mot de passe mis à jour.' : 'Mot de passe défini.');
-        return $this->redirect('/account');
+        return $this->redirect(self::SECURITY_PAGE);
     }
 
     /**
@@ -476,7 +551,7 @@ class AccountController extends AbstractController
         // A new passkey is a new way in: a recent login first (issue #1115).
         // Gated here too, since this is what starts the ceremony.
         if (!RecentAuthentication::isRecent()) {
-            return $this->json(RecentAuthentication::jsonRefusal('/account'), 403);
+            return $this->json(RecentAuthentication::jsonRefusal(self::SECURITY_PAGE), 403);
         }
 
         $options = $this->webAuthnService->generateRegistrationOptions($userId, $email);
@@ -498,7 +573,7 @@ class AccountController extends AbstractController
         // Checked again, not trusted from the options request: the ceremony
         // may have started a minute before the window closed.
         if (!RecentAuthentication::isRecent()) {
-            return $this->json(RecentAuthentication::jsonRefusal('/account'), 403);
+            return $this->json(RecentAuthentication::jsonRefusal(self::SECURITY_PAGE), 403);
         }
 
         // A body that cannot be read is a 400, never a 500 (issue #1131).
@@ -586,7 +661,7 @@ class AccountController extends AbstractController
             return $this->redirect('/login');
         }
 
-        if (($guard = $this->guardCsrf($request, '/account')) !== null) {
+        if (($guard = $this->guardCsrf($request, self::SECURITY_PAGE)) !== null) {
             return $guard;
         }
 

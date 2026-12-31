@@ -17,6 +17,7 @@ use Core\Http\Response;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\Security\RecentAuthentication;
+use Core\Signature\PersonalSignatureService;
 use Twig\Environment;
 
 /**
@@ -36,7 +37,11 @@ class DeviceCredentialController extends AbstractController
 {
     public function __construct(
         protected Environment $twig,
-        private DeviceCredentialService $service
+        private DeviceCredentialService $service,
+        // Trailing and optional: only whether the account keeps a
+        // signature, for the « Signature » tab of the « Mon compte » rail
+        // (account/_header.html.twig, issue #2261). With none, no tab.
+        private ?PersonalSignatureService $personalSignatures = null
     ) {
     }
 
@@ -73,6 +78,7 @@ class DeviceCredentialController extends AbstractController
             'site_url' => $this->siteUrl($request),
             'carddav_collection_path' => AddressBookService::COLLECTION_PATH,
             'breadcrumb_current' => 'Synchroniser mes contacts',
+            'account_has_signature' => $this->personalSignatures?->has($userAccountId) ?? false,
         ]);
     }
 

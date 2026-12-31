@@ -262,7 +262,7 @@ test('a passkey registered from the account page then signs in on its own, and i
     await passwordTab.getByRole('button', { name: 'Se connecter' }).click();
     await page.waitForURL('**/', { waitUntil: 'domcontentloaded' });
 
-    await page.goto('/account', { waitUntil: 'domcontentloaded' });
+    await page.goto('/account/security', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('heading', { name: 'Clés numériques' })).toBeVisible();
     await expect(page.getByText('Aucune clé enregistrée')).toBeVisible();
 

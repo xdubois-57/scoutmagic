@@ -145,6 +145,43 @@ class DeviceCredentialControllerTest extends TestCase
     }
 
     /**
+     * The page is a tab of the « Mon compte » rail (issue #2261): it tells
+     * the rail whether the session's account keeps a signature — only
+     * whether, never the image — and, with no signature service wired,
+     * that it does not.
+     */
+    public function testThePageTellsTheAccountRailWhetherASignatureIsKept(): void
+    {
+        $loader = new ArrayLoader([
+            'account/devices.html.twig' => '{{ account_has_signature ? "oui" : "non" }}',
+            'errors/404.html.twig' => 'Introuvable',
+        ]);
+        $signatures = new \Core\Signature\PersonalSignatureService(
+            new \Core\Signature\PersonalSignatureRepository(
+                $this->pdo,
+                new \Core\Security\EncryptionService(random_bytes(32), random_bytes(32))
+            ),
+            new JournalService(new JournalRepository($this->pdo))
+        );
+        $request = new Request('GET', '/account/devices', [], [], [], []);
+        $withService = new DeviceCredentialController(new Environment($loader), $this->service, $signatures);
+        $withoutService = new DeviceCredentialController(new Environment($loader), $this->service);
+
+        $this->assertSame('non', $withService->index($request, [])->getBody());
+        $this->assertSame('non', $withoutService->index($request, [])->getBody());
+
+        $image = imagecreatetruecolor(10, 10);
+        ob_start();
+        imagepng($image);
+        $signatures->save(
+            $this->accountId,
+            \Core\Signature\SignatureImage::fromBytes((string) ob_get_clean()),
+            new \DateTimeImmutable()
+        );
+        $this->assertSame('oui', $withService->index($request, [])->getBody());
+    }
+
+    /**
      * #751: while HTTPS is required, the address a phone is told to use is
      * `https://` even when PHP sees plain HTTP behind a TLS terminator;
      * under the development exception, the detected scheme decides.

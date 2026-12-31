@@ -46,7 +46,7 @@ suivent une règle à part : un seul canal suffit à les recevoir (voir
 Elle reste grisée tant que cet appareil n'a pas été autorisé. Si vous
 avez installé le site comme application, celle-ci vous l'a proposé à sa
 première ouverture ; sinon, ou si vous aviez répondu « Plus tard »,
-ouvrez « Mon compte », activez « Notifications push » et acceptez la
+ouvrez l'onglet « Notifications » de « Mon compte », activez « Notifications push » et acceptez la
 demande du navigateur. L'autorisation vaut appareil par appareil — votre
 téléphone et votre ordinateur s'activent séparément. Sur iPhone et
 iPad, installez d'abord le site comme application sur l'écran

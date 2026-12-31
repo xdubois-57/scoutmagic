@@ -4938,6 +4938,36 @@ $router->addRoute(
     'identified',
     ['label' => 'Mon compte', 'parents' => []],
 );
+// The other « Mon compte » sub-pages (issue #2261, decision D18), on the
+// rail of account/_header.html.twig with /account/signature and
+// /account/devices below. Every one acts on the session's own account.
+$router->addRoute(
+    'GET',
+    '/account/security',
+    AccountController::class,
+    'security',
+    'identified',
+    ['label' => 'Sécurité', 'parents' => [],
+        'ancestors' => [['label' => 'Mon compte', 'path' => '/account']]]
+);
+$router->addRoute(
+    'GET',
+    '/account/notifications',
+    AccountController::class,
+    'notifications',
+    'identified',
+    ['label' => 'Notifications', 'parents' => [],
+        'ancestors' => [['label' => 'Mon compte', 'path' => '/account']]]
+);
+$router->addRoute(
+    'GET',
+    '/account/preferences',
+    AccountController::class,
+    'preferences',
+    'identified',
+    ['label' => 'Préférences', 'parents' => [],
+        'ancestors' => [['label' => 'Mon compte', 'path' => '/account']]]
+);
 $router->addRoute('POST', '/account/profile', AccountController::class, 'updateProfile', 'identified');
 // The interstitial screen an identified account meets while its first or
 // last name is missing (Core\Security\ProfileCompletionGate). Deliberately
@@ -8130,7 +8160,7 @@ $deviceCredentialService = new \Core\Contact\Device\DeviceCredentialService(
 );
 $frontController->registerController(
     \Core\Contact\Controller\DeviceCredentialController::class,
-    new \Core\Contact\Controller\DeviceCredentialController($twig, $deviceCredentialService)
+    new \Core\Contact\Controller\DeviceCredentialController($twig, $deviceCredentialService, $personalSignatureService)
 );
 $frontController->registerController(
     \Core\Contact\Controller\ContactSyncConfigController::class,

@@ -86,21 +86,18 @@ class AccountControllerTest extends TestCase
     }
 
     /**
-     * The « Ma signature » card (issue #926) is told whether the SESSION's
-     * account keeps a signature, and since when — never the image, which
-     * this offline-cached page must not carry.
+     * The « Signature » tab of the rail (issues #926, #2261) is told whether
+     * the SESSION's account keeps a signature — never the image, which this
+     * offline-cached page must not carry.
      */
-    public function testIndexTellsTheCardWhetherThisAccountKeepsASignature(): void
+    public function testIndexTellsTheRailWhetherThisAccountKeepsASignature(): void
     {
         $signatures = new \Core\Signature\PersonalSignatureService(
             new \Core\Signature\PersonalSignatureRepository($this->pdo, $this->encryption),
             new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
         );
         $other = $this->userRepo->create('other@example.com');
-        $image = imagecreatetruecolor(10, 10);
-        ob_start();
-        imagepng($image);
-        $signatures->save($other->id, \Core\Signature\SignatureImage::fromBytes((string) ob_get_clean()), new \DateTimeImmutable());
+        $signatures->save($other->id, \Core\Signature\SignatureImage::fromBytes(self::png()), new \DateTimeImmutable());
 
         /** @var list<array<string, mixed>> $contexts */
         $contexts = [];
@@ -121,15 +118,26 @@ class AccountControllerTest extends TestCase
         );
 
         $controller->index(new Request('GET', '/account', [], [], [], []), []);
+        $signatures->save($this->userId, \Core\Signature\SignatureImage::fromBytes(self::png()), new \DateTimeImmutable());
+        $controller->security(new Request('GET', '/account/security', [], [], [], []), []);
 
-        $this->assertFalse($contexts[0]['has_personal_signature'], 'another account’s signature is not this one’s');
-        $this->assertNull($contexts[0]['personal_signature_saved_at']);
-        foreach ($contexts[0] as $value) {
+        $this->assertFalse($contexts[0]['account_has_signature'], 'another account’s signature is not this one’s');
+        $this->assertTrue($contexts[1]['account_has_signature']);
+        foreach ([...$contexts[0], ...$contexts[1]] as $value) {
             $this->assertNotInstanceOf(\Core\Signature\SignaturePng::class, $value);
         }
     }
 
-    public function testWithoutTheSignatureServiceTheCardIsNotOffered(): void
+    private static function png(): string
+    {
+        $image = imagecreatetruecolor(10, 10);
+        ob_start();
+        imagepng($image);
+
+        return (string) ob_get_clean();
+    }
+
+    public function testWithoutTheSignatureServiceTheTabIsNotOffered(): void
     {
         /** @var list<array<string, mixed>> $contexts */
         $contexts = [];
@@ -148,7 +156,7 @@ class AccountControllerTest extends TestCase
 
         $controller->index(new Request('GET', '/account', [], [], [], []), []);
 
-        $this->assertNull($contexts[0]['has_personal_signature']);
+        $this->assertFalse($contexts[0]['account_has_signature']);
     }
 
     public function testIndexRedirectsToLoginWhenNotAuthenticated(): void
@@ -985,7 +993,7 @@ class AccountControllerTest extends TestCase
         ], [], []), []);
 
         $this->assertSame(302, $response->getStatusCode());
-        $this->assertSame('/login?return=%2Faccount&reauth=1', $response->getHeaders()['Location'] ?? null);
+        $this->assertSame('/login?return=%2Faccount%2Fsecurity&reauth=1', $response->getHeaders()['Location'] ?? null);
         $this->assertFalse($this->userRepo->hasPassword($this->userId));
         $this->assertNull($this->userRepo->findById($this->userId)->sessionsValidFrom);
         $this->assertSame([], $this->alertsSent);
@@ -1003,7 +1011,7 @@ class AccountControllerTest extends TestCase
             'confirm_password' => 'MySecureP@ss1',
         ], [], []), []);
 
-        $this->assertSame('/account', $response->getHeaders()['Location'] ?? null);
+        $this->assertSame('/account/security', $response->getHeaders()['Location'] ?? null);
         $this->assertTrue($this->userRepo->hasPassword($this->userId));
         $this->assertSame(['password_set'], $this->journaledEvents());
     }
@@ -1047,7 +1055,7 @@ class AccountControllerTest extends TestCase
             'confirm_password' => 'NewSecureP@ss1',
         ], [], []), []);
 
-        $this->assertSame('/account', $response->getHeaders()['Location'] ?? null);
+        $this->assertSame('/account/security', $response->getHeaders()['Location'] ?? null);
         $account = $this->userRepo->findById($this->userId);
         $this->assertTrue(password_verify('NewSecureP@ss1', (string) $account->passwordHash));
         $this->assertSame(['password_changed'], $this->journaledEvents());
@@ -1089,7 +1097,7 @@ class AccountControllerTest extends TestCase
             [
                 'success' => false,
                 'error' => RecentAuthentication::MESSAGE,
-                'reauth_url' => '/login?return=%2Faccount&reauth=1',
+                'reauth_url' => '/login?return=%2Faccount%2Fsecurity&reauth=1',
             ],
             json_decode($response->getBody(), true)
         );
@@ -1121,7 +1129,7 @@ class AccountControllerTest extends TestCase
         $this->assertSame(403, $response->getStatusCode());
         $payload = json_decode($response->getBody(), true);
         $this->assertFalse($payload['success']);
-        $this->assertSame('/login?return=%2Faccount&reauth=1', $payload['reauth_url']);
+        $this->assertSame('/login?return=%2Faccount%2Fsecurity&reauth=1', $payload['reauth_url']);
         $this->assertSame([], $this->alertsSent);
         $this->assertSame([], $this->journaledEvents());
     }
@@ -1578,9 +1586,9 @@ class AccountControllerTest extends TestCase
         $contexts = [];
         $controller = $this->controllerWithPush($contexts, null, $gettingStarted);
 
-        $controller->index(new Request('GET', '/account', [], [], [], []), []);
+        $controller->preferences(new Request('GET', '/account/preferences', [], [], [], []), []);
         $gettingStarted->hide($this->userId);
-        $controller->index(new Request('GET', '/account', [], [], [], []), []);
+        $controller->preferences(new Request('GET', '/account/preferences', [], [], [], []), []);
 
         $this->assertFalse($contexts[0]['getting_started_resettable']);
         $this->assertTrue($contexts[1]['getting_started_resettable']);
@@ -1616,7 +1624,8 @@ class AccountControllerTest extends TestCase
             ->create($this->userId, 'https://push.example/secret', 'k', 'p', 'Chrome sur Android');
         $contexts = [];
 
-        $this->controllerWithPush($contexts)->index(new Request('GET', '/account', [], [], [], []), []);
+        $this->controllerWithPush($contexts)
+            ->notifications(new Request('GET', '/account/notifications', [], [], [], []), []);
 
         $devices = $contexts[0]['push_devices'];
         $this->assertCount(1, $devices);
@@ -1645,7 +1654,7 @@ class AccountControllerTest extends TestCase
             []
         );
         $this->assertNull($this->pushSubscriptions()->findById($mine));
-        $this->assertSame('/account', $response->getHeaders()['Location'] ?? null);
+        $this->assertSame('/account/notifications', $response->getHeaders()['Location'] ?? null);
 
         // Journaled like the browser's own unsubscribe, ids only.
         $rows = $this->pdo->query(
@@ -1689,7 +1698,8 @@ class AccountControllerTest extends TestCase
         $secondary->method('listForAccount')->willReturn($listed);
         $contexts = [];
 
-        $this->controllerWithPush($contexts, $secondary)->index(new Request('GET', '/account', [], [], [], []), []);
+        $this->controllerWithPush($contexts, $secondary)
+            ->security(new Request('GET', '/account/security', [], [], [], []), []);
 
         $this->assertSame($listed, $contexts[0]['secondary_emails']);
     }
@@ -1712,7 +1722,7 @@ class AccountControllerTest extends TestCase
             []
         );
 
-        $this->assertSame('/account', $response->getHeaders()['Location'] ?? null);
+        $this->assertSame('/account/security', $response->getHeaders()['Location'] ?? null);
         $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
     }
 

@@ -1,0 +1,218 @@
+{% extends 'base.html.twig' %}
+{% block title %}Sécurité — Mon compte — {{ site_name }}{% endblock %}
+{#
+  « Mon compte › Sécurité » (/account/security, issue #2261): the cards in
+  decision D19's order, as far as they exist — Mot de passe, Clés
+  numériques, then Déconnecter partout. Moved from /account unchanged.
+#}
+{% block content %}
+<div class="page-medium">
+    {% include 'account/_header.html.twig' %}
+
+    {# Password section #}
+    <div class="card mb-3">
+        <div class="card-body">
+            <h2 class="h5 mb-3">Mot de passe</h2>
+            {% if has_password %}
+                <p class="text-body-secondary small mb-1">
+                    Mot de passe configuré. Vous pouvez le changer ci-dessous.
+                </p>
+                {% if password_changed_at %}
+                    <p class="text-body-secondary small mb-3">
+                        Dernière modification : {{ password_changed_at|datetime_fr }}
+                    </p>
+                {% endif %}
+                <form method="post" action="/account/password" id="account-password-form">
+                    {{ csrf_field()|raw }}
+                    <div class="mb-3">
+                        <label class="form-label" for="account-current-password">Mot de passe actuel</label>
+                        <input type="password" name="current_password" id="account-current-password" class="form-control" required autocomplete="current-password">
+                    </div>
+                    {% include 'partials/password_field.html.twig' with {
+                        field_id: 'account-new-password',
+                        field_name: 'new_password',
+                        label: 'Nouveau mot de passe',
+                        confirm_name: 'confirm_password',
+                        confirm_label: 'Confirmer le nouveau mot de passe',
+                    } %}
+                    <button type="submit" class="btn btn-primary">Changer le mot de passe</button>
+                </form>
+            {% else %}
+                <p class="text-body-secondary small mb-3">
+                    Non configuré — le lien magique reste utilisable pour se connecter.
+                </p>
+                <form method="post" action="/account/password" id="account-password-form">
+                    {{ csrf_field()|raw }}
+                    {% include 'partials/password_field.html.twig' with {
+                        field_id: 'account-new-password',
+                        field_name: 'new_password',
+                        label: 'Nouveau mot de passe',
+                        confirm_name: 'confirm_password',
+                    } %}
+                    <button type="submit" class="btn btn-primary">Définir un mot de passe</button>
+                </form>
+            {% endif %}
+        </div>
+    </div>
+
+    {# Passkey section #}
+    {# The id is the target of the home page's « Configurer une clé
+       numérique » shortcut (#1812). #}
+    <div class="card mb-3" id="account-passkeys">
+        <div class="card-body">
+            <h2 class="h5 mb-3">Clés numériques</h2>
+
+            {# Filled by the delete handler on a refused or failed
+               deletion — role="alert" so a screen reader hears the one
+               message on this page that must never be missed. #}
+            <div id="passkey-error" class="alert alert-danger d-none" role="alert"></div>
+
+            <div id="passkey-list">
+                {% for key in passkeys %}
+                    <div class="d-flex align-items-center justify-content-between border rounded p-2 mb-2"
+                         data-passkey-id="{{ key.id }}">
+                        <div class="d-flex align-items-center gap-2">
+                            <i class="bi bi-fingerprint text-body-secondary" aria-hidden="true"></i>
+                            <div>
+                                <span class="small">{{ key.device_label ?? 'Clé sans nom' }}</span>
+                                {% if key.last_used_at %}
+                                    <span class="text-body-secondary d-block"
+                                          style="font-size:0.75rem;">
+                                        Dernière utilisation :
+                                        {{ key.last_used_at|date_fr }}
+                                    </span>
+                                {% endif %}
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-danger passkey-delete-btn"
+                                data-id="{{ key.id }}" title="Supprimer" aria-label="Supprimer">
+                            <i class="bi bi-trash" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                {% endfor %}
+
+                {# Rendered on EVERY visit, hidden while keys remain: the
+                   delete handler un-hides it after the last one goes.
+                   It used to live in the loop's {% else %}, so on a page
+                   that had keys the element did not exist and deleting
+                   the last one emptied the list into nothing at all. #}
+                <div id="no-passkeys-msg"{% if passkeys|length %} class="d-none"{% endif %}>
+                    {% include 'partials/empty_state.html.twig' with {
+                        message: 'Aucune clé enregistrée.',
+                        compact: true,
+                    } only %}
+                </div>
+            </div>
+
+            <div id="passkey-add-section">
+                <div class="mb-2" id="passkey-label-input" style="display:none;">
+                    {% include 'partials/form_field.html.twig' with {
+                        field_id: 'passkey-device-label',
+                        label: 'Nom de cette clé',
+                        placeholder: 'ex. iPhone de Jean',
+                        maxlength: 100,
+                        required: true,
+                        size: 'sm',
+                        wrapper_class: '',
+                        describedby_extra: 'passkey-device-label-error',
+                    } only %}
+                    <div class="invalid-feedback d-block d-none" id="passkey-device-label-error" role="alert">
+                        Donnez un nom à cette clé.
+                    </div>
+                </div>
+                <button type="button" class="btn btn-outline-primary w-100-below-sm" id="passkey-add-btn">
+                    <i class="bi bi-plus-lg" aria-hidden="true"></i> Ajouter une clé
+                </button>
+            </div>
+
+            <output id="passkey-unsupported-notice" class="text-warning small mt-2 d-none d-block">
+                Votre navigateur ne supporte pas les clés numériques.
+            </output>
+        </div>
+    </div>
+
+    {# « Déconnecter partout » (issues #1115, #1257): the one gesture that
+       takes back every way into the account at once — what to do on an
+       alert about a passkey, a device or a password you did not add. Not
+       gated on a recent login: it only ever removes access.
+
+       The password goes with the rest, unless the box is ticked: what is
+       kept is named, never what is removed, so a form that arrives without
+       the box removes it. The e-mail login link always lets the holder back
+       in. The box only exists when there is a password to keep. #}
+    <div class="card mb-3">
+        <div class="card-body">
+            <h2 class="h5 mb-3">Déconnecter partout</h2>
+            <p class="text-body-secondary small mb-3">
+                Ferme toutes vos sessions ouvertes, sur tous vos appareils, retire toutes vos clés
+                numériques{% if has_password %}, votre mot de passe{% endif %}, les appareils qui reçoivent
+                vos notifications et coupe la synchronisation de vos contacts. À utiliser si vous avez reçu
+                une alerte pour un ajout que vous n'avez pas fait. Vous pourrez toujours vous reconnecter
+                avec le lien envoyé par e-mail.
+            </p>
+            {# Issue #1915: accepted and said — the personal calendar feed has
+               a token of its own, which the gesture below does not revoke. #}
+            <p class="text-body-secondary small mb-3">
+                Le lien de votre calendrier personnel reste valable.
+                {% if calendar_enabled %}
+                    Vous pouvez le renouveler depuis la <a href="/calendar">page Calendrier</a>.
+                {% endif %}
+            </p>
+            {# Issue #1531: a confirmed secondary address signs in on its
+               own, with the member's role, so the gesture below leaves it
+               standing. Listed rather than removed: it is often the other
+               parent's. Each one is removed on its own, before signing out. #}
+            {% if secondary_emails is defined and secondary_emails %}
+                <h3 class="h6 mb-2">Adresses secondaires sur vos fiches</h3>
+                <p class="text-body-secondary small mb-2">
+                    « Déconnecter partout » ne les retire pas : chacune permet de se connecter avec les accès
+                    de la fiche. Une adresse secondaire est souvent celle de l'autre parent ; retirez seulement
+                    celles que vous ne reconnaissez pas.
+                </p>
+                {% for address in secondary_emails %}
+                    <div class="d-flex align-items-center justify-content-between border rounded p-2 mb-2">
+                        <div>
+                            <span class="small text-break">{{ address.email }}</span>
+                            <span class="text-body-secondary d-block" style="font-size:0.75rem;">
+                                Fiche de {{ address.member_name }}{% if address.status == 'pending' %} — en attente de confirmation{% elseif address.status == 'inactive' %} — inactive{% endif %}
+                            </span>
+                        </div>
+                        <form method="post" action="/account/secondary-emails/delete"
+                              data-confirm="Retirer {{ address.email }} de la fiche de {{ address.member_name }} ? Elle ne permettra plus de se connecter pour ce membre.">
+                            {{ csrf_field()|raw }}
+                            <input type="hidden" name="member_email_id" value="{{ address.id }}">
+                            <button type="submit" class="btn btn-sm btn-outline-danger"
+                                    title="Retirer" aria-label="Retirer cette adresse">
+                                <i class="bi bi-trash" aria-hidden="true"></i>
+                            </button>
+                        </form>
+                    </div>
+                {% endfor %}
+            {% endif %}
+            <form method="post" action="/account/sign-out-everywhere"
+                  data-confirm="Déconnecter partout ? Toutes vos sessions seront fermées, y compris celle-ci, vos clés numériques retirées{% if has_password %}, votre mot de passe supprimé, sauf si vous avez coché « Conserver mon mot de passe »,{% endif %} et vos appareils synchronisés et de notification déconnectés. Le lien de votre calendrier personnel reste valable (renouvelable depuis la page Calendrier). Vous vous reconnecterez avec le lien envoyé par e-mail.">
+                {{ csrf_field()|raw }}
+                {% if has_password %}
+                    <div class="form-check mb-3">
+                        <input type="checkbox" class="form-check-input" name="keep_password" id="sign-out-keep-password" value="1">
+                        <label class="form-check-label small" for="sign-out-keep-password">
+                            Conserver mon mot de passe (à ne cocher que si l'alerte ne le concerne pas)
+                        </label>
+                    </div>
+                {% endif %}
+                <button type="submit" class="btn btn-outline-danger">Déconnecter partout</button>
+            </form>
+        </div>
+    </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% if has_password is defined %}
+{# The checklist and the confirmation check come with the field itself
+   (partials/password_field.html.twig) — this page writes none of it. #}
+<script type="module" src="{{ asset('/assets/js/password-field.js') }}"></script>
+{% endif %}
+<script src="{{ asset('/assets/js/account-passkeys.js') }}" defer nonce="{{ csp_nonce }}"></script>
+{% endblock %}

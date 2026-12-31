@@ -161,7 +161,7 @@ test('a first sign-in in the installed application is offered a key, adds it, an
         // ---- Not again, and the key is really there ---------------------
         await page.goto('/notifications', { waitUntil: 'load' });
         await expectNoKeyProposalOpening(page, 'no key proposal once the key exists');
-        await page.goto('/account', { waitUntil: 'load' });
+        await page.goto('/account/security', { waitUntil: 'load' });
         await expect(page.getByText('Téléphone de Camille')).toBeVisible();
 
         expect(failures, 'a server error or an uncaught error in the browser').toEqual([]);
@@ -193,7 +193,7 @@ test('« Plus tard » is remembered for the account, across a new sign-in', asyn
         await expectNoKeyProposalOpening(page, 'no key proposal after « Plus tard »');
 
         // « Mon compte » still offers it, whatever the dialog was told.
-        await page.goto('/account', { waitUntil: 'load' });
+        await page.goto('/account/security', { waitUntil: 'load' });
         await expect(page.getByRole('button', { name: /Ajouter une clé/ })).toBeVisible();
 
         expect(failures, 'a server error or an uncaught error in the browser').toEqual([]);

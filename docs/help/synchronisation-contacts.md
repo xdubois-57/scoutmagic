@@ -18,7 +18,7 @@ pouvoir trancher seul : **qui recopie les coordonnées du staff**, et
 
 Cette page est l'administration de tout le site : elle ne crée aucun
 accès. Pour recopier le carnet d'adresses sur **votre** téléphone ou
-votre ordinateur, ouvrez **Mon compte > Synchroniser mes contacts** (le
+votre ordinateur, ouvrez **Mon compte > Carnet d'adresses** (le
 bouton en haut de la page y mène directement) et créez-y votre accès.
 Tant que le coupe-circuit est fermé, aucun appareil ne se synchronise.
 

@@ -138,16 +138,24 @@ enum AccountSecurityChange: string
         return $this === self::RequestEmailAdded || $this === self::RequestEmailConfirmed;
     }
 
-    /** The page where the reader checks what changed. */
+    /**
+     * The page where the reader checks what changed: for the reader's own
+     * account, the « Mon compte » sub-page that lists it (issue #2261) —
+     * the e-mail's link and the notification's both lead there.
+     */
     public function reviewPath(): string
     {
-        if ($this->concernsRequest()) {
+        return match ($this) {
             // The request's own page needs its id, which the caller passes
             // (AccountSecurityAlertService::reportToAddresses()).
-            return '/';
-        }
-
-        return $this->concernsSuperAdmins() ? '/config/superadmins' : '/account';
+            self::RequestEmailAdded, self::RequestEmailConfirmed => '/',
+            self::SuperAdminGranted, self::SuperAdminRevoked, self::SuperAdminReactivated => '/config/superadmins',
+            self::PushDeviceAdded => '/account/notifications',
+            self::DeviceCredentialCreated => '/account/devices',
+            self::PasswordSet, self::PasswordChanged, self::PasskeyAdded, self::PasskeyRemoved,
+            self::SecondaryEmailAdded, self::SecondaryEmailConfirmed,
+            self::SecondaryEmailReactivated => '/account/security',
+        };
     }
 
     /**
