@@ -66,6 +66,7 @@ final class StrongAuthGateTest extends TestCase
             'the manifest' => ['/manifest.webmanifest', 'public', false],
             'the privacy notice' => ['/rgpd', 'public', false],
             'the cookie choice' => ['/cookies/save', 'public', false],
+            'the cookie preferences page' => ['/cookies', 'public', false],
             'a prefix is not a path' => ['/loginx', 'public', true],
             'the profile, whose gate runs first' => ['/account/complete-profile', 'identified', false],
             'the assistant' => [StrongAuthGate::PATH, 'identified', false],

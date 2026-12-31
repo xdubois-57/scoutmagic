@@ -60,6 +60,7 @@ final class StrongAuthGate
         '/login/',
         '/auth/',
         '/password-reset/',
+        '/cookies',
         '/cookies/',
         '/rgpd',
         '/rgpd/',
