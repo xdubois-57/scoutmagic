@@ -82,6 +82,19 @@ class EmailTemplateRegistry
                 editable: false
             ),
             new EmailTemplate(
+                id: 'strong_auth_magic_link_refused',
+                label: 'Lien de connexion refusé (connexion renforcée)',
+                description: "Envoyé à la place du lien de connexion quand le compte demandé est en connexion "
+                    . "renforcée : il ne contient aucun lien.",
+                // The site's short name is the subject's prefix (MailService).
+                defaultSubject: 'Votre connexion au site',
+                template: 'email/strong_auth_magic_link_refused.html.twig',
+                variables: [
+                    new EmailTemplateVariable('site_address', 'Adresse du site, sans lien', 'exemple.be'),
+                ],
+                editable: false
+            ),
+            new EmailTemplate(
                 id: 'password_reset',
                 label: 'Réinitialisation du mot de passe',
                 description: "Envoyé quand quelqu'un demande à réinitialiser son mot de passe.",

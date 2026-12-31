@@ -10,7 +10,7 @@ question: Que faire quand je change de téléphone ?
 question: J'ai perdu mon téléphone, comment me connecter ?
 question: Le code est-il demandé avec une clé numérique ou un lien par e-mail ?
 paths: /account/authenticator-app
-related: mon-compte-securite, se-connecter, alerte-securite-compte
+related: mon-compte-securite, connexion-renforcee, se-connecter, alerte-securite-compte
 ---
 
 Une application d'authentification affiche sur votre téléphone un code
@@ -51,15 +51,17 @@ nouveau soit juste ; alors seulement il est remplacé.
 
 Connectez-vous avec une clé numérique ou le lien reçu par e-mail : ils
 ne demandent pas ce code. Puis « Retirer » sur la carte, et
-reconfigurez-la avec un autre téléphone. Si vous n'avez ni l'un ni
-l'autre, demandez à un membre du staff d'unité de retirer l'application
-de votre compte.
+reconfigurez-la avec un autre téléphone. En connexion renforcée, le lien
+ne fonctionne pas : entrez avec une clé numérique puis « Changer de
+téléphone », ou demandez à un membre du staff d'unité de retirer
+l'application de votre compte.
 
 ## Quand le code est demandé
 
 Seulement après le mot de passe. Une clé numérique se suffit à
 elle-même, et le lien reçu par e-mail prouve déjà que l'adresse est la
-vôtre. Un même code ne sert qu'une fois ; après plusieurs codes faux,
-le site vous fait patienter quelques minutes.
+vôtre — sauf en connexion renforcée, où ce lien ne fonctionne plus. Un
+même code ne sert qu'une fois ; après plusieurs codes faux, le site vous
+fait patienter quelques minutes.
 
 Chaque ajout, remplacement ou retrait vous est signalé par e-mail.

@@ -26,6 +26,9 @@ use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\Security\PasswordAuthMethod;
 use Core\Security\PasswordPolicy;
+use Core\Security\Role;
+use Core\Security\StrongAuthPolicy;
+use Core\Security\StrongAuthStatus;
 use Core\Security\ProfileCompletionGate;
 use Core\Security\RecentAuthentication;
 use Core\Security\UserAccount;
@@ -48,6 +51,8 @@ class AccountController extends AbstractController
 
     private ?AuthenticatorAppService $authenticatorApps = null;
 
+    private ?StrongAuthPolicy $strongAuth = null;
+
     /**
      * The « Application d'authentification » card (issue #2261). Unset,
      * the card is not shown.
@@ -55,6 +60,15 @@ class AccountController extends AbstractController
     public function setAuthenticatorApps(AuthenticatorAppService $authenticatorApps): void
     {
         $this->authenticatorApps = $authenticatorApps;
+    }
+
+    /**
+     * The « Connexion renforcée » card (issue #2261, D19). Unset, the card
+     * is not shown.
+     */
+    public function setStrongAuth(StrongAuthPolicy $strongAuth): void
+    {
+        $this->strongAuth = $strongAuth;
     }
 
     public function __construct(
@@ -157,7 +171,7 @@ class AccountController extends AbstractController
             // Issue #2261: its dates only, never its secret.
             'authenticator_app_available' => $this->authenticatorApps !== null,
             'authenticator_app' => $this->authenticatorApps?->find($account->id),
-        ]);
+        ] + $this->strongAuthContext($account->id));
     }
 
     /**
@@ -211,6 +225,24 @@ class AccountController extends AbstractController
         $userId = AuthSession::getUserAccountId();
 
         return $userId === null ? null : $this->userAccountRepo->findById($userId);
+    }
+
+    /**
+     * The switch's state for the session's own account and current role,
+     * and the sentence under it when the role requires it (D8).
+     *
+     * @return array{strong_auth: StrongAuthStatus|null, strong_auth_reason: string|null}
+     */
+    private function strongAuthContext(int $userAccountId): array
+    {
+        $status = $this->strongAuth?->statusOf($userAccountId, Role::fromString(AuthSession::getRole()));
+
+        return [
+            'strong_auth' => $status,
+            'strong_auth_reason' => $status?->requiredBy !== null
+                ? StrongAuthPolicy::requirementReason($status->requiredBy)
+                : null,
+        ];
     }
 
     /**

@@ -2,12 +2,66 @@
 {% block title %}Sécurité — Mon compte — {{ site_name }}{% endblock %}
 {#
   « Mon compte › Sécurité » (/account/security, issue #2261): the cards in
-  decision D19's order, as far as they exist — Mot de passe, Clés
-  numériques, then Déconnecter partout. Moved from /account unchanged.
+  decision D19's order — Connexion renforcée (the switch alone), Mot de
+  passe, Application d'authentification, Clés numériques, then
+  Déconnecter partout.
 #}
 {% block content %}
 <div class="page-medium">
     {% include 'account/_header.html.twig' %}
+
+    {#
+      Connexion renforcée (issue #2261, decisions D6, D8): the one setting.
+      Off, the switch turns it on — at once when the password and the app
+      are both there, through « Protégez votre compte » for the missing
+      pieces otherwise. On by choice, it asks before turning it off. Required
+      by the role, it is ticked, greyed, and says why. Without JavaScript the
+      button beside the switch does the same.
+    #}
+    {% if strong_auth is defined and strong_auth %}
+    <div class="card mb-3" id="account-strong-auth">
+        <div class="card-body">
+            <h2 class="h5 mb-2">Connexion renforcée</h2>
+            <p class="small text-body-secondary mb-3">Sans clé numérique, la connexion demande votre mot de passe <strong>et</strong> le code de votre application d'authentification. Le lien de connexion par e-mail ne fonctionne plus pour votre compte.</p>
+            {% if strong_auth.requiredBy %}
+                <div class="form-check form-switch mb-1">
+                    <input class="form-check-input" type="checkbox" role="switch" id="strong-auth-switch" checked disabled aria-describedby="strong-auth-why">
+                    <label class="form-check-label" for="strong-auth-switch">Connexion renforcée</label>
+                </div>
+                <p class="small text-body-secondary mb-0" id="strong-auth-why"><i class="bi bi-lock me-1" aria-hidden="true"></i>{{ strong_auth_reason }}</p>
+            {% elseif strong_auth.chosen %}
+                <form method="post" action="/account/strong-auth/disable" data-strong-auth-switch
+                      data-confirm="Le lien de connexion par e-mail fonctionne de nouveau. Votre mot de passe, votre application d'authentification et vos clés numériques restent configurés : le code reste demandé après le mot de passe. Un e-mail vous confirmera ce changement."
+                      data-confirm-title="Désactiver la connexion renforcée ?"
+                      data-confirm-label="Désactiver">
+                    {{ csrf_field()|raw }}
+                    <div class="form-check form-switch mb-0 d-inline-block me-2">
+                        <input class="form-check-input" type="checkbox" role="switch" id="strong-auth-switch" checked>
+                        <label class="form-check-label" for="strong-auth-switch">Connexion renforcée</label>
+                    </div>
+                    <button type="submit" class="btn btn-sm btn-outline-danger" data-strong-auth-fallback>Désactiver</button>
+                </form>
+            {% elseif has_password and authenticator_app %}
+                <form method="post" action="/account/strong-auth/enable" data-strong-auth-switch>
+                    {{ csrf_field()|raw }}
+                    <div class="form-check form-switch mb-0 d-inline-block me-2">
+                        <input class="form-check-input" type="checkbox" role="switch" id="strong-auth-switch">
+                        <label class="form-check-label" for="strong-auth-switch">Connexion renforcée</label>
+                    </div>
+                    <button type="submit" class="btn btn-sm btn-outline-primary" data-strong-auth-fallback>Activer</button>
+                </form>
+            {% else %}
+                <form method="get" action="/account/strong-auth" data-strong-auth-switch>
+                    <div class="form-check form-switch mb-0 d-inline-block me-2">
+                        <input class="form-check-input" type="checkbox" role="switch" id="strong-auth-switch">
+                        <label class="form-check-label" for="strong-auth-switch">Connexion renforcée</label>
+                    </div>
+                    <button type="submit" class="btn btn-sm btn-outline-primary" data-strong-auth-fallback>Activer</button>
+                </form>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
 
     {# Password section #}
     <div class="card mb-3">
@@ -81,6 +135,13 @@
                     </div>
                     <div class="d-flex gap-2">
                         <a href="/account/authenticator-app" class="btn btn-sm btn-outline-secondary">Changer de téléphone</a>
+                        {% if strong_auth is defined and strong_auth and strong_auth.isOn() %}
+                            <span title="Nécessaire à la connexion renforcée">
+                                <button type="button" class="btn btn-sm btn-outline-danger pe-none" disabled aria-label="Retirer : impossible, nécessaire à la connexion renforcée">
+                                    <i class="bi bi-trash" aria-hidden="true"></i>
+                                </button>
+                            </span>
+                        {% else %}
                         <form method="post" action="/account/authenticator-app/delete"
                               data-confirm="Retirer l'application d'authentification ? Aucun code ne vous sera plus demandé après votre mot de passe.">
                             {{ csrf_field()|raw }}
@@ -88,8 +149,12 @@
                                 <i class="bi bi-trash" aria-hidden="true"></i>
                             </button>
                         </form>
+                        {% endif %}
                     </div>
                 </div>
+                {% if strong_auth is defined and strong_auth and strong_auth.isOn() %}
+                    <p class="small text-body-secondary mt-2 mb-0">Nécessaire à la connexion renforcée : elle ne peut pas être retirée tant que celle-ci est active.</p>
+                {% endif %}
             {% else %}
                 <a href="/account/authenticator-app" class="btn btn-sm btn-outline-primary"><i class="bi bi-plus-lg" aria-hidden="true"></i> Configurer</a>
             {% endif %}
@@ -102,7 +167,11 @@
        numérique » shortcut (#1812). #}
     <div class="card mb-3" id="account-passkeys">
         <div class="card-body">
-            <h2 class="h5 mb-3">Clés numériques</h2>
+            <div class="d-flex align-items-center gap-2 flex-wrap mb-2">
+                <h2 class="h5 mb-0">Clés numériques</h2>
+                <span class="badge text-bg-success"><i class="bi bi-star-fill me-1" aria-hidden="true"></i>Recommandé</span>
+            </div>
+            <p class="small text-body-secondary mb-3">Votre empreinte, votre visage ou le code de l'appareil. C'est la connexion la plus simple et la plus sûre : ni mot de passe, ni code, même en connexion renforcée.</p>
 
             {# Filled by the delete handler on a refused or failed
                deletion — role="alert" so a screen reader hears the one
@@ -257,4 +326,5 @@
 <script type="module" src="{{ asset('/assets/js/password-field.js') }}"></script>
 {% endif %}
 <script src="{{ asset('/assets/js/account-passkeys.js') }}" defer nonce="{{ csp_nonce }}"></script>
+<script src="{{ asset('/assets/js/account-strong-auth.js') }}" defer nonce="{{ csp_nonce }}"></script>
 {% endblock %}

@@ -21,6 +21,8 @@ use Core\Maintenance\UpdateHistory;
 use Core\Offline\OfflineWhitelist;
 use Core\Security\AuthSession;
 use Core\Security\ProfileCompletionGate;
+use Core\Security\StrongAuthGate;
+use Core\Security\LoginReturn;
 use Core\Security\RbacGuard;
 use Core\Security\Role;
 use Core\Seo\PrivateLinks;
@@ -80,7 +82,11 @@ class FrontController
         // Old addresses of this site the superadmin pointed at a page
         // (Core\Url\Redirect\RedirectResolver). Optional and trailing like
         // the rest: null means an unknown address answers 404, as before.
-        private ?RedirectResolver $redirectResolver = null
+        private ?RedirectResolver $redirectResolver = null,
+        // The limited session of the connexion renforcée (issue #2261,
+        // Core\Security\StrongAuthGate). Optional and trailing like the
+        // rest: null means nothing is ever intercepted.
+        private ?StrongAuthGate $strongAuthGate = null
     ) {
         $this->rbacGuard = new RbacGuard();
     }
@@ -165,6 +171,26 @@ class FrontController
         if ($this->profileCompletionGate?->blocks($request, $resolvedRoute->roleMin) === true) {
             return (new Response('', 302))
                 ->setHeader('Location', ProfileCompletionGate::PATH);
+        }
+
+        // Then the connexion renforcée, required and incomplete: the session
+        // is limited to « Protégez votre compte » (Core\Security\
+        // StrongAuthGate), after the name — the assistant is the longer of
+        // the two. The page asked for is kept, like a login's, so that
+        // « C'est fait » leads there — a page the reader navigated to, never
+        // a fetch() of the page or the service worker's, which would
+        // otherwise overwrite it with an address nobody asked to read.
+        if ($this->strongAuthGate?->blocks($request, $resolvedRoute->roleMin) === true) {
+            if (
+                $request->getMethod() === 'GET'
+                && in_array($request->getServer('HTTP_SEC_FETCH_DEST'), ['document', null], true)
+                && !str_starts_with($request->getPath(), '/api/')
+            ) {
+                LoginReturn::remember($request->getPath());
+            }
+
+            return (new Response('', 302))
+                ->setHeader('Location', StrongAuthGate::PATH);
         }
 
         // Fil d'Ariane (breadcrumb_bar.html.twig) — set only once the visitor

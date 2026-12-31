@@ -1,0 +1,153 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+{#
+  « Protégez votre compte » (/account/strong-auth, issue #2261, decision
+  D13) — the assistant of the connexion renforcée, for two entries: imposed
+  at sign-in on an account the unit requires it of (`entry` = 'required':
+  the session is limited to this page, Core\Security\StrongAuthGate, so the
+  menu is left out and « Se déconnecter » is the way out), or chosen from
+  « Mon compte » (`entry` = 'self': « Annuler » goes back there).
+
+  Every step is rendered, in order, and public/assets/js/strong-auth.js
+  shows one at a time; without JavaScript the page reads top to bottom and
+  the form still posts. The steps are the missing pieces only: the optional
+  key (shown by the script only where the device can create one), the
+  password when there is none, then the app's three steps
+  (account/_authenticator_app_steps.html.twig). One form wraps the password
+  and the code: they are written together, after a right code.
+
+  `start_step` = 'done' renders « C'est fait » alone.
+#}
+{% extends 'base.html.twig' %}
+
+{% block title %}Protégez votre compte — {{ site_name }}{% endblock %}
+
+{% block nav %}{% endblock %}
+
+{% block content %}
+<div class="page-medium">
+    <div class="d-flex justify-content-end mb-2">
+        {% if entry == 'required' %}
+            <form method="post" action="/logout">
+                {{ csrf_field()|raw }}
+                <button type="submit" class="btn btn-link btn-sm p-0">Se déconnecter</button>
+            </form>
+        {% elseif start_step != 'done' %}
+            <a href="/account/security#account-strong-auth" class="btn btn-link btn-sm p-0">Annuler</a>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <div class="card-body">
+        {% if start_step == 'done' %}
+            <div class="text-center">
+                <i class="bi bi-check-circle-fill text-success fs-1" aria-hidden="true"></i>
+                <h1 class="h4 mt-2">C'est fait !</h1>
+                <p>La connexion renforcée est active. La prochaine fois : votre adresse, votre mot de passe, puis le code de l'application.</p>
+                <a href="{{ continue_to }}" class="btn btn-primary w-100">Continuer vers le site</a>
+            </div>
+        {% else %}
+            <form method="post" action="/account/strong-auth" id="authenticator-app-setup" data-start-step="{{ start_step }}" data-strong-auth>
+                {{ csrf_field()|raw }}
+
+                <section data-setup-step="intro" aria-labelledby="strong-auth-intro-title">
+                    <div class="text-center mb-3">
+                        <i class="bi bi-shield-lock text-primary fs-1" aria-hidden="true"></i>
+                        <h1 class="h4 mt-2 mb-2" id="strong-auth-intro-title">Protégez votre compte</h1>
+                        {% if required_by %}
+                            <p class="mb-0">L'unité demande une connexion renforcée aux {{ required_by }}, parce que ce rôle donne accès aux données des familles : un mot de passe et un code de votre téléphone.</p>
+                        {% else %}
+                            <p class="mb-0">Avec la connexion renforcée, il faudra votre mot de passe et un code de votre téléphone pour vous connecter.</p>
+                        {% endif %}
+                    </div>
+                    <ol class="small mb-3">
+                        <li data-intro-step="key" hidden>Ajouter une clé numérique (facultatif)</li>
+                        {% if needs_password %}<li>Choisir un mot de passe</li>{% endif %}
+                        {% if needs_app %}
+                            <li>Installer une application d'authentification</li>
+                            <li>Y ajouter votre compte</li>
+                            <li>Recopier son code</li>
+                        {% endif %}
+                    </ol>
+                    <p class="small text-body-secondary text-center mb-3">Environ 4 minutes, une seule fois. Gardez votre téléphone à portée de main.</p>
+                    <button type="button" class="btn btn-primary w-100" data-setup-next="{{ needs_password ? 'password' : 'install' }}" data-intro-start>Commencer</button>
+                    {% if entry == 'required' %}
+                        <p class="small text-body-secondary text-center mt-3 mb-0">Besoin d'aide ? Le staff d'unité peut vous aider.</p>
+                    {% endif %}
+                </section>
+
+                {# The optional key: hidden until strong-auth.js knows the
+                   device can create one. Registered at once by the usual
+                   endpoints, and kept whatever follows (D13). #}
+                <section data-setup-step="key" data-key-step aria-labelledby="strong-auth-key-title" hidden>
+                    <p class="small text-body-secondary mb-1" data-step-count></p>
+                    <div class="d-flex gap-1 mb-1"><span class="badge text-bg-success">Recommandé</span><span class="badge text-bg-secondary">Facultatif</span></div>
+                    <h2 class="h5 mb-2" id="strong-auth-key-title">Ajoutez une clé numérique</h2>
+                    <p>Avec une clé, cet appareil vous connecte d'un geste : votre empreinte, votre visage ou son code. Ni mot de passe, ni code à recopier.</p>
+                    <div class="alert alert-info small py-2"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>Une clé reste souvent liée à cet appareil. Sur un autre ordinateur ou téléphone, il vous faudra votre mot de passe et le code de l'application : c'est pourquoi les étapes suivantes restent nécessaires.</div>
+                    {% include 'partials/form_field.html.twig' with {
+                        field_id: 'strong-auth-passkey-label',
+                        label: 'Nom de cette clé',
+                        placeholder: 'ex. Téléphone de Camille',
+                        maxlength: 100,
+                        autocomplete: 'off',
+                        size: 'sm',
+                        wrapper_class: 'mb-2',
+                        describedby_extra: 'strong-auth-passkey-error',
+                    } only %}
+                    <div class="text-danger small mb-2" id="strong-auth-passkey-error" role="alert" hidden></div>
+                    <button type="button" class="btn btn-primary w-100" data-key-create><i class="bi bi-fingerprint me-1" aria-hidden="true"></i>Créer une clé sur cet appareil</button>
+                    <button type="button" class="btn btn-link w-100 mt-1" data-setup-next="{{ needs_password ? 'password' : 'install' }}" data-key-skip>Passer cette étape</button>
+                </section>
+
+                {% if needs_password %}
+                    <section data-setup-step="password" aria-labelledby="strong-auth-password-title">
+                        <p class="small text-body-secondary mb-1" data-step-count></p>
+                        <h2 class="h5 mb-2" id="strong-auth-password-title">Choisissez un mot de passe</h2>
+                        <p>Vous vous connectiez jusqu'ici avec le lien reçu par e-mail. La connexion renforcée a besoin d'un mot de passe.</p>
+                        {% include 'partials/password_field.html.twig' with {
+                            field_id: 'strong-auth-password',
+                            field_name: 'new_password',
+                            label: 'Nouveau mot de passe',
+                            confirm_name: 'confirm_password',
+                            confirm_label: 'Le même, une deuxième fois',
+                        } %}
+                        {% if error and start_step == 'password' %}
+                            <div class="text-danger small mb-2" id="strong-auth-password-error" role="alert">{{ error }}</div>
+                        {% endif %}
+                        {% if needs_app %}
+                            <button type="button" class="btn btn-primary w-100" data-setup-next="install">Continuer</button>
+                        {% else %}
+                            <button type="submit" class="btn btn-primary w-100">Terminer</button>
+                        {% endif %}
+                    </section>
+                {% endif %}
+
+                {% if needs_app %}
+                    {% include 'account/_authenticator_app_steps.html.twig' with {
+                        provisioning: provisioning,
+                        code_error: start_step == 'code' ? error : null,
+                        replacing: false,
+                        numbered: false,
+                        install_back: needs_password ? 'password' : null,
+                        site_name: site_name,
+                    } only %}
+                {% endif %}
+            </form>
+        {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% if start_step != 'done' %}
+{% if needs_password %}
+<script type="module" src="{{ asset('/assets/js/password-field.js') }}"></script>
+{% endif %}
+<script src="{{ asset('/assets/js/authenticator-app.js') }}" defer nonce="{{ csp_nonce }}"></script>
+<script src="{{ asset('/assets/js/strong-auth.js') }}" defer nonce="{{ csp_nonce }}"></script>
+{% endif %}
+{% endblock %}

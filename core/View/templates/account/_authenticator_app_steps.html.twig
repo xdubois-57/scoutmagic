@@ -1,0 +1,69 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+{#
+  The authenticator app's three steps — install an app, add the account to
+  it, type its code (issue #2261, decision D13 steps 3 to 5) — shared by
+  « Application d'authentification » (/account/authenticator-app) and
+  « Protégez votre compte » (/account/strong-auth). No <form> here: the
+  including page wraps the steps in the one that posts the code, the
+  password of the assistant included.
+
+  Expects: provisioning (key, uri, qr_data_uri), code_error, replacing,
+  numbered (« Étape n sur 3 », or a line the assistant's script fills),
+  install_back (the step before « install », or null).
+#}
+            <section data-setup-step="install" aria-labelledby="setup-install-title">
+                {% if numbered %}<p class="small text-body-secondary mb-1">Étape 1 sur 3</p>{% else %}<p class="small text-body-secondary mb-1" data-step-count></p>{% endif %}
+                <h2 class="h5 mb-2" id="setup-install-title">Installez une application</h2>
+                {% if replacing %}
+                    <p class="small">Votre application actuelle continue de fonctionner jusqu'à ce que le code de la nouvelle soit validé.</p>
+                {% endif %}
+                <p>Sur votre téléphone, installez une application d'authentification gratuite. Si vous en avez déjà une, passez à la suite.</p>
+                <ul class="list-unstyled d-flex flex-column gap-2 mb-3">
+                    <li class="border rounded p-2 d-flex justify-content-between align-items-center gap-2 flex-wrap"><strong>Google Authenticator</strong><span class="small text-body-secondary">App Store · Google Play</span></li>
+                    <li class="border rounded p-2 d-flex justify-content-between align-items-center gap-2 flex-wrap"><strong>Microsoft Authenticator</strong><span class="small text-body-secondary">App Store · Google Play</span></li>
+                </ul>
+                <button type="button" class="btn btn-primary w-100-below-sm" data-setup-next="add">C'est fait, continuer</button>
+                {% if install_back %}
+                    <button type="button" class="btn btn-link w-100-below-sm mt-1" data-setup-next="{{ install_back }}">Étape précédente</button>
+                {% endif %}
+            </section>
+
+            <section data-setup-step="add" aria-labelledby="setup-add-title">
+                {% if numbered %}<p class="small text-body-secondary mb-1">Étape 2 sur 3</p>{% else %}<p class="small text-body-secondary mb-1" data-step-count></p>{% endif %}
+                <h2 class="h5 mb-2" id="setup-add-title">Ajoutez votre compte dans l'application</h2>
+                <div data-setup-device="desktop">
+                    <p>Dans l'application, touchez <strong>+</strong> puis <strong>Scanner un QR code</strong>, et visez ce code :</p>
+                    <div class="d-flex justify-content-center mb-2">
+                        <img src="{{ provisioning.qr_data_uri }}" width="200" height="200" alt="QR code à scanner avec l'application d'authentification">
+                    </div>
+                </div>
+                <div data-setup-device="phone">
+                    <p>Vous êtes sur votre téléphone : touchez ce bouton, l'application s'ouvre et ajoute le compte toute seule.</p>
+                    <a href="{{ provisioning.uri }}" class="btn btn-primary w-100-below-sm mb-2"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>Ajouter dans mon application</a>
+                </div>
+                <details class="small mb-3">
+                    <summary>Ça ne marche pas ? Tapez la clé à la main</summary>
+                    <div class="mt-2">
+                        Clé : <span class="font-monospace fs-6 user-select-all" id="authenticator-app-key">{{ provisioning.key }}</span>
+                        <button type="button" class="btn btn-sm btn-outline-secondary py-0 ms-1" data-setup-copy="authenticator-app-key" hidden>Copier</button>
+                    </div>
+                </details>
+                <button type="button" class="btn btn-primary w-100-below-sm" data-setup-next="code">Continuer</button>
+                <button type="button" class="btn btn-link w-100-below-sm mt-1" data-setup-next="install">Étape précédente</button>
+            </section>
+
+            <section data-setup-step="code" aria-labelledby="setup-code-title">
+                {% if numbered %}<p class="small text-body-secondary mb-1">Étape 3 sur 3</p>{% else %}<p class="small text-body-secondary mb-1" data-step-count></p>{% endif %}
+                <h2 class="h5 mb-2" id="setup-code-title">Recopiez le code</h2>
+                <label class="form-label" for="authenticator-app-code">L'application affiche maintenant un code à 6 chiffres pour « {{ site_name }} ». Recopiez-le :</label>
+                <input class="form-control mb-1" id="authenticator-app-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9 ]*" placeholder="000000" required{% if code_error %} aria-describedby="authenticator-app-code-error" autofocus{% endif %}>
+                {% if code_error %}
+                    <div class="text-danger small mb-2" id="authenticator-app-code-error" role="alert">{{ code_error }}</div>
+                {% endif %}
+                <p class="small text-body-secondary mb-3">Le code change toutes les 30 secondes : prenez celui qui est affiché.</p>
+                <button type="submit" class="btn btn-primary w-100-below-sm">Terminer</button>
+                <button type="button" class="btn btn-link w-100-below-sm mt-1" data-setup-next="add">Étape précédente</button>
+            </section>

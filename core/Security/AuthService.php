@@ -46,6 +46,9 @@ class AuthService
     private ?AfterResponse $afterResponse = null;
     private LoginRequestThrottleJournal $throttleJournal;
 
+    /** @var (\Closure(int, string): bool)|null */
+    private ?\Closure $strongAuthEnforced = null;
+
     public function __construct(
         private Connection $connection,
         private EncryptionService $encryption,
@@ -64,6 +67,20 @@ class AuthService
     public function setJournalService(JournalService $journalService): void
     {
         $this->journalService = $journalService;
+    }
+
+    /**
+     * Whether an account is in connexion renforcée (issue #2261, decision
+     * D11): it receives, in place of its link, an e-mail saying the link
+     * does not work for it. Everything else is unchanged — the row written,
+     * the answer on screen, the sending cap — so the login form tells
+     * nobody which accounts are in it. Unset, every account gets its link.
+     *
+     * @param \Closure(int $userAccountId, string $email): bool $enforced
+     */
+    public function setStrongAuthCheck(\Closure $enforced): void
+    {
+        $this->strongAuthEnforced = $enforced;
     }
 
     /**
@@ -235,6 +252,13 @@ class AuthService
                 [],
                 null
             );
+
+            return;
+        }
+
+        $enforced = $this->strongAuthEnforced;
+        if ($userId !== null && $enforced !== null && $enforced($userId, $normalizedEmail)) {
+            $this->sendStrongAuthNotice($normalizedEmail, $viaSecondaryEmail, $userId);
 
             return;
         }
@@ -629,6 +653,52 @@ class AuthService
     /**
      * Send the magic link email via MailService.
      */
+    /**
+     * The e-mail sent in place of the link (D11). The link's row was written
+     * like any other and is never sent: AuthController refuses it anyway,
+     * should it be reached some other way.
+     */
+    private function sendStrongAuthNotice(string $to, bool $viaSecondaryEmail, int $userId): void
+    {
+        $host = parse_url($this->baseUrl, PHP_URL_HOST);
+        try {
+            $email = $this->emailTemplateRenderer->render('strong_auth_magic_link_refused', [
+                'site_name' => $this->siteName,
+                'site_address' => is_string($host) && $host !== '' ? $host : $this->baseUrl,
+            ]);
+            $this->mailService->send(
+                to: $to,
+                subject: $email->subject,
+                bodyHtml: $email->bodyHtml,
+                bodyText: $email->bodyText,
+                purpose: MailPurpose::AccountAccess
+            );
+        } catch (\Throwable $e) {
+            $this->journalService?->log(
+                'core',
+                self::EVENT_SEND_FAILED,
+                'info',
+                "Échec de l'envoi de l'email remplaçant le lien magique (connexion renforcée)",
+                [
+                    'error' => str_replace($to, '[adresse]', $e->getMessage()),
+                    'via_secondary_email' => $viaSecondaryEmail,
+                ],
+                $userId
+            );
+
+            return;
+        }
+
+        $this->journalService?->log(
+            'core',
+            'magic_link_refused_strong_auth',
+            'info',
+            'Lien magique remplacé par un e-mail d\'explication : connexion renforcée active',
+            ['via_secondary_email' => $viaSecondaryEmail],
+            $userId
+        );
+    }
+
     private function sendMagicLinkEmail(string $to, string $magicLinkUrl): void
     {
         $context = [

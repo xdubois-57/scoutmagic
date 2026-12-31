@@ -4,11 +4,14 @@
  */
 
 // « Application d'authentification » (issue #2261): the three steps of
-// /account/authenticator-app, one at a time.
+// /account/authenticator-app, one at a time — and every step of « Protégez
+// votre compte » (/account/strong-auth), which adds its own before them and
+// strong-auth.js for what only it has.
 //
 // The page renders every step, so without this script it reads top to
 // bottom and still works. This shows the step named by the card's
-// `data-start-step` (the code step again after a wrong code), moves between
+// `data-start-step` (the code step again after a wrong code; the first
+// step when it names none of the page's), moves between
 // steps on `data-setup-next`, and keeps only one of the two ways to add the
 // account: the QR code on a computer, the otpauth:// button on a phone (a
 // coarse pointer is the test — a phone cannot scan its own screen).
@@ -35,7 +38,9 @@
         }
     }
 
-    show(card.dataset.startStep === 'code' ? 'code' : 'install');
+    const names = Array.from(steps, function (step) { return step.dataset.setupStep ?? ''; });
+    const start = card.dataset.startStep ?? '';
+    show(names.includes(start) ? start : (names[0] ?? 'install'));
 
     card.querySelectorAll('[data-setup-next]').forEach(function (button) {
         button.addEventListener('click', function () {
