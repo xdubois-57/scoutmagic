@@ -42,7 +42,7 @@ L'import compte en « éléments » : chaque campagne en est un, et chaque ligne
 
 ## S'il manque des lignes
 
-Une ligne écartée n'arrête pas les autres. Le bilan compte les lignes écartées par motif et donne l'identifiant des 50 premières sur l'ancien site :
+Une ligne écartée n'arrête pas les autres. Le bilan compte les éléments écartés par motif, et donne l'identifiant sur l'ancien site des 50 premiers, campagnes et lignes confondues :
 
 - « Membre introuvable dans ScoutMagic » : importez ce membre depuis Desk ;
 - « Compte inconnu dans ScoutMagic » : ajoutez l'IBAN au compte dans Finances ;
