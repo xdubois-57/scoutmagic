@@ -1,0 +1,310 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Core\Security;
+
+use Core\Database\Connection;
+use Core\Journal\JournalRepository;
+use Core\Journal\JournalService;
+use Core\Member\MemberAccountResolver;
+use Core\Security\AccountSecurityAlertService;
+use Core\Security\AccountSecurityChange;
+use Core\Security\AuthenticatorAppRepository;
+use Core\Security\AuthenticatorAppService;
+use Core\Security\EncryptionService;
+use Core\Security\LoginThrottler;
+use Core\Security\MemberSignInRefused;
+use Core\Security\MemberSignInService;
+use Core\Security\PasswordResetService;
+use Core\Security\Role;
+use Core\Security\StrongAuthPolicy;
+use Core\Security\StrongAuthRepository;
+use Core\Security\Totp;
+use Core\Security\UserAccountRepository;
+use Core\Security\WebAuthnCredentialRepository;
+use PHPUnit\Framework\TestCase;
+use Tests\DatabaseTestHelper;
+
+/**
+ * A member page's « Connexion » card (issue #2261, decision D16, § 5 « Fiche
+ * du membre »): a row per account the member's addresses open; removing the
+ * app and resetting the password close the sessions, tell the holder who
+ * acted and journal at `security`; never on one's own account, never on
+ * another member's account, and a super-admin's only as D16 allows.
+ * Synthetic accounts only.
+ */
+#[\PHPUnit\Framework\Attributes\Group('database')]
+final class MemberSignInServiceTest extends TestCase
+{
+    private const MEMBER = 42;
+
+    private \PDO $pdo;
+    private UserAccountRepository $accounts;
+    private AuthenticatorAppRepository $apps;
+    private StrongAuthRepository $choices;
+    private string $required = '';
+
+    /** @var list<int> */
+    private array $memberAccounts = [];
+
+    /** @var array<int, Role> */
+    private array $roles = [];
+
+    /** @var list<array{int, AccountSecurityChange, ?string}> */
+    private array $reported = [];
+
+    /** @var list<array{string, ?int}> */
+    private array $resetLinks = [];
+
+    private int $actor;
+
+    protected function setUp(): void
+    {
+        $_SERVER['REMOTE_ADDR'] = '203.0.113.7';
+        $this->pdo = DatabaseTestHelper::createTestDatabase();
+        $encryption = new EncryptionService(random_bytes(32), random_bytes(32));
+        $this->accounts = new UserAccountRepository($this->pdo, $encryption);
+        $this->apps = new AuthenticatorAppRepository($this->pdo, $encryption);
+        $this->choices = new StrongAuthRepository($this->pdo);
+        $this->actor = $this->accounts->create('akela@example.org')->id;
+        $this->accounts->updateProfile($this->actor, 'Akela', 'Synthétique');
+        $this->roles[$this->actor] = Role::ADMIN;
+    }
+
+    protected function tearDown(): void
+    {
+        unset($_SERVER['REMOTE_ADDR']);
+    }
+
+    public function testOneRowPerAccountTheMemberOpens(): void
+    {
+        $desk = $this->memberAccount('claire.lambert@example.org', Role::CHIEF, password: true, app: true);
+        $secondary = $this->memberAccount('c.lambert@example.net', Role::CHIEF);
+        $this->required = 'chief';
+
+        $rows = $this->service()->accountsOf(self::MEMBER, $this->actor, false);
+
+        $this->assertSame([$desk, $secondary], array_column($rows, 'account_id'));
+        $this->assertSame('claire.lambert@example.org', $rows[0]['email']);
+        $this->assertTrue($rows[0]['has_password']);
+        $this->assertInstanceOf(\DateTimeImmutable::class, $rows[0]['app_added_at']);
+        $this->assertSame(['on', 'role'], [$rows[0]['strong_auth'], $rows[0]['strong_auth_cause']]);
+        $this->assertSame(['incomplete', 'role'], [$rows[1]['strong_auth'], $rows[1]['strong_auth_cause']]);
+        $this->assertNull($rows[1]['app_added_at']);
+        $this->assertSame(0, $rows[1]['passkeys']);
+        $this->assertNull($rows[0]['refusal']);
+    }
+
+    public function testANormalAccountReadsAsNormal(): void
+    {
+        $this->memberAccount('parent@example.org', Role::IDENTIFIED);
+
+        $row = $this->service()->accountsOf(self::MEMBER, $this->actor, false)[0];
+
+        $this->assertSame('off', $row['strong_auth']);
+        $this->assertNull($row['strong_auth_cause']);
+    }
+
+    /** D16, role required: the app goes, the sessions close, the holder is told who acted; the role still guides. */
+    public function testRemovingTheAppClosesTheSessionsAndNamesTheActor(): void
+    {
+        $this->required = 'chief';
+        $account = $this->memberAccount('claire.lambert@example.org', Role::CHIEF, password: true, app: true);
+
+        $choiceForgotten = $this->service()->removeApp(self::MEMBER, $account, $this->actor, false);
+
+        $this->assertFalse($choiceForgotten);
+        $this->assertFalse($this->apps->exists($account));
+        $this->assertNotNull($this->accounts->findById($account)?->sessionsValidFrom, 'every session is ended');
+        $this->assertSame(
+            [[$account, AccountSecurityChange::AuthenticatorAppRemovedByStaff, 'Akela Synthétique']],
+            $this->reported
+        );
+        $this->assertTrue($this->policy()->statusOf($account, Role::CHIEF)->isIncomplete(), 'guided at the next sign-in');
+        $line = $this->pdo->query("SELECT * FROM event_log WHERE event_type = 'authenticator_app_removed_by_staff'")
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($line);
+        $this->assertSame('security', $line['level']);
+        $this->assertSame($this->actor, (int) $line['user_account_id']);
+    }
+
+    /** D16, chosen by the holder: removing the app turns the connexion renforcée off — the link comes back. */
+    public function testRemovingTheAppForgetsTheHoldersOwnChoice(): void
+    {
+        $account = $this->memberAccount('cheffe@example.org', Role::CHIEF, password: true, app: true, chosen: true);
+
+        $this->assertTrue($this->service()->removeApp(self::MEMBER, $account, $this->actor, false));
+        $this->assertFalse($this->policy()->statusOf($account, Role::CHIEF)->isOn());
+    }
+
+    public function testThereIsNoAppToRemove(): void
+    {
+        $account = $this->memberAccount('parent@example.org', Role::IDENTIFIED);
+
+        $this->expectException(MemberSignInRefused::class);
+        $this->service()->removeApp(self::MEMBER, $account, $this->actor, false);
+    }
+
+    public function testResettingTakesThePasswordAwayAndSendsTheLink(): void
+    {
+        $account = $this->memberAccount('claire.lambert@example.org', Role::CHIEF, password: true, app: true);
+
+        $this->service()->resetPassword(self::MEMBER, $account, $this->actor, false);
+
+        $after = $this->accounts->findById($account);
+        $this->assertNull($after?->passwordHash, 'the old password no longer opens the account');
+        $this->assertNotNull($after?->sessionsValidFrom);
+        $this->assertTrue($this->apps->exists($account), 'the code is still asked after the new password');
+        $this->assertSame([['claire.lambert@example.org', $this->actor]], $this->resetLinks);
+        $this->assertSame([[$account, AccountSecurityChange::PasswordResetByStaff, 'Akela Synthétique']], $this->reported);
+        $line = $this->pdo->query("SELECT * FROM event_log WHERE event_type = 'password_reset_by_staff'")
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($line);
+        $this->assertSame('security', $line['level']);
+        $this->assertSame(['user_account_id' => $account, 'actor_account_id' => $this->actor], json_decode((string) $line['context'], true));
+    }
+
+    public function testAnAccountWithoutPasswordGetsTheLinkToo(): void
+    {
+        $account = $this->memberAccount('parent@example.org', Role::IDENTIFIED);
+
+        $this->service()->resetPassword(self::MEMBER, $account, $this->actor, false);
+
+        $this->assertSame([['parent@example.org', $this->actor]], $this->resetLinks);
+    }
+
+    public function testNeverOnOnesOwnAccount(): void
+    {
+        $this->memberAccounts[] = $this->actor;
+        $this->apps->save($this->actor, random_bytes(Totp::SECRET_BYTES), Totp::periodAt(time()));
+
+        $row = $this->service()->accountsOf(self::MEMBER, $this->actor, false)[0];
+        $this->assertNotNull($row['refusal']);
+
+        $this->assertRefused(fn() => $this->service()->removeApp(self::MEMBER, $this->actor, $this->actor, false));
+        $this->assertRefused(fn() => $this->service()->resetPassword(self::MEMBER, $this->actor, $this->actor, false));
+        $this->assertTrue($this->apps->exists($this->actor));
+    }
+
+    public function testNeverOnAnAccountThisMemberDoesNotOpen(): void
+    {
+        $this->memberAccount('claire.lambert@example.org', Role::CHIEF);
+        $stranger = $this->accounts->create('autre@example.org')->id;
+        $this->apps->save($stranger, random_bytes(Totp::SECRET_BYTES), Totp::periodAt(time()));
+
+        $this->assertRefused(fn() => $this->service()->removeApp(self::MEMBER, $stranger, $this->actor, false));
+        $this->assertTrue($this->apps->exists($stranger));
+        $this->assertSame([], $this->reported);
+    }
+
+    /** D16: a super-admin's account only by another super-admin… */
+    public function testASuperadminIsUnlockedByAnotherSuperadminOnly(): void
+    {
+        $this->accounts->create('premier@example.org', true);
+        $super = $this->memberAccount('super@example.org', Role::SUPERADMIN, app: true, superAdmin: true);
+
+        $this->assertNotNull($this->service()->accountsOf(self::MEMBER, $this->actor, false)[0]['refusal']);
+        $this->assertRefused(fn() => $this->service()->removeApp(self::MEMBER, $super, $this->actor, false));
+        $this->assertTrue($this->apps->exists($super));
+
+        $this->service()->removeApp(self::MEMBER, $super, $this->actor, true);
+        $this->assertFalse($this->apps->exists($super));
+    }
+
+    /** …or by the unit staff when it is the only super-admin. */
+    public function testTheOnlySuperadminIsUnlockedByTheUnitStaff(): void
+    {
+        $super = $this->memberAccount('super@example.org', Role::SUPERADMIN, app: true, superAdmin: true);
+
+        $this->assertNull($this->service()->accountsOf(self::MEMBER, $this->actor, false)[0]['refusal']);
+        $this->service()->removeApp(self::MEMBER, $super, $this->actor, false);
+        $this->assertFalse($this->apps->exists($super));
+    }
+
+    private function assertRefused(\Closure $action): void
+    {
+        try {
+            $action();
+            $this->fail('the action should have been refused');
+        } catch (MemberSignInRefused $refused) {
+            $this->assertNotSame('', $refused->getMessage());
+        }
+    }
+
+    private function service(): MemberSignInService
+    {
+        $resolver = $this->createStub(MemberAccountResolver::class);
+        $resolver->method('accountIdsForMember')->willReturnCallback(
+            fn(int $memberId): array => $memberId === self::MEMBER ? $this->memberAccounts : []
+        );
+        $alerts = $this->createStub(AccountSecurityAlertService::class);
+        $alerts->method('report')->willReturnCallback(
+            function (int $account, AccountSecurityChange $change, ?int $id = null, ?string $label = null): bool {
+                $this->reported[] = [$account, $change, $label];
+
+                return true;
+            }
+        );
+        $reset = $this->createStub(PasswordResetService::class);
+        $reset->method('requestReset')->willReturnCallback(function (string $email, ?int $by = null): void {
+            $this->resetLinks[] = [$email, $by];
+        });
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        $connection = $this->createStub(Connection::class);
+        $connection->method('getPdo')->willReturn($this->pdo);
+        $encryption = new EncryptionService(random_bytes(32), random_bytes(32));
+        $appService = new AuthenticatorAppService(
+            $this->apps,
+            new LoginThrottler($connection, $encryption),
+            $encryption,
+            '25 SV',
+            $alerts,
+            $journal
+        );
+
+        return new MemberSignInService(
+            $resolver,
+            $this->accounts,
+            $this->policy(),
+            $this->choices,
+            $this->apps,
+            $appService,
+            new WebAuthnCredentialRepository($this->pdo),
+            $reset,
+            fn(int $id): Role => $this->roles[$id] ?? Role::PUBLIC,
+            $alerts,
+            $journal
+        );
+    }
+
+    private function policy(): StrongAuthPolicy
+    {
+        return new StrongAuthPolicy($this->choices, fn(): string => $this->required);
+    }
+
+    private function memberAccount(
+        string $email,
+        Role $role,
+        bool $password = false,
+        bool $app = false,
+        bool $chosen = false,
+        bool $superAdmin = false
+    ): int {
+        $id = $this->accounts->create($email, $superAdmin)->id;
+        $this->memberAccounts[] = $id;
+        $this->roles[$id] = $role;
+        if ($password) {
+            $this->pdo->prepare('UPDATE user_accounts SET password_hash = ? WHERE id = ?')
+                ->execute([password_hash('Synthetique-2026!', PASSWORD_DEFAULT), $id]);
+        }
+        if ($app) {
+            $this->apps->save($id, random_bytes(Totp::SECRET_BYTES), Totp::periodAt(time()));
+        }
+        if ($chosen) {
+            $this->choices->choose($id, new \DateTimeImmutable());
+        }
+
+        return $id;
+    }
+}

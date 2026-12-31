@@ -58,6 +58,10 @@ final class CoreTaskHandlers
                 \Core\Maintenance\Task\CheckHostSecurityHandler::class,
             'compress_section_document' => \Core\Member\Task\CompressSectionDocumentHandler::class,
             'send_notifications' => \Core\Notification\Task\SendNotificationsHandler::class,
+            // The security e-mail to each account a role unticked gave the
+            // sign-in link back to (issue #2261, decision D9).
+            \Core\Security\StrongAuthRequirementService::TASK_NOTIFY_LIFTED =>
+                \Core\Security\Task\NotifyStrongAuthLiftedHandler::class,
             'send_notification_emails' => \Core\Notification\Task\SendNotificationEmailsHandler::class,
             'purge_notifications' => \Core\Notification\Task\PurgeNotificationsHandler::class,
             \Core\Notification\Task\PruneShutOutPushDevicesHandler::TASK_KEY =>

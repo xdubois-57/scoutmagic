@@ -154,9 +154,31 @@ final class AccountSecurityChangeTest extends TestCase
                 'authenticator_app_removed_by_staff',
                 'strong_auth_enabled',
                 'strong_auth_disabled',
+                'strong_auth_no_longer_required',
+                'password_reset_by_staff',
             ],
             array_map(static fn(AccountSecurityChange $c): string => $c->value, AccountSecurityChange::cases())
         );
+    }
+
+    /**
+     * The unit staff's two changes (issue #2261, D9 and D16): the holder is
+     * told what changed and, for the reset, who did it; neither alert writes
+     * a journal line of its own — the staff's action already does, once.
+     */
+    public function testTheStaffsChangesSayWhatChangedAndWhoActed(): void
+    {
+        $lifted = AccountSecurityChange::StrongAuthNoLongerRequired;
+        $reset = AccountSecurityChange::PasswordResetByStaff;
+
+        $this->assertStringContainsString('fonctionne de nouveau', $lifted->label());
+        $this->assertStringContainsString('un lien vous a été envoyé', $reset->label());
+        $this->assertNull($lifted->detailLabel());
+        $this->assertSame('Réinitialisé par', $reset->detailLabel());
+        $this->assertNull($lifted->journalEntry());
+        $this->assertNull($reset->journalEntry());
+        $this->assertSame('/account/security', $lifted->reviewPath());
+        $this->assertSame('/account/security', $reset->reviewPath());
     }
 
     /**

@@ -6194,6 +6194,40 @@ $router->addRoute(
     ['label' => 'Membres', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_ESPACE_ADMIN)]],
 );
 $router->addRoute('GET', '/admin/members/export', MemberSearchController::class, 'export', 'admin');
+// Membres › Sécurité de la connexion (issue #2261, decision D7): the roles the
+// connexion renforcée is required of. A sub-page of Membres, no menu entry.
+$router->addRoute(
+    'GET',
+    '/admin/members/securite',
+    \Core\Member\Controller\MemberSignInController::class,
+    'requirement',
+    'admin',
+    ['label' => 'Sécurité de la connexion', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_ESPACE_ADMIN)],
+        'ancestors' => [['label' => 'Membres', 'path' => '/admin/members']]]
+);
+$router->addRoute(
+    'POST',
+    '/admin/members/securite',
+    \Core\Member\Controller\MemberSignInController::class,
+    'saveRequirement',
+    'admin'
+);
+// The « Connexion » card of a member's page (D16): unlock a member who lost
+// their phone or their password. Never on one's own account (the service).
+$router->addRoute(
+    'POST',
+    '/admin/members/{id}/connexion/{account_id}/retirer-application',
+    \Core\Member\Controller\MemberSignInController::class,
+    'removeApp',
+    'admin'
+);
+$router->addRoute(
+    'POST',
+    '/admin/members/{id}/connexion/{account_id}/reinitialiser-mot-de-passe',
+    \Core\Member\Controller\MemberSignInController::class,
+    'resetPassword',
+    'admin'
+);
 // Declared after /export on purpose. {id} only ever matches digits
 // (Router::placeholderPattern), so "export" could not be read as one —
 // but registration order is what the reader checks first, and the
@@ -8244,8 +8278,9 @@ $accountController = new AccountController(
 $accountController->setTemporaryMemberExitJournal(new \Core\Member\TemporaryMemberExitJournal($journalService));
 // The authenticator app (issue #2261): its code after the password, the card
 // and the page of « Mon compte ». Codes count in the login's own throttler.
+$authenticatorAppRepository = new \Core\Security\AuthenticatorAppRepository($pdo, $encryptionService);
 $authenticatorAppService = new \Core\Security\AuthenticatorAppService(
-    new \Core\Security\AuthenticatorAppRepository($pdo, $encryptionService),
+    $authenticatorAppRepository,
     $loginThrottler,
     $encryptionService,
     (string) $settingService->get('site_name'),
@@ -8283,6 +8318,55 @@ $frontController->registerController(
         $authenticatorAppService,
         $userAccountRepo,
         $accountSecurityAlertService
+    )
+);
+// The unit staff's side of the connexion renforcée (issue #2261, part D):
+// the roles it is required of (Membres › Sécurité de la connexion, D7, D9)
+// and a member page's « Connexion » card (D16). Both ask the role an
+// account holds now, for accounts other than the session's; the years are
+// resolved once per request.
+$authorizationYearsOnce = null;
+$accountRoleOf = static function (int $userAccountId) use (
+    $userAccountRepo,
+    $roleResolver,
+    $authorizationYearService,
+    &$authorizationYearsOnce
+): \Core\Security\Role {
+    $account = $userAccountRepo->findById($userAccountId);
+    if ($account === null) {
+        return \Core\Security\Role::PUBLIC;
+    }
+    $authorizationYearsOnce ??= $authorizationYearService->resolve();
+
+    return \Core\Security\Role::fromString($roleResolver->resolveAcrossYears($account->email, $authorizationYearsOnce));
+};
+$memberSignInService = new \Core\Security\MemberSignInService(
+    $memberAccountResolver,
+    $userAccountRepo,
+    $strongAuthPolicy,
+    $strongAuthRepository,
+    $authenticatorAppRepository,
+    $authenticatorAppService,
+    $webAuthnCredentialRepo,
+    $passwordResetService,
+    $accountRoleOf,
+    $accountSecurityAlertService,
+    $journalService
+);
+$frontController->registerController(
+    \Core\Member\Controller\MemberSignInController::class,
+    new \Core\Member\Controller\MemberSignInController(
+        $twig,
+        new \Core\Security\StrongAuthRequirementService(
+            $strongAuthRepository,
+            $strongAuthPolicy,
+            $settingService,
+            $accountRoleOf,
+            $journalService,
+            $schedulerService
+        ),
+        $memberSignInService,
+        $memberYearRepo
     )
 );
 $frontController->registerController(
@@ -16128,7 +16212,9 @@ $frontController->registerController(
         // The one predicate the « Année dans la branche » card and the write
         // behind it both ask, so the buttons are never offered where saving
         // would answer 403.
-        $sectionStaffAuthorizationService
+        $sectionStaffAuthorizationService,
+        // The « Connexion » card (issue #2261, decision D16).
+        $memberSignInService
     )
 );
 
