@@ -262,15 +262,12 @@
             <h2 class="h5 mb-3">Déconnecter partout</h2>
             <p class="text-body-secondary small mb-3">
                 Ferme toutes vos sessions ouvertes, sur tous vos appareils, retire toutes vos clés
-                numériques{% if has_password %}, votre mot de passe{% endif %}, les appareils qui reçoivent
+                numériques{% if has_password %}, votre mot de passe{% endif %}{% if strong_auth is defined and strong_auth %}, votre application d'authentification{% endif %}, les appareils qui reçoivent
                 vos notifications et coupe la synchronisation de vos contacts. À utiliser si vous avez reçu
                 une alerte pour un ajout que vous n'avez pas fait.
-                {% if strong_auth is defined and strong_auth and strong_auth.isEnforced %}
-                    Si vous conservez votre mot de passe, vous vous reconnecterez avec lui et le code de votre
-                    application d'authentification ; sinon, avec le lien envoyé par e-mail, le temps d'en
-                    choisir un nouveau.
-                {% else %}
-                    Vous pourrez toujours vous reconnecter avec le lien envoyé par e-mail.
+                Vous pourrez toujours vous reconnecter avec le lien envoyé par e-mail.
+                {% if strong_auth is defined and strong_auth and strong_auth.isOn %}
+                    La connexion renforcée est à configurer de nouveau ensuite.
                 {% endif %}
             </p>
             {# Issue #1915: accepted and said — the personal calendar feed has
@@ -313,7 +310,7 @@
                 {% endfor %}
             {% endif %}
             <form method="post" action="/account/sign-out-everywhere"
-                  data-confirm="Déconnecter partout ? Toutes vos sessions seront fermées, y compris celle-ci, vos clés numériques retirées{% if has_password %}, votre mot de passe supprimé, sauf si vous avez coché « Conserver mon mot de passe »,{% endif %} et vos appareils synchronisés et de notification déconnectés. Le lien de votre calendrier personnel reste valable (renouvelable depuis la page Calendrier). {% if strong_auth is defined and strong_auth and strong_auth.isEnforced %}Vous vous reconnecterez avec votre mot de passe et le code de votre application si vous le conservez, avec le lien envoyé par e-mail sinon.{% else %}Vous vous reconnecterez avec le lien envoyé par e-mail.{% endif %}">
+                  data-confirm="Déconnecter partout ? Toutes vos sessions seront fermées, y compris celle-ci, vos clés numériques retirées{% if has_password %}, votre mot de passe supprimé, sauf si vous avez coché « Conserver mon mot de passe »,{% endif %} et vos appareils synchronisés et de notification déconnectés. Le lien de votre calendrier personnel reste valable (renouvelable depuis la page Calendrier). {% if strong_auth is defined and strong_auth %}Votre application d'authentification sera retirée aussi. {% endif %}Vous vous reconnecterez avec le lien envoyé par e-mail.">
                 {{ csrf_field()|raw }}
                 {% if has_password %}
                     <div class="form-check mb-3">

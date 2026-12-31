@@ -367,8 +367,8 @@ final class AccountSubPagesTest extends TestCase
         $this->givePasswordAndApp();
         $html = $this->page('/account/security');
         $this->assertStringContainsString('ne fonctionne plus pour votre compte', self::strongAuthCard($html));
-        // « Déconnecter partout » says how to come back: the password kept, with the app's code.
-        $this->assertStringContainsString('vous vous reconnecterez avec lui et le code', $html);
+        // « Déconnecter partout » takes the app too, and says what is left to redo.
+        $this->assertStringContainsString('La connexion renforcée est à configurer de nouveau ensuite', $html);
     }
 
     private function givePasswordAndApp(): void

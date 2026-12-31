@@ -116,4 +116,14 @@ class StrongAuthPolicy implements AuthenticatorAppRemovalGuard
         return 'Votre application d\'authentification est nécessaire à la connexion renforcée : '
             . 'elle ne peut pas être retirée tant que celle-ci est active. Vous pouvez changer de téléphone.';
     }
+
+    /**
+     * « Déconnecter partout » (issue #2261): the account's own choice and its
+     * authenticator app go with everything else an intruder could have added.
+     * A connexion renforcée the unit requires stays required, by the role.
+     */
+    public function retire(int $userAccountId): void
+    {
+        $this->repository->retire($userAccountId);
+    }
 }

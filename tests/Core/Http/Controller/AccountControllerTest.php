@@ -1225,7 +1225,12 @@ class AccountControllerTest extends TestCase
     }
 
     /** Issue #2261: enforced, the password kept, the way back is that password and the app — the link is refused. */
-    public function testSignOutEverywhereKeepingThePasswordOfAnEnforcedAccountNamesThePasswordAndTheCode(): void
+    /**
+     * Issue #2261: an app and a connexion renforcée an intruder turned on go
+     * with everything else, the password kept or not — or the holder back
+     * with the e-mail link would pair a new password with the intruder's app.
+     */
+    public function testSignOutEverywhereTakesTheAuthenticatorAppAndTheChoiceToo(): void
     {
         $this->userRepo->updatePasswordHash($this->userId, password_hash('Synthetique-2026!', PASSWORD_DEFAULT));
         (new \Core\Security\AuthenticatorAppRepository($this->pdo, new \Core\Security\EncryptionService(
@@ -1239,8 +1244,14 @@ class AccountControllerTest extends TestCase
 
         $controller->signOutEverywhere($this->signOutRequest(['keep_password' => '1']), []);
 
-        $this->assertStringContainsString('avec votre mot de passe et le code', $this->flashedMessage());
-        $this->assertStringNotContainsString('lien envoyé par e-mail', $this->flashedMessage());
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM account_totp_secrets')->fetchColumn());
+        $chosen = $this->pdo->prepare('SELECT strong_auth_chosen_at FROM user_accounts WHERE id = ?');
+        $chosen->execute([$this->userId]);
+        $this->assertNull($chosen->fetchColumn());
+        $this->assertNotNull($this->userRepo->findById($this->userId)?->passwordHash);
+        $flash = $this->flashedMessage();
+        $this->assertStringContainsString('application d\'authentification retirée', $flash);
+        $this->assertStringContainsString('lien envoyé par e-mail', $flash);
     }
 
     /**
