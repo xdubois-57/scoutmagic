@@ -58,7 +58,10 @@ class CookieRegistry
                 'name' => 'PHPSESSID',
                 'category' => 'necessary',
                 'purpose' => 'Maintien de la connexion et de l\'état de navigation.',
-                'duration' => 'Durée de la session navigateur',
+                // Core\Security\SessionManager: 30 days from the sign-in, or
+                // 90 after the last use in the installed app (issue #2261).
+                'duration' => '30 jours après la connexion ; dans l\'application installée, 90 jours après la '
+                    . 'dernière utilisation',
             ],
             [
                 'name' => '_csrf_token',

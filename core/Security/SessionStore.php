@@ -37,6 +37,20 @@ final class SessionStore
         $_SESSION[$key] = $value;
     }
 
+    /**
+     * Set $key as the session's FIRST key, wherever it was before. For the
+     * one value a reader of the raw file must find without parsing the rest
+     * (AuthSession::COOKIE_EXTENDED_KEY, read by Task\PurgeSessionFilesHandler):
+     * PHP writes the keys in their order, and later writes of other keys keep
+     * it.
+     */
+    public static function prepend(string $key, mixed $value): void
+    {
+        self::ensureWritable();
+        unset($_SESSION[$key]);
+        $_SESSION = [$key => $value] + $_SESSION;
+    }
+
     public static function remove(string ...$keys): void
     {
         self::ensureWritable();

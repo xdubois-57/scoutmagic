@@ -13,6 +13,18 @@ class AuthSession
     private const SESSION_KEY = '_auth';
 
     /**
+     * When the installed application last had this session's cookie sent
+     * again (issue #2261, D17), a Unix timestamp. Outside `_auth` and FIRST
+     * in the session (SessionStore::prepend()), so that
+     * Task\PurgeSessionFilesHandler reads it at the head of the file without
+     * unserializing anything. It is removed wherever PHP sends the cookie
+     * itself — login(), logout(), markAuthenticatedNow() — because that
+     * cookie carries the browser's 30 days again: the date always names the
+     * cookie the browser holds.
+     */
+    public const COOKIE_EXTENDED_KEY = '_cookie_extended_at';
+
+    /**
      * Log in: store user info in session. Regenerate session ID (SECURITY.md §2).
      * Authenticators pass the server generation captured before verifying
      * credentials; sessions without one cannot survive revalidation.
@@ -39,6 +51,7 @@ class AuthSession
     ): void {
         SessionStore::ensureWritable();
         session_regenerate_id(true);
+        SessionStore::remove(self::COOKIE_EXTENDED_KEY);
 
         $now = time();
         SessionStore::set(self::SESSION_KEY, [
@@ -62,7 +75,7 @@ class AuthSession
     {
         SessionStore::ensureWritable();
 
-        SessionStore::remove(self::SESSION_KEY);
+        SessionStore::remove(self::SESSION_KEY, self::COOKIE_EXTENDED_KEY);
         session_regenerate_id(true);
     }
 
@@ -208,16 +221,59 @@ class AuthSession
     }
 
     /**
-     * When the browser last received this session's cookie, as a Unix
-     * timestamp — the start of its 30-day lifetime, since PHP sends the
-     * cookie only when the id is (re)issued. The id rotates exactly where
-     * 'authenticated_at' is stamped: login() and markAuthenticatedNow().
+     * When the browser last received this session's cookie from PHP, as a
+     * Unix timestamp — the start of its 30-day lifetime, since PHP sends the
+     * cookie only when the id is (re)issued (the installed application's
+     * extension is cookieExtendedAt(), counted on top of it). The id rotates
+     * exactly where 'authenticated_at' is stamped: login() and
+     * markAuthenticatedNow().
      * Not 'issued_at': refreshIssuedAt() moves that without a new cookie.
      * A session predating 'authenticated_at' falls back to 'issued_at'.
      */
     public static function cookieIssuedAt(): ?int
     {
         return self::authenticatedAt() ?? self::getIssuedAt();
+    }
+
+    /**
+     * When the installed application last had this session's cookie sent
+     * again, or null when it never did since the cookie was last issued.
+     */
+    public static function cookieExtendedAt(): ?int
+    {
+        $at = SessionStore::get(self::COOKIE_EXTENDED_KEY);
+
+        return is_int($at) ? $at : null;
+    }
+
+    /**
+     * Send this signed-in session's cookie again with the installed
+     * application's lifetime, and date it (issue #2261, D17). Answers
+     * whether it did.
+     *
+     * Only ever lengthens a session already held: nothing happens without
+     * an identity, and the session is reopened first and must still hold the
+     * same one (reopenedIdentity()). Neither 'issued_at' nor
+     * 'authenticated_at' moves, so sessions_valid_from still ends it, and an
+     * extension never counts as a proof of identity. When another request
+     * extended it meanwhile, nothing is sent twice.
+     */
+    public static function extendCookie(int $now): bool
+    {
+        $before = SessionStore::get(self::SESSION_KEY, []);
+        if (!is_array($before) || !isset($before['user_account_id']) || self::reopenedIdentity($before) === null) {
+            return false;
+        }
+        if (!SessionManager::isDueForExtension(self::cookieExtendedAt(), $now)) {
+            return false;
+        }
+        if (!SessionManager::sendExtendedCookie($now)) {
+            return false;
+        }
+
+        SessionStore::prepend(self::COOKIE_EXTENDED_KEY, $now);
+
+        return true;
     }
 
     /**
@@ -261,6 +317,7 @@ class AuthSession
         }
 
         session_regenerate_id(true);
+        SessionStore::remove(self::COOKIE_EXTENDED_KEY);
 
         $auth['authenticated_at'] = time();
         SessionStore::set(self::SESSION_KEY, $auth);

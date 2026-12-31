@@ -17,23 +17,98 @@ class SessionManager
     // a fresh magic link every few days. A session-only cookie (the
     // previous setting, lifetime 0) is wiped by many mobile OSes/browsers
     // on every standalone-app relaunch, which reads to the user as
-    // "logged out constantly". gc_maxlifetime is raised to match so PHP's
-    // own session GC doesn't purge the server-side session file before
-    // the cookie itself expires — a cookie surviving longer than its
-    // backing session data would otherwise silently re-log the user out.
+    // "logged out constantly". In a browser it is counted from the sign-in
+    // and never prolonged; the installed application gets more below.
     public const COOKIE_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
+
+    /**
+     * How long the installed application's session lives after its last use
+     * (issue #2261, D17): the cookie is sent again with this lifetime when a
+     * request says it comes from the installed application, at most once per
+     * INSTALLED_APP_RENEWAL_INTERVAL_SECONDS. `gc_maxlifetime` is this, the
+     * longest a session file may still be needed, so PHP's own collector,
+     * where it runs, never deletes one first; Task\PurgeSessionFilesHandler
+     * applies each rule to its own file.
+     */
+    public const INSTALLED_APP_IDLE_LIFETIME_SECONDS = 90 * 24 * 60 * 60;
+
+    /** The installed application's cookie is sent again at most this often. */
+    public const INSTALLED_APP_RENEWAL_INTERVAL_SECONDS = 24 * 60 * 60;
 
     /**
      * When the signed-in session's cookie expires, in seconds since the epoch.
      *
-     * The cookie carries its lifetime only when the session id is (re)issued —
-     * at login — and PHP does not send it again on later visits, so its end is
+     * The cookie carries its lifetime only when it is sent, and PHP sends it
+     * only when the session id is (re)issued — at login — so its end is
      * counted from the session's issue time, never from the current request.
      * An unknown or future issue time falls back to $now: the earlier bound.
+     *
+     * $extendedAt is when the installed application last had the cookie sent
+     * again (AuthSession::cookieExtendedAt()): its end is then counted from
+     * there, with the installed application's lifetime. One older than the
+     * issue time predates the cookie the browser holds, and counts for
+     * nothing; one in the future counts from $now.
      */
-    public static function cookieExpiresAt(?int $issuedAt, int $now): int
+    public static function cookieExpiresAt(?int $issuedAt, int $now, ?int $extendedAt = null): int
     {
-        return min($issuedAt ?? $now, $now) + self::COOKIE_LIFETIME_SECONDS;
+        $issuedAt = min($issuedAt ?? $now, $now);
+        if ($extendedAt === null || $extendedAt < $issuedAt) {
+            return $issuedAt + self::COOKIE_LIFETIME_SECONDS;
+        }
+
+        return min($extendedAt, $now) + self::INSTALLED_APP_IDLE_LIFETIME_SECONDS;
+    }
+
+    /**
+     * Whether the installed application's cookie is due to be sent again: it
+     * never was, or not for a day. A date in the future (a clock stepped
+     * back) is due too, so that the next one is dated right.
+     */
+    public static function isDueForExtension(?int $extendedAt, int $now): bool
+    {
+        return $extendedAt === null
+            || $extendedAt > $now
+            || $now - $extendedAt >= self::INSTALLED_APP_RENEWAL_INTERVAL_SECONDS;
+    }
+
+    /**
+     * The options the session cookie is sent again with, from $now: the
+     * flags start() set, and the installed application's lifetime.
+     *
+     * @return array{expires: int, path: string, domain: string, secure: bool, httponly: bool, samesite: string}
+     */
+    public static function extendedCookieOptions(int $now): array
+    {
+        $params = session_get_cookie_params();
+
+        return [
+            'expires' => $now + self::INSTALLED_APP_IDLE_LIFETIME_SECONDS,
+            'path' => $params['path'],
+            'domain' => $params['domain'],
+            'secure' => $params['secure'],
+            'httponly' => $params['httponly'],
+            'samesite' => $params['samesite'],
+        ];
+    }
+
+    /**
+     * Send the open session's cookie again, to live the installed
+     * application's lifetime from $now. Same name, same id, same flags: the
+     * browser only learns a later end. False when it could not be sent;
+     * true without sending anything when no cookie carries the session.
+     */
+    public static function sendExtendedCookie(int $now): bool
+    {
+        if (!filter_var(ini_get('session.use_cookies'), FILTER_VALIDATE_BOOLEAN)) {
+            return true;
+        }
+        $id = session_id();
+        $name = session_name();
+        if (!self::isActive() || $id === false || $id === '' || $name === false || headers_sent()) {
+            return false;
+        }
+
+        return setcookie($name, $id, self::extendedCookieOptions($now));
     }
 
     /**
@@ -91,7 +166,9 @@ class SessionManager
         ini_set('session.cookie_samesite', 'Lax');
         ini_set('session.use_strict_mode', '1');
         ini_set('session.cookie_lifetime', (string) self::COOKIE_LIFETIME_SECONDS);
-        ini_set('session.gc_maxlifetime', (string) self::COOKIE_LIFETIME_SECONDS);
+        // The longest a file may be needed: a session file deleted before its
+        // cookie expires would silently sign the user out.
+        ini_set('session.gc_maxlifetime', (string) self::INSTALLED_APP_IDLE_LIFETIME_SECONDS);
 
         session_start();
         self::reopenIfPurged();

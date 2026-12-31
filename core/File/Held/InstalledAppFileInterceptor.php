@@ -52,6 +52,19 @@ class InstalledAppFileInterceptor
     }
 
     /**
+     * Condition 2 alone: the page said this window is the installed
+     * application. Also what lengthens a session already held to 90 days
+     * after its last use (Core\Security\SessionRevalidator, issue #2261) —
+     * the visitor writes this cookie, so it is never more than a hint.
+     *
+     * @param array<string, mixed> $cookies
+     */
+    public static function isInstalledApp(array $cookies): bool
+    {
+        return ($cookies[self::COOKIE] ?? null) === self::COOKIE_STANDALONE;
+    }
+
+    /**
      * Conditions 1 and 2, read from the raw request. Static so that
      * public/index.php can ask before the request object exists — it drops
      * the conditional headers of such a request, because a 304 would hand
@@ -63,7 +76,7 @@ class InstalledAppFileInterceptor
      */
     public static function isInstalledAppNavigation(array $server, array $cookies): bool
     {
-        if (($cookies[self::COOKIE] ?? null) !== self::COOKIE_STANDALONE) {
+        if (!self::isInstalledApp($cookies)) {
             return false;
         }
 
