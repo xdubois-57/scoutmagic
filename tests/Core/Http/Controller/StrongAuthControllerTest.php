@@ -29,6 +29,11 @@ use Tests\DatabaseTestHelper;
 use Tests\RequestWithInput;
 use Tests\TestTwig;
 
+if (!defined('AUTHZ_SUPPORT_TEST')) {
+    define('AUTHZ_SUPPORT_TEST', true);
+}
+require_once dirname(__DIR__, 4) . '/scripts/authz-support.php';
+
 /**
  * « Protégez votre compte » and the « Connexion renforcée » switch (issue
  * #2261, decisions D6, D8, D13, D14): nothing written before a right code,
@@ -308,6 +313,45 @@ final class StrongAuthControllerTest extends TestCase
             "Exigée par l'unité pour les animateurs.",
             (string) (FlashMessage::get()['message'] ?? '')
         );
+    }
+
+    /** D9: required by the role, a hand-made POST writes no choice that would outlive the role. */
+    public function testRequiredTheSwitchRecordsNoChoice(): void
+    {
+        $this->requiredRoles = 'chief';
+        $this->givePassword();
+        $this->giveApp();
+
+        $response = $this->controller->enable($this->post(null), []);
+
+        $this->assertSame('/account/security#account-strong-auth', $response->getHeaders()['Location']);
+        $this->assertFalse($this->isChosen());
+        $this->assertSame([], $this->alerted);
+    }
+
+    /** AGENTS.md § Tests: every route is for a signed-in account, and a signed-out request goes to /login. */
+    public function testEveryRouteIsForASignedInAccountOnly(): void
+    {
+        $routes = [
+            'GET /account/strong-auth' => 'wizard',
+            'POST /account/strong-auth' => 'complete',
+            'POST /account/strong-auth/enable' => 'enable',
+            'POST /account/strong-auth/disable' => 'disable',
+        ];
+        $floors = [];
+        foreach (\authzCoreRoutes() as $route) {
+            $floors[$route['method'] . ' ' . $route['path']] = $route['role_min'];
+        }
+        AuthSession::logout();
+        $_SESSION = [];
+        foreach ($routes as $route => $action) {
+            $this->assertSame('identified', $floors[$route] ?? null, $route);
+            [$method, $path] = explode(' ', $route);
+            $response = $this->controller->$action(new RequestWithInput($method, $path, [], [], [], []), []);
+            $this->assertSame(302, $response->getStatusCode(), $route);
+            $this->assertSame('/login', $response->getHeaders()['Location'] ?? null, $route);
+        }
+        $this->assertFalse($this->isChosen());
     }
 
     public function testTheSwitchNeedsTheFormsToken(): void

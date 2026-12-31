@@ -233,6 +233,11 @@ class StrongAuthController extends AbstractController
         if (!$status->hasPassword || !$status->hasApp) {
             return $this->redirect(StrongAuthGate::PATH);
         }
+        if ($status->isRequired()) {
+            // Already on, by the role (D9): a choice written now would keep it
+            // on once the unit unticks the role. Only a hand-made POST gets here.
+            return $this->redirect(self::SECURITY_CARD);
+        }
 
         $this->choose($userId);
         FlashMessage::set(
