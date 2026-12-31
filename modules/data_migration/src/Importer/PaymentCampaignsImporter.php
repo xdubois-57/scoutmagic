@@ -156,7 +156,9 @@ final class PaymentCampaignsImporter implements ReportingImporter
             $notes[] = PreviewNote::info(sprintf(
                 '%s déjà un virement importé, %s.',
                 self::counted($paid, 'ligne trouve', 'lignes trouvent'),
-                $unpaid === 0 ? 'aucune n\'en manque' : self::counted($unpaid, 'n\'en trouve', 'n\'en trouvent') . ' aucun'
+                $unpaid === 0
+                    ? 'aucune n\'en manque'
+                    : self::counted($unpaid, 'n\'en trouve aucun', 'n\'en trouvent aucun')
             ));
         } elseif ($unpaid > 0) {
             $notes[] = PreviewNote::warning(
@@ -362,7 +364,7 @@ final class PaymentCampaignsImporter implements ReportingImporter
             throw new \RuntimeException('The campaign or the member of an imported line is missing.');
         }
 
-        return $this->finance()->addRow($campaignId, new ImportedCampaignRow(
+        $line = new ImportedCampaignRow(
             $member['id'],
             $row['amount_cents'],
             $row['communication'],
@@ -373,7 +375,9 @@ final class PaymentCampaignsImporter implements ReportingImporter
             $row['merge_fields'],
             $row['source_line'],
             $context->userAccountId
-        ));
+        );
+
+        return $this->finance()->addRow($campaignId, $line);
     }
 
     /** @param array<string, mixed> $campaign */
