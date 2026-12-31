@@ -12,8 +12,9 @@ paths: /account/signature
 related: mon-compte, donnees-personnelles, locations-signatures
 ---
 
-Depuis « Mon compte », « Gérer ma signature » ouvre la page « Ma
-signature ». Vous y gardez une signature pour signer plus tard des
+Dans « Mon compte », l'onglet « Signature » ouvre cette page dès que
+vous gardez une signature ; avant cela, vous y arrivez depuis un
+document à signer. Vous y gardez une signature pour signer plus tard des
 documents sur le site sans la refaire à chaque fois. C'est facultatif.
 
 La signature appartient à votre **compte**, c'est-à-dire à l'adresse

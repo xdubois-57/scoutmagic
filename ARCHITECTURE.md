@@ -196,7 +196,7 @@ Displayed on first visit (no cookie consent choice stored yet). Offers: "Accepte
 Accessible from:
 - The consent banner ("Personnaliser" button).
 - The RGPD public page (link).
-- The "Mon compte" page (for identified users).
+- « Mon compte › Préférences » (`/account/preferences`, for identified users).
 
 Displays each cookie category with description and toggle. Strictly necessary category shown but not toggleable (always on, explained).
 
@@ -1341,7 +1341,7 @@ silently (`welcome-dialog.js` only offers push while permission is still `defaul
 **The server takes devices back, and shows them** (issue #1531, SECURITY.md §19). The three layers above depend on
 the receiving browser; an endpoint that is not one decrypts every payload. « Déconnecter partout » and a password
 reset therefore delete every `push_subscriptions` row of the account (`AccountAccessRevoker` →
-`NotificationService::unsubscribeAll()`, which had no caller). « Mon compte » lists them all
+`NotificationService::unsubscribeAll()`, which had no caller). « Mon compte › Notifications » lists them all
 (`NotificationService::devicesOf()`: id, User-Agent label, date — never the endpoint) with a « Retirer » each
 (`POST /account/push-devices/delete` → `removeDevice()`, the account's own ids only), and its switch reads as off
 when this browser's subscription is not among the account's devices — the page lists the SHA-256 of each registered
@@ -1504,7 +1504,7 @@ per member, `SECONDARY_EMAIL_ALERTS_PER_WINDOW` (4) in a rolling day, counted in
 `secondary_email_alert_suppressed` is journaled. The new address gets only its
 confirmation link. Under a temporary member override (§8.42) the gate is the admin's own session's and the admin is
 told as the acting account (SECURITY.md §32). **The two gestures that take an account back list these addresses
-rather than remove them** (`Core\Member\AccountSecondaryEmailService`): « Mon compte » under « Déconnecter partout »,
+rather than remove them** (`Core\Member\AccountSecondaryEmailService`): « Mon compte › Sécurité » under « Déconnecter partout »,
 each with its own « Retirer » (`POST /account/secondary-emails/delete`), and the reset page, unticked — an address on a
 child's record is very often the other parent's. Only an id that service lists for the account is removed, through
 `MemberEmailService::deleteEmail()`. Its members are found as `canAccess()` decides access, by construction
@@ -7021,7 +7021,7 @@ So the installed application offers one dialog — « Bienvenue dans votre appli
 
 **Not while the profile is incomplete (#1777), and that is the one rule here that is about the account rather than the page.** `offersForRequest()` takes `$profileComplete`, the same verdict §8.95's tips read (`ProfileCompletionGate::isProfileIncomplete()`, computed once in `public/index.php`). `/account/complete-profile` is already under `/account`, but the public pages the profile gate lets through are not excluded below, and the dialog's `POST /api/welcome/answer` from one of them would meet the gate's redirect — the « Plus tard » that is permanent for the account could not be recorded. Nothing is written by withholding it, and it is offered, as usual, once the profile is complete.
 
-**Excluded pages, and one of them is not §8.95's.** `/api/`, `/cookies`, `/login` and the offline page are excluded for that section's reasons unchanged. `/account` is this dialog's own: the « Clés numériques » and « Notifications push » controls it sends the reader to are *on* that page, and a modal backdrop would cover them — the same mistake the consent banner already made once on `/cookies`. `/aide`, excluded there, is not excluded here: this dialog is not advertising the help.
+**Excluded pages, and one of them is not §8.95's.** `/api/`, `/cookies`, `/login` and the offline page are excluded for that section's reasons unchanged. `/account` is this dialog's own, sub-pages included (§8.138): the « Clés numériques » and « Notifications push » controls it sends the reader to are *on* those pages, and a modal backdrop would cover them — the same mistake the consent banner already made once on `/cookies`. `/aide`, excluded there, is not excluded here: this dialog is not advertising the help.
 
 **Neither the key nor the subscription is created by this feature.** The dialog goes through `POST /account/passkey/register` (with its options, its recent-sign-in check at both ends, CSRF, WebAuthn verification and its security alert, `AccountSecurityChange::PasskeyAdded`) and `POST /api/push-subscription`, exactly as « Mon compte » does, through the two toolboxes both surfaces share: `public/assets/js/passkey-register.js` (`ScoutMagicPasskeys.register(label)`) and `public/assets/js/push-subscribe.js` (`ScoutMagicPush.enable(key)`). A key added from the dialog and one added from « Mon compte » are the same row, alerted the same way; the name field is there too, optional.
 
@@ -7801,9 +7801,9 @@ names the page itself), `POST /account/signature/delete` (behind
 `data-confirm`), and `GET /account/signature/image` (the owner's PNG,
 `private, no-store`, `nosniff`, a 404 for everyone else — SECURITY.md §6).
 **A page of its own on purpose**: `/account` is cached for offline reading
-(`Core\Offline\OfflineWhitelist`, §8.25), so its card says only whether a
-signature is kept and since when, and links to « Gérer ma signature »; the
-image never appears there. The page is answered `no-store` as well. The
+(`Core\Offline\OfflineWhitelist`, §8.25), so it says only whether a
+signature is kept — the « Signature » tab of the « Mon compte » rail
+(§8.138) — and the image never appears there. The page is answered `no-store` as well. The
 pad is `public/assets/js/signature-pad.js`, generalised from Locations'
 `rental-signature.js` (deleted in lot C2): pointer events, the
 canvas exported with `toDataURL()` into `signature_data` only when
@@ -8076,7 +8076,7 @@ A parent who has just received the site's address has five things to set up, and
 
 **These choices are personal data like any other.** The account's `user_accounts` declaration (`CoreProcessingDeclarations`) names them as « Choix d'affichage », and the « Compte d'accès » block of the account's data export carries the two welcome-dialog refusal dates, the date the card was hidden and the marked steps by their card wording.
 
-**Lines ship `hidden` when they depend on the device**, and the card itself ships hidden when no other line is left (`GettingStartedCard::hasAccountSteps()`), so a phone that can do none of them never flashes an empty card; the script shows the card exactly while a line is visible. The targets are anchors on the existing screens — `/account#account-passkeys`, `/account#account-notifications`, `/calendar#calendar-subscribe`, `/members/{id}#member-emails` — never the personal feed URL itself, which is a secret (`calendar_personal_tokens`). Several children give one button per member page, named after the child; the address flow on that page is untouched (confirmation, recent sign-in, security alerts, `canAccess()` with no role bypass).
+**Lines ship `hidden` when they depend on the device**, and the card itself ships hidden when no other line is left (`GettingStartedCard::hasAccountSteps()`), so a phone that can do none of them never flashes an empty card; the script shows the card exactly while a line is visible. The targets are anchors on the existing screens — `/account/security#account-passkeys`, `/account/notifications#account-notifications` (§8.138), `/calendar#calendar-subscribe`, `/members/{id}#member-emails` — never the personal feed URL itself, which is a secret (`calendar_personal_tokens`). Several children give one button per member page, named after the child; the address flow on that page is untouched (confirmation, recent sign-in, security alerts, `canAccess()` with no role bypass).
 
 **Two pieces of state, on the account, and only for what the site cannot know.** `user_accounts.getting_started_hidden_at` (« Ne plus afficher », the whole card, every device) and `getting_started_settled_steps` (« C'est fait » / « Pas utile » on the calendar and the family address — `GettingStartedStep`, a closed list). Both answers settle a step the same way and neither is stored: the row says « do not show this again », nothing about what the person did. **« Revoir les astuces » (§8.95) gives both back** (#1829, `GettingStartedRepository::reset()`, run by `Core\Help\Discovery\DiscoveryReset` in one transaction with the tips forgotten and their delay released): the card unhidden, the settled rows deleted, for the session's own account only. It touches nothing the site reads every time — a key, a push subscription, an address, the welcome dialog's refusals (§8.111) — so a step stays out as long as that reading keeps it out, and no dialog opens by itself because of the reset. A failure changes nothing and is said in a flash message; the reset can be repeated. Copying the feed link or opening an agenda proves no subscription, so the site never claims one; the person says so. Installing, a key and the notifications offer no mark — the site reads them every time, and a mark could only contradict it. **No cookie, no `localStorage`, no device identity**: two accounts using one browser in turn never inherit each other's choices, and one parent finds the same card on the family computer and on their phone, less what each device has already done. No journaling: display preferences, §8.95's footing.
 
@@ -8179,6 +8179,23 @@ A superadmin points an old address of this site at one of its pages: **Configura
 **And describes itself to the engine** (lot D). A `SeoPage` may carry a schema.org object (`structuredData`, its addresses as paths); `Core\Seo\StructuredData` adds `@context`, makes `url`, `logo`, `image` and `@id` absolute from `base_url`, leaves out every empty field, and escapes the JSON for the `<script type="application/ld+json">` that `base.html.twig` prints with the request's nonce. The home page is an `Organization` — the unit's name, its address, `/pwa/icon-512.png` only when the unit uploaded a logo, and `contact_email`, already on the Contact page; never a postal address, which no public page shows. An article is an `Article` — `headline`, `datePublished`, `dateModified`, and its cover as `image` when it has one. No event, no rental asset: out of the chantier's scope.
 
 **What the administrator sees** (lot E). Configuration > Maintenance's Santé page has a « Référencement » line (`HostHealth::searchEngines()`): orange without a usable `base_url` — no sitemap, no canonical, no structured data — and orange when a `robots.txt` the unit put in the document root (looked for where `installerLeftovers()` looks: `$publicDir`, then its parent) names no `Sitemap:`, with the exact line to add. The help topic `docs/help/referencement.md` says how to check the sitemap, submit it to Google Search Console and Bing Webmaster Tools, why an article is or is not offered, and what a sitemap does not guarantee.
+
+### 8.138 « Mon compte » in sub-pages (`account/_header.html.twig`, issue #2261)
+
+« Mon compte » is six sub-pages on the shared `partials/page_picker.html.twig` rail (decision D18 of `docs/chantiers/CHANTIER-connexion-renforcee.md`), every one `identified` except where said, every one acting on the session's own account:
+
+| Tab | Route | Controller | What it holds |
+|---|---|---|---|
+| Profil | `GET /account` | `AccountController::index()` | the photo, the first and last name |
+| Sécurité | `GET /account/security` | `AccountController::security()` | Mot de passe, Application d'authentification (`#account-authenticator-app`), Clés numériques (`#account-passkeys`), Déconnecter partout with the secondary addresses — decision D19's order, as far as its cards exist |
+| Notifications | `GET /account/notifications` | `AccountController::notifications()` | « Ce que vous recevez » (to `/notifications/preferences`), this browser's push switch and the devices the server sends to (`#account-notifications`) |
+| Signature | `GET /account/signature` | `Core\Signature\Controller\AccountSignatureController` | §8.125 |
+| Carnet d'adresses | `GET /account/devices` (`admin`) | `Core\Contact\Controller\DeviceCredentialController` | §8.117 |
+| Préférences | `GET /account/preferences` | `AccountController::preferences()` | « Revoir les astuces », the cookie choice |
+
+**The rail is one partial, `account/_header.html.twig`**, which every sub-page includes under the one title « Mon compte ». « Signature » is offered only to an account that keeps one (`account_has_signature`, from `PersonalSignatureService::has()` — whether, never the image) and on its own page; « Carnet d'adresses » only to `admin` and `superadmin`, where the route's floor stays the boundary. A parent without a saved signature therefore sees four tabs, five with one. Each form POST of `AccountController` comes back to the sub-page its form is on (`AccountController::*_PAGE`) — except « Déconnecter partout », which ends the session and goes to `/login`; the passkey calls answer JSON —, « Revoir les astuces » (`HelpDiscoveryController::reset()`) to Préférences, and a security alert's link (`AccountSecurityChange::reviewPath()`) to the sub-page that lists what changed, or to `/config/superadmins` for a superadmin change.
+
+**Old addresses still land.** A fragment never reaches the server, so `/account#account-passkeys`, `/account#account-authenticator-app` and `/account#account-notifications` — the « Bien démarrer » card's and the authenticator app's targets until this change, and whatever was bookmarked — are forwarded by the Profil page itself: `public/assets/js/account-anchors.js` holds a fixed fragment → address map and calls `location.replace()` with one of its own values, never with anything read from the address. `Tests\Core\Http\Controller\AccountSubPagesTest` reads that map and checks each destination carries its element. Only `/account` is on the offline list (§8.25), as before.
 
 ## 9. Installation / bootstrap
 

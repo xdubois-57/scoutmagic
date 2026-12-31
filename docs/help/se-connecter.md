@@ -48,7 +48,7 @@ elle ne dira pas si la vôtre est enregistrée.
 
 ## Le mot de passe
 
-Disponible seulement si vous en avez défini un depuis « Mon compte ».
+Disponible seulement si vous en avez défini un depuis l'onglet « Sécurité » de « Mon compte ».
 Entrez votre adresse et votre mot de passe. En cas d'oubli, « Mot de
 passe oublié ? » vous envoie un lien de réinitialisation — la réponse à
 l'écran est volontairement la même que l'adresse soit connue ou non. Ce

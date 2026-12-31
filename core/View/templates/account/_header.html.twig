@@ -1,0 +1,44 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+{#
+  The head of every « Mon compte » sub-page (issue #2261, decision D18):
+  the one title, then the shared partials/page_picker.html.twig rail, as
+  modules/finance/views/_nav.html.twig uses it (design.md §7.6).
+
+  Six pages at most, in the mock-up's order
+  (docs/chantiers/maquettes/connexion-renforcee.html):
+  - « Signature » only for an account that keeps one
+    (`account_has_signature`), and on its own page whatever the answer,
+    so the tab of the page being read is never missing;
+  - « Carnet d'adresses » only for the two roles /account/devices lets in
+    (its route's `admin` floor is the boundary, this is discovery).
+
+  So a parent, with no signature, sees four. Reads the `current_path`,
+  `current_user_email` and `current_user_role` globals.
+#}
+{% include 'partials/page_header.html.twig' with {
+    title: 'Mon compte',
+    subtitle: current_user_email|default(null),
+} only %}
+
+{% set _pages = [
+    {'url': '/account', 'label': 'Profil'},
+    {'url': '/account/security', 'label': 'Sécurité'},
+    {'url': '/account/notifications', 'label': 'Notifications'},
+] %}
+{% if account_has_signature|default(false) or current_path|default('') == '/account/signature' %}
+    {% set _pages = _pages|merge([{'url': '/account/signature', 'label': 'Signature'}]) %}
+{% endif %}
+{% if current_user_role|default('') in ['admin', 'superadmin'] %}
+    {% set _pages = _pages|merge([{'url': '/account/devices', 'label': 'Carnet d\'adresses'}]) %}
+{% endif %}
+{% set _pages = _pages|merge([{'url': '/account/preferences', 'label': 'Préférences'}]) %}
+
+{% include 'partials/page_picker.html.twig' with {
+    picker_id: 'account-page-picker',
+    pages: _pages,
+    current_path: current_path|default(''),
+    aria_label: 'Pages Mon compte',
+} only %}

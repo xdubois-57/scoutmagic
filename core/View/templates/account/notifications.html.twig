@@ -1,0 +1,106 @@
+{% extends 'base.html.twig' %}
+{% block title %}Notifications — Mon compte — {{ site_name }}{% endblock %}
+{#
+  « Mon compte › Notifications » (/account/notifications, issue #2261):
+  first what reaches the account, chosen on /notifications/preferences,
+  then the push switch of THIS browser and the devices the server sends
+  to — the latter moved from /account unchanged.
+#}
+{% block content %}
+<div class="page-medium">
+    {% include 'account/_header.html.twig' %}
+
+    <div class="card mb-3">
+        <div class="card-body">
+            <h2 class="h5 mb-3">Ce que vous recevez</h2>
+            <p class="text-body-secondary small mb-3">
+                Choisissez, type par type, les notifications que vous recevez sur le site, sur vos appareils
+                et par e-mail.
+            </p>
+            <a href="/notifications/preferences" class="btn btn-outline-secondary">
+                <i class="bi bi-sliders me-1" aria-hidden="true"></i> Préférences de notification
+            </a>
+        </div>
+    </div>
+
+    {# Push notifications section #}
+    {# The id is the target of the home page's « Activer les
+       notifications » shortcut (#1812). #}
+    <div class="card mb-3" id="account-notifications">
+        <div class="card-body">
+            <h2 class="h5 mb-3">Notifications</h2>
+            <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" role="switch" id="push-toggle" aria-checked="false"
+                       data-vapid-public-key="{{ vapid_public_key }}">
+                <label class="form-check-label" for="push-toggle">Notifications push</label>
+            </div>
+            <p class="text-body-secondary small mb-0 mt-1">
+                Recevoir une notification quand une tâche en arrière-plan est terminée.
+            </p>
+            <p class="text-body-secondary small mb-0">
+                Activer cette option demandera la permission de votre navigateur.
+            </p>
+            <output class="text-warning small mb-0 mt-2 d-none d-block" id="push-denied-notice">
+                Votre navigateur a refusé les notifications. Vous pouvez modifier ce choix dans les paramètres de votre navigateur.
+            </output>
+            <output class="text-warning small mb-0 mt-2 d-none d-block" id="push-unsupported-notice">
+                Votre navigateur ne supporte pas les notifications push.
+            </output>
+            <p class="text-danger small mb-0 mt-2 d-none" id="push-error-notice" role="alert">
+                Une erreur est survenue. Veuillez réessayer.
+            </p>
+
+            {# Issue #1531: every device the server sends this account's
+               notifications to, not only this one. The switch above
+               describes THIS browser; this list is what the server holds,
+               and the only place a device the holder does not recognise can
+               be seen and removed. data-push-device-hashes (the SHA-256 of
+               each registered endpoint, never the endpoint) lets
+               push-notifications.js tell whether THIS browser's subscription
+               is still one the server sends to, rather than one removed here
+               or by « Déconnecter partout ». #}
+            {% set devices = push_devices is defined ? push_devices : [] %}
+            <h3 class="h6 mt-3 mb-2" id="push-devices-title" data-push-device-count="{{ devices|length }}"
+                data-push-device-hashes="{{ devices|map(d => d.endpoint_sha256 ?? '')|join(' ') }}">
+                Appareils qui reçoivent vos notifications
+            </h3>
+            {% for device in devices %}
+                <div class="d-flex align-items-center justify-content-between border rounded p-2 mb-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <i class="bi bi-bell text-body-secondary" aria-hidden="true"></i>
+                        <div>
+                            <span class="small">{{ device.label ?: 'Appareil sans nom' }}</span>
+                            <span class="text-body-secondary d-block" style="font-size:0.75rem;">
+                                Enregistré le {{ device.created_at|date_fr }}
+                            </span>
+                        </div>
+                    </div>
+                    <form method="post" action="/account/push-devices/delete"
+                          data-confirm="Cet appareil ne recevra plus vos notifications. Vous pourrez les réactiver depuis cet appareil.">
+                        {{ csrf_field()|raw }}
+                        <input type="hidden" name="id" value="{{ device.id }}">
+                        <button type="submit" class="btn btn-sm btn-outline-danger"
+                                title="Retirer" aria-label="Retirer cet appareil">
+                            <i class="bi bi-trash" aria-hidden="true"></i>
+                        </button>
+                    </form>
+                </div>
+            {% else %}
+                {% include 'partials/empty_state.html.twig' with {
+                    message: 'Aucun appareil ne reçoit vos notifications.',
+                    compact: true,
+                } only %}
+            {% endfor %}
+            <p class="text-body-secondary small mb-0">
+                Vous recevez un e-mail quand un nouvel appareil est enregistré (trois par jour au plus : au-delà,
+                vérifiez cette liste). Retirez celui que vous ne reconnaissez pas.
+            </p>
+        </div>
+    </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ asset('/assets/js/push-notifications.js') }}" defer nonce="{{ csp_nonce }}"></script>
+{% endblock %}

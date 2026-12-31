@@ -28,7 +28,7 @@ final class AccountDiscoveryResetCardTest extends TestCase
 
     private function page(int $tipsSeen, bool $cardResettable): string
     {
-        return $this->twig->render('account/index.html.twig', [
+        return $this->twig->render('account/preferences.html.twig', [
             'is_authenticated' => true,
             'config_mode' => false,
             'cookie_consent_given' => true,

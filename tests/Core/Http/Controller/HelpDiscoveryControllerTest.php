@@ -237,7 +237,7 @@ final class HelpDiscoveryControllerTest extends TestCase
         );
 
         $this->assertSame(302, $response->getStatusCode());
-        $this->assertSame('/account', $response->getHeaders()['Location'] ?? null);
+        $this->assertSame('/account/preferences', $response->getHeaders()['Location'] ?? null);
         $this->assertSame([], $this->seenTopics->findSeenIds($this->accountId));
         $this->assertNull($this->seenTopics->snoozedUntil($this->accountId));
     }
@@ -302,7 +302,7 @@ final class HelpDiscoveryControllerTest extends TestCase
 
         $response = $this->postReset($controller);
 
-        $this->assertSame('/account', $response->getHeaders()['Location'] ?? null);
+        $this->assertSame('/account/preferences', $response->getHeaders()['Location'] ?? null);
         $this->assertSame('error', FlashMessage::get()['type'] ?? null);
         $this->assertSame(['publipostage'], $this->seenTopics->findSeenIds($this->accountId));
         $this->assertTrue($gettingStarted->isHidden($this->accountId));

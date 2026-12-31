@@ -27,7 +27,7 @@ final class AccountSignOutEverywhereCardTest extends TestCase
 
     private function card(bool $hasPassword): string
     {
-        $html = $this->twig->render('account/index.html.twig', [
+        $html = $this->twig->render('account/security.html.twig', [
             'is_authenticated' => true,
             'config_mode' => false,
             'cookie_consent_given' => true,

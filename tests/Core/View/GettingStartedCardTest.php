@@ -114,8 +114,8 @@ final class GettingStartedCardTest extends TestCase
     {
         $xpath = $this->render($this->card());
 
-        $this->assertSame(1, $xpath->query('//*[@data-getting-started-step="passkey"]//a[@href="/account#account-passkeys"]')?->length);
-        $this->assertSame(1, $xpath->query('//*[@data-getting-started-step="push"]//a[@href="/account#account-notifications"]')?->length);
+        $this->assertSame(1, $xpath->query('//*[@data-getting-started-step="passkey"]//a[@href="/account/security#account-passkeys"]')?->length);
+        $this->assertSame(1, $xpath->query('//*[@data-getting-started-step="push"]//a[@href="/account/notifications#account-notifications"]')?->length);
         $this->assertSame(1, $xpath->query('//*[@data-getting-started-step="calendar"]//a[@href="/calendar#calendar-subscribe"]')?->length);
         $this->assertSame(1, $xpath->query('//*[@data-getting-started-step="family_email"]//a[@href="/members/11#member-emails"]')?->length);
         $this->assertSame(1, $xpath->query('//*[@data-getting-started-step="install"]//a[@href="/aide/installer-application"]')?->length);
@@ -128,11 +128,12 @@ final class GettingStartedCardTest extends TestCase
     public function testEveryAnchorTheCardNamesExistsOnItsPage(): void
     {
         $templates = dirname(__DIR__, 3) . '/core/View/templates/';
-        $account = (string) file_get_contents($templates . 'account/index.html.twig');
+        $security = (string) file_get_contents($templates . 'account/security.html.twig');
+        $notifications = (string) file_get_contents($templates . 'account/notifications.html.twig');
         $member = (string) file_get_contents($templates . 'members/show.html.twig');
 
-        $this->assertStringContainsString('id="account-passkeys"', $account);
-        $this->assertStringContainsString('id="account-notifications"', $account);
+        $this->assertStringContainsString('id="account-passkeys"', $security);
+        $this->assertStringContainsString('id="account-notifications"', $notifications);
         $this->assertStringContainsString('id="member-emails"', $member);
     }
 

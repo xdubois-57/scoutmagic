@@ -24,8 +24,8 @@ function renderCard({ passkey = true, push = true, accountLine = false } = {}) {
         '      <button type="button" data-getting-started-install hidden>Installer</button>' +
         '      <a href="/aide/installer-application" data-getting-started-install-help hidden>Voir comment faire</a>' +
         '    </li>' +
-        (passkey ? '<li data-getting-started-step="passkey" hidden><a href="/account#account-passkeys">Configurer</a></li>' : '') +
-        (push ? '<li data-getting-started-step="push" data-vapid-public-key="dGVzdA" hidden><a href="/account#account-notifications">Activer</a></li>' : '') +
+        (passkey ? '<li data-getting-started-step="passkey" hidden><a href="/account/security#account-passkeys">Configurer</a></li>' : '') +
+        (push ? '<li data-getting-started-step="push" data-vapid-public-key="dGVzdA" hidden><a href="/account/notifications#account-notifications">Activer</a></li>' : '') +
         (accountLine ? '<li data-getting-started-step="calendar"><a href="/calendar#calendar-subscribe">Voir comment faire</a></li>' : '') +
         '  </ul>' +
         '</section>';

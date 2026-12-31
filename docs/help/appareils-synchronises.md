@@ -1,7 +1,7 @@
 ---
 id: appareils-synchronises
 title: Synchroniser mes contacts
-summary: Depuis Mon compte, créez un accès : les fiches des animateurs et du Staff d'U (téléphones, e-mails, photos) arrivent dans les contacts de votre téléphone. Aucun animé, aucun numéro de parent.
+summary: Depuis l'onglet « Carnet d'adresses » de Mon compte, créez un accès : les fiches des animateurs et du Staff d'U (téléphones, e-mails, photos) arrivent dans les contacts de votre téléphone. Aucun animé, aucun numéro de parent.
 category: Mon compte
 role_min: admin
 question: Comment retrouver les contacts du staff dans mon téléphone ?
@@ -11,7 +11,7 @@ paths: /account/devices
 related: mon-compte, synchronisation-contacts, carnet-adresses-synchronise
 ---
 
-Depuis Mon compte, « Synchroniser mes contacts » ouvre la liste des accès
+Dans Mon compte, l'onglet « Carnet d'adresses » ouvre la liste des accès
 autorisés à recopier le carnet d'adresses des animateurs et du Staff
 d'U — celui que tout membre identifié voit déjà sur le trombinoscope.
 
