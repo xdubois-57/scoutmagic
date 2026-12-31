@@ -908,8 +908,10 @@ body.cookie-banner-visible {
 }
 
 /* A heading row that groups the rows under it (« Ordre des relais »,
-   core/View/templates/config/outbound_mail/routing.html.twig), and a totals
-   row that sums them (modules/news/views/responses.html.twig). Bootstrap's
+   core/View/templates/config/outbound_mail/routing.html.twig; the older
+   attempt above the update history, config/maintenance/mise_a_jour.html.twig),
+   and a totals row that sums them (modules/news/views/responses.html.twig).
+   Bootstrap's
    `.table-light` fixes a near-white background and black text whatever the
    theme, so in the dark one the headings glared (issue #2163). This row takes
    the theme's own tertiary background and body text: slightly apart from the

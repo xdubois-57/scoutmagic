@@ -900,6 +900,10 @@ class MaintenanceControllerTest extends TestCase
         // Still shown, and still announced as older — that part is the fix.
         $this->assertStringContainsString('9.9.9 → 9.9.10', $body);
         $this->assertStringContainsString('Dernière tentative réelle', $body);
+        // Its row follows the theme: `table-light` stayed near-white in the
+        // dark one (#2243).
+        $this->assertStringContainsString('<tr class="table-group-heading">', $body);
+        $this->assertStringNotContainsString('<tr class="table-light">', $body);
         // But not dressed as a failure.
         $this->assertStringNotContainsString(
             'table-warning',
