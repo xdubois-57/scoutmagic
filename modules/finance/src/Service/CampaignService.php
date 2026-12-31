@@ -50,6 +50,8 @@ use Modules\Finance\Repository\CampaignRowRepository;
 class CampaignService
 {
     public const SOURCE_MODULE = 'finance';
+    /** The width of `finance_campaigns.label`. */
+    public const MAX_LABEL_LENGTH = 150;
 
     /** The gestures a closed campaign refuses — the `action` its journal line names. */
     public const ACTION_REMINDER = 'reminder';
@@ -118,7 +120,7 @@ class CampaignService
         if ($label === '') {
             throw new FinanceException('Donnez un nom à la campagne.');
         }
-        if (mb_strlen($label) > 150) {
+        if (mb_strlen($label) > self::MAX_LABEL_LENGTH) {
             throw new FinanceException('Le nom de la campagne est trop long (150 caractères au maximum).');
         }
 

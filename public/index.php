@@ -10368,6 +10368,7 @@ $financeImposedCommunicationForOthers = null;
 $financeStatementStatusForOthers = null;
 $financeAccountForOthers = null;
 $financeMovementNoteImportForOthers = null;
+$financeCampaignImportForOthers = null;
 
 // One-time stamp of the campaign workbooks stored before they had an owner
 // (issue #1111) — OUTSIDE the finance block on purpose: see
@@ -10890,6 +10891,20 @@ if ($isEnabled('finance')) {
     $financeMovementNoteImportForOthers = new \Modules\Finance\Service\MovementNoteImportService(
         $financeAccountRepo,
         $financeTransactionRepo,
+        $financeCategoryRepo,
+        $encryptionService,
+        $journalService
+    );
+    $financeCampaignImportForOthers = new \Modules\Finance\Service\CampaignImportWriter(
+        $pdo,
+        new \Modules\Finance\Repository\CampaignRepository($pdo),
+        new \Modules\Finance\Repository\CampaignRowRepository($pdo, $encryptionService),
+        new \Modules\Finance\Repository\MemberLookupRepository($pdo),
+        $financeExpectedReceivableRepo,
+        $financeImposedCommunicationForOthers,
+        $financeAllocationService,
+        $financeJournal,
+        $financeAccountRepo,
         $financeCategoryRepo,
         $encryptionService,
         $journalService
