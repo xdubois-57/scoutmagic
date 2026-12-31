@@ -22,6 +22,7 @@ use Core\ScoutYear\ScoutYearResolver;
 use Core\ScoutYear\ScoutYearSession;
 use Core\Security\AuthService;
 use Core\Security\AuthSession;
+use Core\Security\SessionManager;
 use Core\Security\CsrfGuard;
 use Core\Security\HumanCheck\HumanCheckService;
 use Core\Security\LastLoginMethodCookie;
@@ -433,6 +434,16 @@ class AuthController extends AbstractController
             // Read, not spent: the tab polling for this link is in the
             // same session and is the one that consumes it.
             'continue_to' => $isRequestingSession ? LoginReturn::target() : '/',
+            // The global was read before the sign-in this request may have
+            // made: login() sent a new 30-day cookie and dropped the
+            // installed application's extension (issue #2261).
+            'push_recipient_expires_at' => AuthSession::isAuthenticated()
+                ? SessionManager::cookieExpiresAt(
+                    AuthSession::cookieIssuedAt(),
+                    time(),
+                    AuthSession::cookieExtendedAt()
+                ) * 1000
+                : 0,
         ]);
     }
 

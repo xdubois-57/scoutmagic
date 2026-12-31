@@ -170,8 +170,46 @@ class SessionManager
         // cookie expires would silently sign the user out.
         ini_set('session.gc_maxlifetime', (string) self::INSTALLED_APP_IDLE_LIFETIME_SECONDS);
 
+        // Reopened in the same request (the id is kept after the early
+        // close): PHP would send the cookie again with the 30-day lifetime,
+        // replacing the installed application's extension or renewing a
+        // cookie it never renews otherwise (issue #2261). What this request
+        // had already sent stays the last word.
+        $id = session_id();
+        $reopened = $id !== false && $id !== '';
+        $kept = self::sentCookieHeaders();
         session_start();
+        if ($reopened) {
+            self::restoreCookieHeaders($kept);
+        }
         self::reopenIfPurged();
+    }
+
+    /**
+     * The Set-Cookie headers this request has queued so far.
+     *
+     * @return list<string>
+     */
+    private static function sentCookieHeaders(): array
+    {
+        return array_values(preg_grep('/^Set-Cookie:/i', headers_list()) ?: []);
+    }
+
+    /**
+     * Put back exactly the Set-Cookie headers queued before a session_start()
+     * that should not have sent one.
+     *
+     * @param list<string> $kept
+     */
+    private static function restoreCookieHeaders(array $kept): void
+    {
+        if (headers_sent()) {
+            return;
+        }
+        header_remove('Set-Cookie');
+        foreach ($kept as $header) {
+            header($header, false);
+        }
     }
 
     /**
@@ -217,15 +255,9 @@ class SessionManager
             return;
         }
 
-        $cookies = static fn(): array => array_values(preg_grep('/^Set-Cookie:/i', headers_list()) ?: []);
-        $kept = $cookies();
+        $kept = self::sentCookieHeaders();
         $started = session_start();
-        if (!headers_sent()) {
-            header_remove('Set-Cookie');
-            foreach ($kept as $header) {
-                header($header, false);
-            }
-        }
+        self::restoreCookieHeaders($kept);
         if ($started && $data !== '') {
             session_decode($data);
         }

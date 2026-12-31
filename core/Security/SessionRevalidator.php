@@ -164,7 +164,14 @@ class SessionRevalidator
         // Last, once the session has proved it is still valid: the extension
         // lengthens a live session, never one being judged.
         if ($installedApp) {
+            $wasOpen = SessionManager::isActive();
             AuthSession::extendCookie($now);
+            // The extension reopened the session closed early: close it again,
+            // so this request does not hold its lock to the end. A later write
+            // reopens it without sending the cookie again.
+            if (!$wasOpen && SessionManager::isActive()) {
+                session_write_close();
+            }
         }
 
         return true;
