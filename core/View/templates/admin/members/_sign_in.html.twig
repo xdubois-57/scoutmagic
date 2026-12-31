@@ -1,0 +1,88 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+{#
+  The « Connexion » card of a member's page (issue #2261, decision D16),
+  right after « Données Desk »: one row per address that opens an account,
+  and the two ways the unit staff unlocks a member — remove the app of a
+  lost phone, reset the password. Each is behind a confirmation dialog
+  (confirm.js, the form's `data-confirm`) and refused on one's own account
+  and, except as D16 allows, on a super-admin's; the row then says why.
+  Requires `sign_in_accounts` (Core\Security\MemberSignInService::accountsOf())
+  and `member` in scope.
+#}
+{% set member_name = member.firstName|normalize_name ~ ' ' ~ member.lastName|normalize_name %}
+<section class="card mb-3" id="member-sign-in">
+    <div class="card-header d-flex align-items-center gap-2">
+        <i class="bi bi-shield-lock" aria-hidden="true"></i>
+        <h2 class="h6 mb-0">Connexion</h2>
+    </div>
+    <div class="card-body">
+        {% if sign_in_accounts is empty %}
+            <p class="small text-body-secondary mb-0">Aucune adresse de ce membre n'ouvre encore de compte sur le site.</p>
+        {% else %}
+            <p class="small text-body-secondary">Une ligne par adresse qui ouvre un compte sur le site.</p>
+            {% for row in sign_in_accounts %}
+                <div class="border rounded p-2{{ loop.last ? '' : ' mb-2' }}" data-sign-in-account="{{ row.account_id }}">
+                    <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap mb-2">
+                        <div class="fw-semibold small text-break">{{ row.email }}</div>
+                        {% if row.strong_auth == 'on' or row.strong_auth == 'incomplete' %}
+                            {% set cause = {
+                                'role': 'exigée pour son rôle',
+                                'choice': 'activée par la personne',
+                                'both': 'exigée pour son rôle et activée par la personne',
+                            }[row.strong_auth_cause] %}
+                            <span class="badge {{ row.strong_auth == 'on' ? 'text-bg-success' : 'text-bg-warning' }}">
+                                <i class="bi bi-shield-check me-1" aria-hidden="true"></i>Connexion renforcée · {{ cause }}{{ row.strong_auth == 'incomplete' ? ' · à configurer' : '' }}
+                            </span>
+                        {% else %}
+                            <span class="badge text-bg-secondary">Connexion normale</span>
+                        {% endif %}
+                    </div>
+                    <dl class="row small mb-2">
+                        <dt class="col-sm-4">Mot de passe</dt>
+                        <dd class="col-sm-8 mb-1">{{ row.has_password ? 'Défini' : 'Aucun (lien de connexion)' }}</dd>
+                        <dt class="col-sm-4">Application</dt>
+                        <dd class="col-sm-8 mb-1">{{ row.app_added_at ? 'Ajoutée le ' ~ row.app_added_at|date_fr : 'Aucune' }}</dd>
+                        <dt class="col-sm-4">Clés numériques</dt>
+                        <dd class="col-sm-8 mb-0">{{ row.passkeys == 0 ? 'Aucune' : row.passkeys }}</dd>
+                    </dl>
+                    {% if row.refusal %}
+                        <p class="small text-body-secondary d-flex align-items-start gap-2 mb-0">
+                            <i class="bi bi-lock" aria-hidden="true"></i><span>{{ row.refusal }}</span>
+                        </p>
+                    {% else %}
+                        <div class="d-flex gap-2 flex-wrap">
+                            <form method="post" class="d-inline"
+                                  action="/admin/members/{{ member.memberYearId }}/connexion/{{ row.account_id }}/reinitialiser-mot-de-passe"
+                                  data-confirm-title="Réinitialiser le mot de passe de {{ member_name }} ?"
+                                  data-confirm="{{ row.has_password ? 'Son mot de passe actuel cesse de fonctionner, ses sessions sont fermées' : 'Ses sessions sont fermées' }} et ses clés numériques et appareils synchronisés sont retirés. Un lien lui est envoyé pour en choisir un nouveau ; le code de son application lui sera ensuite demandé, s'il est toujours configuré."
+                                  data-confirm-label="Envoyer le lien">
+                                {{ csrf_field()|raw }}
+                                <button type="submit" class="btn btn-sm btn-outline-secondary">Réinitialiser le mot de passe</button>
+                            </form>
+                            {% if row.app_added_at %}
+                                {% if row.strong_auth_cause == 'role' or row.strong_auth_cause == 'both' %}
+                                    {% set effect = "Son rôle exige la connexion renforcée : à sa prochaine connexion avec son mot de passe, la personne sera guidée pour ajouter l'application sur son nouveau téléphone." %}
+                                {% elseif row.strong_auth_cause == 'choice' %}
+                                    {% set effect = "La connexion renforcée qu'elle avait choisie est désactivée : le lien de connexion par e-mail fonctionne de nouveau." %}
+                                {% else %}
+                                    {% set effect = "Aucun code ne lui sera plus demandé après son mot de passe." %}
+                                {% endif %}
+                                <form method="post" class="d-inline"
+                                      action="/admin/members/{{ member.memberYearId }}/connexion/{{ row.account_id }}/retirer-application"
+                                      data-confirm-title="Retirer l'application de {{ member_name }} ?"
+                                      data-confirm="Ses sessions ouvertes sont fermées, et ses clés numériques et appareils synchronisés sont retirés. {{ effect }} Faites-le seulement après avoir vérifié que c'est bien la personne qui le demande (de vive voix, par exemple). Elle recevra un e-mail qui dit que vous l'avez fait."
+                                      data-confirm-label="Retirer l'application">
+                                    {{ csrf_field()|raw }}
+                                    <button type="submit" class="btn btn-sm btn-outline-danger">Retirer l'application d'authentification</button>
+                                </form>
+                            {% endif %}
+                        </div>
+                    {% endif %}
+                </div>
+            {% endfor %}
+        {% endif %}
+    </div>
+</section>

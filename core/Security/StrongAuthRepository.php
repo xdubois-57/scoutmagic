@@ -46,6 +46,34 @@ class StrongAuthRepository
         ];
     }
 
+    /**
+     * The same facts for every active account at once — the unit staff's
+     * counter on Membres › Sécurité de la connexion (decision D7). One query,
+     * whatever the number of accounts; a deactivated account cannot sign in
+     * and is left out.
+     *
+     * @return array<int, array{chosen: bool, has_password: bool, has_app: bool}> by account id
+     */
+    public function factsOfActiveAccounts(): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT a.id, a.strong_auth_chosen_at, a.password_hash,
+                    EXISTS (SELECT 1 FROM account_totp_secrets t WHERE t.user_account_id = a.id) AS has_app
+             FROM user_accounts a WHERE a.is_active = 1 ORDER BY a.id'
+        );
+        $stmt->execute();
+        $facts = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $facts[(int) $row['id']] = [
+                'chosen' => ($row['strong_auth_chosen_at'] ?? null) !== null,
+                'has_password' => ($row['password_hash'] ?? null) !== null,
+                'has_app' => (bool) $row['has_app'],
+            ];
+        }
+
+        return $facts;
+    }
+
     /** Record the holder's choice; false when it was already recorded. */
     public function choose(int $userAccountId, \DateTimeImmutable $at): bool
     {

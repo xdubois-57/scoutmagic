@@ -47,6 +47,12 @@ enum AccountSecurityChange: string
     // The connexion renforcée turned on or off by the holder (issue #2261, D6).
     case StrongAuthEnabled = 'strong_auth_enabled';
     case StrongAuthDisabled = 'strong_auth_disabled';
+    // The unit staff unticked the holder's role on Membres › Sécurité de la
+    // connexion (decision D9): the link works again, nothing else changed.
+    case StrongAuthNoLongerRequired = 'strong_auth_no_longer_required';
+    // The unit staff reset the holder's password from the member's page
+    // (decision D16): the old one no longer opens the account.
+    case PasswordResetByStaff = 'password_reset_by_staff';
 
     /**
      * The sentence the holder reads, in the e-mail and in the
@@ -90,6 +96,13 @@ enum AccountSecurityChange: string
                 . 'connexion par e-mail n\'y fonctionne plus',
             self::StrongAuthDisabled => 'La connexion renforcée a été désactivée sur votre compte : le lien de '
                 . 'connexion par e-mail fonctionne de nouveau',
+            self::StrongAuthNoLongerRequired => 'L\'unité n\'exige plus la connexion renforcée pour votre rôle : '
+                . 'le lien de connexion par e-mail fonctionne de nouveau sur votre compte',
+            // Never « a link was sent »: the reset link may hit its hourly cap
+            // after this alert is decided, and the alert would then promise it.
+            self::PasswordResetByStaff => 'Le mot de passe de votre compte a été réinitialisé par le staff '
+                . 'd\'unité : l\'ancien ne fonctionne plus. Choisissez-en un nouveau avec le lien de '
+                . 'réinitialisation reçu par e-mail ou, sans lien, avec « Mot de passe oublié »',
         };
     }
 
@@ -126,6 +139,8 @@ enum AccountSecurityChange: string
                 . 'de votre compte',
             self::StrongAuthEnabled => 'Connexion renforcée activée sur votre compte',
             self::StrongAuthDisabled => 'Connexion renforcée désactivée sur votre compte',
+            self::StrongAuthNoLongerRequired => 'La connexion renforcée n\'est plus exigée pour votre rôle',
+            self::PasswordResetByStaff => 'Un responsable a réinitialisé le mot de passe de votre compte',
         };
     }
 
@@ -146,8 +161,10 @@ enum AccountSecurityChange: string
             // Who acted (decision D16): the holder must be able to tell the
             // staff member they asked from somebody they did not.
             self::AuthenticatorAppRemovedByStaff => 'Retirée par',
+            self::PasswordResetByStaff => 'Réinitialisé par',
             self::PasswordSet, self::PasswordChanged, self::AuthenticatorAppAdded, self::AuthenticatorAppReplaced,
-            self::AuthenticatorAppRemoved, self::StrongAuthEnabled, self::StrongAuthDisabled => null,
+            self::AuthenticatorAppRemoved, self::StrongAuthEnabled, self::StrongAuthDisabled,
+            self::StrongAuthNoLongerRequired => null,
         };
     }
 
@@ -187,7 +204,8 @@ enum AccountSecurityChange: string
             self::SecondaryEmailAdded, self::SecondaryEmailConfirmed,
             self::SecondaryEmailReactivated, self::AuthenticatorAppAdded, self::AuthenticatorAppReplaced,
             self::AuthenticatorAppRemoved, self::AuthenticatorAppRemovedByStaff, self::StrongAuthEnabled,
-            self::StrongAuthDisabled => '/account/security',
+            self::StrongAuthDisabled, self::StrongAuthNoLongerRequired,
+            self::PasswordResetByStaff => '/account/security',
         };
     }
 
@@ -278,6 +296,11 @@ enum AccountSecurityChange: string
             // Journaled by AuthenticatorAppService::removeByStaff(), with the
             // actor as the author of the line.
             self::AuthenticatorAppRemovedByStaff => null,
+            // One `strong_auth_requirement_changed` line for the whole change,
+            // by StrongAuthRequirementService, rather than one per account.
+            self::StrongAuthNoLongerRequired => null,
+            // Journaled by MemberSignInService::resetPassword(), with the actor.
+            self::PasswordResetByStaff => null,
         };
     }
 }
