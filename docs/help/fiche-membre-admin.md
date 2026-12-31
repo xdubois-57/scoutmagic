@@ -8,7 +8,7 @@ question: Où voir tout ce que le site sait d'une personne ?
 question: Comment savoir dans quelles sections quelqu'un est passé ?
 question: Pourquoi un membre ne reçoit-il plus nos e-mails ?
 paths: /admin/members/*
-related: membres-admin, import-desk
+related: membres-admin, import-desk, connexion-renforcee-unite
 ---
 
 La fiche a sa propre adresse, à transmettre à un autre chef d'unité.

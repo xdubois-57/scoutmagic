@@ -67,8 +67,9 @@ class AccountSecurityAlertService
      * The connexion renforcée's switch (issue #2261): turned on and off by
      * a plain POST each, as often as a recent sign-in lasts, so its alerts
      * have a budget too — four in 24 hours per account, both directions
-     * together. Past it the change is still journaled, only the e-mail and
-     * the notification are withheld (`strong_auth_alert_suppressed`). Same
+     * together, with the unit staff's two repeatable actions on it (issue
+     * #2261, D9 and D16). Past it the change is still journaled, only the
+     * e-mail and the notification are withheld (`strong_auth_alert_suppressed`). Same
      * slot store as the devices', under its own kind; without one, sent.
      */
     public const STRONG_AUTH_ALERTS_PER_WINDOW = 4;
@@ -136,8 +137,13 @@ class AccountSecurityAlertService
             }
         }
 
+        // Two staff actions count with the switch: ticking and unticking a
+        // role (D9), and « Réinitialiser le mot de passe » (D16), whose
+        // second press has nothing left to take but would still e-mail.
         $isSwitch = $change === AccountSecurityChange::StrongAuthEnabled
-            || $change === AccountSecurityChange::StrongAuthDisabled;
+            || $change === AccountSecurityChange::StrongAuthDisabled
+            || $change === AccountSecurityChange::StrongAuthNoLongerRequired
+            || $change === AccountSecurityChange::PasswordResetByStaff;
         if ($isSwitch && !$this->claimStrongAuthSwitchSlot($userAccountId)) {
             return false;
         }

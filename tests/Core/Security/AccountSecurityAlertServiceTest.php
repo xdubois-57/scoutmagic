@@ -94,6 +94,8 @@ final class AccountSecurityAlertServiceTest extends TestCase
             'passkey removed' => [AccountSecurityChange::PasskeyRemoved, 7, 'iPhone de Camille', 'passkey_deleted'],
             // Journaled by DeviceCredentialService itself, never twice.
             'device credential' => [AccountSecurityChange::DeviceCredentialCreated, 3, 'Thunderbird', null],
+            // Issue #2261, D16: the e-mail names who acted; the staff action journals itself.
+            'password reset by the staff' => [AccountSecurityChange::PasswordResetByStaff, null, 'Akela Synthétique', null],
         ];
     }
 
@@ -121,6 +123,23 @@ final class AccountSecurityAlertServiceTest extends TestCase
         $this->assertSame(3, count(array_keys($actions, 'strong_auth_enabled', true)));
         $this->assertSame(3, count(array_keys($actions, 'strong_auth_disabled', true)));
         $this->assertSame(2, count(array_keys($actions, 'strong_auth_alert_suppressed', true)));
+    }
+
+    /** D9: a role the staff ticks and unticks over and over floods nobody either. */
+    public function testTheLiftedRequirementCountsInTheSwitchBudget(): void
+    {
+        $service = $this->service();
+        $service->setPushDeviceAlertSlots(new \Core\Security\SecurityAlertSlotRepository($this->pdo));
+        for ($i = 0; $i < AccountSecurityAlertService::STRONG_AUTH_ALERTS_PER_WINDOW; $i++) {
+            $this->assertTrue($service->report($this->accountId, AccountSecurityChange::StrongAuthNoLongerRequired));
+        }
+
+        $this->assertFalse($service->report($this->accountId, AccountSecurityChange::StrongAuthNoLongerRequired));
+        $this->assertFalse($service->report($this->accountId, AccountSecurityChange::StrongAuthDisabled));
+        $this->assertFalse(
+            $service->report($this->accountId, AccountSecurityChange::PasswordResetByStaff, null, 'Akela'),
+            'D16: « Réinitialiser » pressed again and again floods nobody'
+        );
     }
 
     /** The other changes are not counted against it. */

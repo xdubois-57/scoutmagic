@@ -124,6 +124,12 @@
                 </div>
             </section>
 
+            {# How each account this member's addresses open is entered
+               (issue #2261, D16), right after the addresses it lists. #}
+            {% if sign_in_accounts is defined and sign_in_accounts is not null %}
+                {% include 'admin/members/_sign_in.html.twig' %}
+            {% endif %}
+
             {# The three site actions are three cards now: the old
                « Données du site » heading stopped meaning anything once
                the page grew — everything below is site data. #}

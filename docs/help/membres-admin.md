@@ -8,7 +8,7 @@ question: Comment retrouver la fiche d'une personne dans le site ?
 question: Comment exporter une liste de membres en Excel ?
 question: Comment retrouver quelqu'un qui a quitté l'unité ?
 paths: /admin/members
-related: fiche-membre-admin, import-desk, membres-par-section
+related: fiche-membre-admin, import-desk, membres-par-section, connexion-renforcee-unite
 ---
 
 La page « Membres » retrouve n'importe quel membre de l'année. La

@@ -192,7 +192,19 @@ class AuthenticatorAppService
         if (!$this->apps->delete($userAccountId)) {
             return false;
         }
+        $this->announceRemovalByStaff($userAccountId, $actorAccountId, $actorName);
 
+        return true;
+    }
+
+    /**
+     * The journal line and the security e-mail of a removal by the staff,
+     * apart from the deletion itself: Core\Security\MemberSignInService
+     * deletes inside the transaction that also closes the sessions, and
+     * announces only once it committed.
+     */
+    public function announceRemovalByStaff(int $userAccountId, int $actorAccountId, ?string $actorName): void
+    {
         try {
             $this->journal?->log(
                 'core',
@@ -211,8 +223,6 @@ class AuthenticatorAppService
             null,
             $actorName
         );
-
-        return true;
     }
 
     /**

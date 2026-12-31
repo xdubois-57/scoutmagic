@@ -1,0 +1,79 @@
+{% extends 'base.html.twig' %}
+{% block title %}Sécurité de la connexion — Membres — {{ param('site_name') }}{% endblock %}
+{#
+  Membres › Sécurité de la connexion (issue #2261, decision D7): the roles
+  the unit requires the connexion renforcée of. Nothing is ticked by default.
+
+  The counter is the effect, before saving: the server renders it for the
+  roles saved, and strong-auth-requirement.js adds up the rows of the boxes
+  ticked as they change — each account holds one role, so the rows add up.
+  `tally` comes from Core\Security\StrongAuthRequirementService::tally().
+#}
+{% block content %}
+    {% include 'partials/page_header.html.twig' with {
+        title: 'Membres',
+    } only %}
+    {% include 'admin/members/_nav.html.twig' %}
+
+    {% set sum = {accounts: 0, enforced: 0, without_password: 0, lifted: 0} %}
+    {% for value in required %}
+        {% set sum = {
+            accounts: sum.accounts + tally[value].accounts,
+            enforced: sum.enforced + tally[value].enforced,
+            without_password: sum.without_password + tally[value].without_password,
+            lifted: 0,
+        } %}
+    {% endfor %}
+
+    <div class="card">
+        <div class="card-body">
+            <h2 class="h5 mb-1">Connexion renforcée exigée</h2>
+            <p class="small text-body-secondary mb-3">
+                Pour les rôles cochés : plus de lien de connexion par e-mail, mais mot de passe + code d'une
+                application, ou clé numérique. Chacun peut aussi l'activer pour lui-même dans Mon compte.
+            </p>
+            <form method="post" action="/admin/members/securite" data-strong-auth-requirement
+                  data-confirm-title="Enregistrer les rôles cochés ?"
+                  data-confirm="Pour les rôles cochés, la connexion renforcée devient obligatoire à la prochaine connexion. Les comptes qui repassent en connexion normale reçoivent un e-mail de sécurité."
+                  data-confirm-label="Enregistrer">
+                {{ csrf_field()|raw }}
+                <fieldset class="d-flex flex-column gap-2 mb-3">
+                    <legend class="visually-hidden">Rôles pour lesquels la connexion renforcée est exigée</legend>
+                    {% for value, label in roles %}
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" name="roles[]" value="{{ value }}"
+                                   id="strong-auth-role-{{ value }}"
+                                   data-accounts="{{ tally[value].accounts }}"
+                                   data-enforced="{{ tally[value].enforced }}"
+                                   data-without-password="{{ tally[value].without_password }}"
+                                   data-lifted="{{ tally[value].lifted }}"
+                                   data-saved="{{ value in required ? '1' : '0' }}"
+                                   {{ value in required ? 'checked' : '' }}>
+                            <label class="form-check-label" for="strong-auth-role-{{ value }}">{{ label|capitalize }}</label>
+                        </div>
+                    {% endfor %}
+                </fieldset>
+                <div class="small mb-3" aria-live="polite" data-strong-auth-counter>
+                    <p class="mb-1">
+                        <strong data-count="accounts">{{ sum.accounts }}</strong> comptes concernés ·
+                        <strong data-count="enforced">{{ sum.enforced }}</strong> sont déjà en connexion renforcée ·
+                        les <strong data-count="to_guide">{{ sum.accounts - sum.enforced }}</strong> autres seront
+                        guidés à leur prochaine connexion (dont
+                        <strong data-count="without_password">{{ sum.without_password }}</strong> sans mot de passe).
+                    </p>
+                    <p class="mb-0 text-warning-emphasis" data-lifted-line hidden>
+                        <i class="bi bi-unlock me-1" aria-hidden="true"></i>
+                        <strong data-count="lifted">0</strong> comptes repasseront en connexion normale : le lien de
+                        connexion par e-mail leur revient, leur mot de passe et leur application restent configurés,
+                        et chacun reçoit un e-mail. Ceux qui l'avaient activée eux-mêmes la gardent.
+                    </p>
+                </div>
+                <button type="submit" class="btn btn-primary btn-sm">Enregistrer</button>
+            </form>
+        </div>
+    </div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ asset('/assets/js/strong-auth-requirement.js') }}" defer nonce="{{ csp_nonce }}"></script>
+{% endblock %}

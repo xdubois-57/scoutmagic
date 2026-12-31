@@ -1,0 +1,19 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+{#
+  The sub-pages of Membres (issue #2261, decision D7): « Rechercher », the
+  page as it always was, and « Sécurité de la connexion » — through
+  partials/page_picker.html.twig, never a copy of its markup. No menu entry:
+  the unit staff reaches it from Membres. Requires `current_path` in scope.
+#}
+{% include 'partials/page_picker.html.twig' with {
+    picker_id: 'members-page-picker',
+    pages: [
+        {'url': '/admin/members', 'label': 'Rechercher'},
+        {'url': '/admin/members/securite', 'label': 'Sécurité de la connexion'},
+    ],
+    current_path: current_path,
+    aria_label: 'Pages Membres',
+} only %}

@@ -61,7 +61,10 @@ class MemberSearchController extends AbstractController
         // existed keeps working: without it the offset card simply is not
         // offered, which is the safe answer — the write would refuse it
         // anyway, and a control that cannot succeed is worse than none.
-        private ?SectionStaffAuthorizationService $sectionStaffAuthorizationService = null
+        private ?SectionStaffAuthorizationService $sectionStaffAuthorizationService = null,
+        // The « Connexion » card (issue #2261, decision D16); without it the
+        // card is not shown.
+        private ?\Core\Security\MemberSignInService $memberSignIn = null
     ) {
     }
 
@@ -200,6 +203,13 @@ class MemberSearchController extends AbstractController
                     // staff member-year, an inactive row, or an animé of a
                     // section this account does not staff.
                     'can_edit_scout_year_offset' => $this->canEditScoutYearOffset($profile->memberYearId),
+                    // How each account this member's addresses open is
+                    // entered, and the staff's two actions (issue #2261).
+                    'sign_in_accounts' => $this->memberSignIn?->accountsOf(
+                        $profile->memberId,
+                        (int) AuthSession::getUserAccountId(),
+                        $role === Role::SUPERADMIN
+                    ),
                 ]
             )
         );
