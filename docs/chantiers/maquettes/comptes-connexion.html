@@ -419,7 +419,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
     <h1 class="h4 mb-3">Mon compte</h1>
     <nav aria-label="Pages Mon compte" class="border-bottom"><ul class="nav nav-underline flex-nowrap overflow-auto small">
       <li class="nav-item"><a class="nav-link text-nowrap" href="#" tabindex="-1">Profil</a></li>
-      <li class="nav-item"><a class="nav-link text-nowrap" href="#" tabindex="-1" data-go="screen:mysec">Sécurité</a></li>
+      <li class="nav-item"><a class="nav-link text-nowrap" href="#" data-go="screen:mysec">Sécurité</a></li>
       <li class="nav-item"><a class="nav-link text-nowrap active" aria-current="page" href="#" tabindex="-1">Notifications</a></li>
       <li class="nav-item"><a class="nav-link text-nowrap" href="#" tabindex="-1">Signature</a></li>
       <li class="nav-item"><a class="nav-link text-nowrap" href="#" tabindex="-1">Préférences</a></li>
@@ -447,7 +447,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
     <h1 class="h4 mb-0">Comptes</h1>
     <nav aria-label="Pages Comptes" class="border-bottom"><ul class="nav nav-underline flex-nowrap overflow-auto small">
       <li class="nav-item"><a class="nav-link text-nowrap active" aria-current="page" href="#" tabindex="-1">Rechercher</a></li>
-      <li class="nav-item"><a class="nav-link text-nowrap" href="#" tabindex="-1" data-go="screen:policy">Sécurité de la connexion</a></li>
+      <li class="nav-item"><a class="nav-link text-nowrap" href="#" data-go="screen:policy">Sécurité de la connexion</a></li>
     </ul></nav>
 
     <div class="row g-2">
@@ -467,6 +467,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
           <div class="col-12 col-sm-6 col-lg-4"><label class="form-label mb-1" for="f-strong">Connexion renforcée</label><select class="form-select form-select-sm" id="f-strong"><option>Toutes</option><option>Active</option><option>Exigée, pas encore configurée</option><option>Non active</option></select></div>
           <div class="col-12 col-sm-6 col-lg-4"><label class="form-label mb-1" for="f-last">Dernière connexion</label><select class="form-select form-select-sm" id="f-last"><option>Peu importe</option><option>Il y a moins de 30 jours</option><option>Il y a plus de 12 mois</option><option>Jamais</option></select></div>
           <div class="col-12 col-sm-6 col-lg-4"><label class="form-label mb-1" for="f-fac">Méthode configurée</label><select class="form-select form-select-sm" id="f-fac"><option>Peu importe</option><option>Mot de passe</option><option>Application d'authentification</option><option>Clé numérique</option><option>Aucun (lien seulement)</option></select></div>
+          <div class="col-12 col-sm-6 col-lg-4"><label class="form-label mb-1" for="f-acces">Accès</label><select class="form-select form-select-sm" id="f-acces"><option>Peu importe</option><option>Peut se connecter</option><option>Ne peut pas se connecter</option></select></div>
           <div class="col-12 col-sm-6 col-lg-4"><label class="form-label mb-1" for="f-mail">Adresse e-mail</label><select class="form-select form-select-sm" id="f-mail"><option>Peu importe</option><option>Bloquée (rebond)</option></select></div>
         </div>
       </details>
@@ -478,7 +479,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
         <li class="list-group-item d-flex gap-3 align-items-center">
           <span class="avatar" aria-hidden="true">CL</span>
           <div class="flex-grow-1" style="min-width:0">
-            <a href="#" tabindex="-1" data-go="screen:account" class="fw-semibold">Claire Lambert</a>
+            <a href="#" data-go="screen:account" class="fw-semibold">Claire Lambert</a>
             <div class="small text-body-secondary text-truncate">claire.lambert@example.be</div>
             <div class="d-flex gap-1 flex-wrap mt-1"><span class="badge text-bg-light border">Animatrice</span><span class="badge text-bg-success"><i class="bi bi-shield-check me-1" aria-hidden="true"></i>Connexion renforcée</span></div>
           </div>
@@ -563,7 +564,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
     <div class="mk-tag mk-tag-old" data-note>Sous-page déplacée depuis Membres (/admin/members/securite → /admin/accounts/securite, l'ancienne adresse redirige), présentation refaite</div>
     <h1 class="h4 mb-0">Comptes</h1>
     <nav aria-label="Pages Comptes" class="border-bottom"><ul class="nav nav-underline flex-nowrap overflow-auto small">
-      <li class="nav-item"><a class="nav-link text-nowrap" href="#" tabindex="-1" data-go="screen:search">Rechercher</a></li>
+      <li class="nav-item"><a class="nav-link text-nowrap" href="#" data-go="screen:search">Rechercher</a></li>
       <li class="nav-item"><a class="nav-link text-nowrap active" aria-current="page" href="#" tabindex="-1">Sécurité de la connexion</a></li>
     </ul></nav>
 
@@ -654,7 +655,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
     <div class="card mk-new"><div class="card-body">
       <h2 class="h6 mb-2">Comptes qui reçoivent ses informations</h2>
       <ul class="list-unstyled mb-0 small d-flex flex-column gap-1">
-        <li><i class="bi bi-person-badge me-1" aria-hidden="true"></i><a href="#" tabindex="-1" data-go="screen:account" data-go2="acc:marc">marc.dupont@example.be</a> <span class="text-body-secondary">· adresse Desk (parent)</span></li>
+        <li><i class="bi bi-person-badge me-1" aria-hidden="true"></i><a href="#" data-go="screen:account" data-go2="acc:marc">marc.dupont@example.be</a> <span class="text-body-secondary">· adresse Desk (parent)</span></li>
         <li><i class="bi bi-person-badge me-1" aria-hidden="true"></i><a href="#" tabindex="-1">lucas.d@example.be</a> <span class="text-body-secondary">· adresse secondaire confirmée</span></li>
       </ul>
     </div></div>
@@ -673,7 +674,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
     <article class="card mk-new"><div class="card-body">
       <h2 class="h6 mb-1"><i class="bi bi-envelope-exclamation me-1 text-danger" aria-hidden="true"></i>3 comptes ne reçoivent plus d'e-mails</h2>
       <p class="small mb-0">Leur adresse est bloquée après des rebonds : ils ne peuvent plus recevoir de lien de connexion ni de réinitialisation.</p>
-    </div><div class="card-footer small"><a href="#" tabindex="-1" data-go="screen:search">Voir ces comptes</a></div></article>
+    </div><div class="card-footer small"><a href="#" data-go="screen:search">Voir ces comptes</a></div></article>
     <div class="mk-note" data-note>Seule alerte hors de Comptes, comme demandé : les adresses de compte bloquées par un rebond. Le lien ouvre Comptes › Rechercher filtré sur « Adresse bloquée ». Le verrouillage de connexion n'y figure pas : il ne dure que quelques minutes.</div>
   </div>
 </section>
@@ -727,10 +728,17 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
     <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-close>Annuler</button><button type="button" class="btn btn-primary" data-close>Rétablir les e-mails groupés</button></div>
   </div>
 </div>
+<div class="mk-modal-back" id="dlg-reset" hidden>
+  <div class="modal-content bg-body shadow" role="dialog" aria-modal="true" aria-labelledby="drp-t">
+    <div class="modal-header"><h2 class="h5 modal-title" id="drp-t">Réinitialiser le mot de passe ?</h2><button type="button" class="btn-close" aria-label="Fermer" data-close></button></div>
+    <div class="modal-body"><p class="mb-0">Son mot de passe actuel cesse de fonctionner (s'il en a un), ses sessions sont fermées et ses clés numériques et appareils synchronisés sont retirés. Un lien lui est envoyé pour en choisir un nouveau ; le code de son application d'authentification lui sera ensuite demandé, s'il est toujours configuré.</p></div>
+    <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-close>Annuler</button><button type="button" class="btn btn-primary" data-close>Envoyer le lien</button></div>
+  </div>
+</div>
 <div class="mk-modal-back" id="dlg-key" hidden>
   <div class="modal-content bg-body shadow" role="dialog" aria-modal="true" aria-labelledby="dk-t">
     <div class="modal-header"><h2 class="h5 modal-title" id="dk-t">Retirer la clé « iPhone (Safari) » ?</h2><button type="button" class="btn-close" aria-label="Fermer" data-close></button></div>
-    <div class="modal-body"><p class="mb-0">Cette clé ne pourra plus servir à se connecter. Ses autres clés, son mot de passe et son application ne changent pas. Utile pour un appareil perdu ou vendu.</p></div>
+    <div class="modal-body"><p class="mb-0">Ses sessions sont fermées. Cette clé ne pourra plus servir à se connecter. Ses autres clés, son mot de passe et son application d'authentification ne changent pas. Utile pour un appareil perdu ou vendu.</p></div>
     <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-close>Annuler</button><button type="button" class="btn btn-danger" data-close>Retirer la clé</button></div>
   </div>
 </div>
@@ -758,7 +766,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
     notes: ['on', 'off']
   };
   var state = { screen: 'login', login: 'link', wcase: 'nopw', wstep: 'intro', acc: 'claire', width: 'desk', notes: 'on' };
-  var DIALOGS = ['dlg-others', 'dlg-one', 'dlg-all', 'dlg-totp', 'dlg-key', 'dlg-resub', 'dlg-resub-self'];
+  var DIALOGS = ['dlg-others', 'dlg-one', 'dlg-all', 'dlg-totp', 'dlg-key', 'dlg-resub', 'dlg-resub-self', 'dlg-reset'];
   var STEP_LABELS = { password: 'Choisir un mot de passe', install: 'Installer une application sur votre téléphone', add: 'Y ajouter votre compte', code: 'Taper un code', key: 'Si vous le souhaitez : une clé numérique sur cet appareil' };
 
   function pick(k, v) { var l = LISTS[k]; return l.indexOf(v) >= 0 ? v : l[0]; }
@@ -780,8 +788,8 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
     if (g) { e.preventDefault(); go(g.getAttribute('data-go') + (g.getAttribute('data-go2') ? ' ' + g.getAttribute('data-go2') : '')); return; }
     var n = e.target.closest('[data-next]'); if (n) { var f = flow(); set('wstep', f[Math.min(f.indexOf(state.wstep) + 1, f.length - 1)]); return; }
     var p = e.target.closest('[data-prev]'); if (p) { var f2 = flow(); set('wstep', f2[Math.max(f2.indexOf(state.wstep) - 1, 0)]); return; }
-    var o = e.target.closest('[data-open]'); if (o) { e.preventDefault(); closeAll(); var i = DIALOGS.indexOf(o.getAttribute('data-open')); document.getElementById(DIALOGS[i >= 0 ? i : 0]).hidden = false; return; }
-    if (e.target.closest('[data-close]')) { closeAll(); return; }
+    var o = e.target.closest('[data-open]'); if (o) { e.preventDefault(); openDialog(o.getAttribute('data-open'), o); return; }
+    if (e.target.closest('[data-close]')) { closeAll(true); return; }
     var c = e.target.closest('[data-copy]');
     if (c) {
       try { if (navigator.clipboard) navigator.clipboard.writeText('JBSWY3DPEHPK3PXP').catch(function () {}); } catch (x) {}
@@ -789,7 +797,24 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
       var s = c.querySelector('span'); if (s) s.textContent = 'Copiée';
     }
   });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeAll(); });
+  var opener = null, openId = null;
+  function focusables(d) { return Array.prototype.filter.call(d.querySelectorAll('button, [href], input, textarea, select'), function (x) { return !x.disabled && !x.hidden; }); }
+  function openDialog(id, from) {
+    closeAll(false);
+    var i = DIALOGS.indexOf(id); var d = document.getElementById(DIALOGS[i >= 0 ? i : 0]);
+    d.hidden = false; opener = from; openId = d.id;
+    var f = focusables(d); var first = d.querySelector('textarea, input') || f[f.length - 1] || f[0]; if (first) first.focus();
+  }
+  document.addEventListener('keydown', function (e) {
+    if (!openId) return;
+    if (e.key === 'Escape') { closeAll(true); return; }
+    if (e.key === 'Tab') {
+      var f = focusables(document.getElementById(openId)); if (!f.length) return;
+      var i = f.indexOf(document.activeElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && (i === f.length - 1 || i < 0)) { e.preventDefault(); f[0].focus(); }
+    }
+  });
   function pwEval(p) { return { length: p.length >= 12, uppercase: /\p{Lu}/u.test(p), lowercase: /\p{Ll}/u.test(p), digit: /\d/.test(p), symbol: /[^\p{L}\p{N}]/u.test(p) }; }
   var pwIn = document.querySelector('[data-pw-input]'), pwConf = document.querySelector('[data-pw-confirm]'), pwMis = document.querySelector('[data-pw-mismatch]');
   function pwRender() {
@@ -808,24 +833,28 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
     if (pwConf.value !== pwIn.value) { pwMis.hidden = false; pwConf.focus(); return; }
     set('wstep', 'install');
   });
-  function closeAll() { DIALOGS.forEach(function (id) { document.getElementById(id).hidden = true; }); }
+  function closeAll(restore) {
+    DIALOGS.forEach(function (id) { document.getElementById(id).hidden = true; });
+    var back = opener; openId = null; opener = null;
+    if (restore && back && document.contains(back)) back.focus();
+  }
 
   // ---------- data ----------
   var ACC = {
     claire: { name: 'Claire Lambert', initials: 'CL', email: 'claire.lambert@example.be', status: 'Active · dernière connexion aujourd\'hui à 08:12', role: 'Animatrice',
       origin: [['Claire Lambert', 'animatrice aux Louveteaux (2026-2027)', true]],
       login: [['Mot de passe', 'Défini · modifié le 30/12/2026'], ['Application d\'authentification', 'Configurée le 30/12/2026 · utilisée aujourd\'hui'], ['Clés numériques', 'iPhone (Safari) · créée le 30/12/2026 · utilisée hier'], ['Connexion renforcée', 'Active : exigée pour le rôle Animateurs, et choisie par elle-même']],
-      actions: [['Réinitialiser le mot de passe', 'outline-secondary', 'dlg-all'], ['Retirer l\'application d\'authentification', 'outline-danger', 'dlg-totp'], ['Retirer une clé…', 'outline-danger', 'dlg-key']],
+      actions: [['Réinitialiser le mot de passe', 'outline-secondary', 'dlg-reset'], ['Retirer l\'application d\'authentification', 'outline-danger', 'dlg-totp'], ['Retirer une clé…', 'outline-danger', 'dlg-key']],
       deliver: [['success', 'bi-envelope-check', 'Adresse joignable : aucun rebond.'], ['secondary', 'bi-envelope-slash', 'Désinscrite des e-mails groupés depuis le 12/11/2026, par le lien au bas d\'un e-mail groupé. Elle reçoit toujours les liens de connexion et les messages personnels. Elle peut les rétablir elle-même depuis la page de l\'un de ses animés.', ['Rétablir les e-mails groupés…', 'dlg-resub']], ['success', 'bi-unlock', 'Connexion non verrouillée.']] },
     marc: { name: 'Marc Dupont', initials: 'MD', email: 'marc.dupont@example.be', status: 'Active · dernière connexion le 28/12/2026', role: 'Parent',
       origin: [['Lucas Dupont', 'adresse Desk, parent', true], ['Emma Dupont', 'adresse Desk, parent', true]],
       login: [['Mot de passe', 'Aucun'], ['Application d\'authentification', 'Aucune'], ['Clés numériques', 'Aucune'], ['Connexion renforcée', 'Non active (non exigée pour Membres et parents)']],
-      actions: [['Envoyer un lien pour définir un mot de passe', 'outline-secondary', 'dlg-all']],
+      actions: [['Envoyer un lien pour définir un mot de passe', 'outline-secondary', 'dlg-reset']],
       deliver: [['success', 'bi-envelope-check', 'Adresse joignable : aucun rebond.'], ['success', 'bi-unlock', 'Connexion non verrouillée.']] },
     anne: { name: 'Anne Leroy', initials: 'AL', email: 'anne.leroy@exemple-ancien.be', status: 'Active · dernière connexion le 02/09/2026', role: 'Parent',
       origin: [['Noé Leroy', 'adresse Desk, parent', true]],
       login: [['Mot de passe', 'Défini'], ['Application d\'authentification', 'Aucune'], ['Clés numériques', 'Aucune'], ['Connexion renforcée', 'Non active']],
-      actions: [['Réinitialiser le mot de passe', 'outline-secondary', 'dlg-all']],
+      actions: [['Réinitialiser le mot de passe', 'outline-secondary', 'dlg-reset']],
       deliver: [['danger', 'bi-envelope-x', 'Envois bloqués depuis le 14/12/2026 : l\'adresse n\'existe plus (rebond définitif, 550 5.1.1). Aucun lien de connexion ne peut lui parvenir. <button type="button" class="btn btn-sm btn-outline-secondary py-0 ms-1">Débloquer</button>'], ['warning', 'bi-lock', 'Connexion verrouillée jusqu\'à 15:42 après plusieurs mots de passe incorrects (se lève toute seule).']] },
     julien: { name: 'Julien Petit', initials: 'JP', email: 'julien.petit@example.be', status: 'Sans membre ni rôle depuis le 01/09/2026 · dernière connexion le 20/06/2026', role: 'Aucun rôle',
       origin: [],
@@ -907,7 +936,6 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
       var r = ROLE[cb.getAttribute('data-role')]; if (!r) return;
       if (cb.checked) { total += r[0]; done += r[1]; nopw += r[2]; } else if (cb.getAttribute('data-role') === 'chief' || cb.getAttribute('data-role') === 'admin' || cb.getAttribute('data-role') === 'super') { lifted += r[0]; }
     });
-    total = Math.max(0, total - (total >= 31 ? 2 : 0)); // 2 comptes cumulent animateur + staff
     var todo = Math.max(0, total - done);
     document.querySelector('[data-sum="total"]').textContent = String(total);
     document.querySelector('[data-sum="done"]').textContent = String(done);

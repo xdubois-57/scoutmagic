@@ -192,7 +192,7 @@ WebAuthn renvoie la **même erreur** (`NotAllowedError`) quand la personne annul
 
 **Rechercher.**
 
-- **Quatre compteurs**, qui sont des liens vers la même page préfiltrée :
+- **Quatre compteurs**, qui sont des liens vers la même page préfiltrée (`acces=oui`, `renforcee=a-configurer`, `adresse=bloquee`, `derniere=jamais`) :
 
   | Compteur | Définition |
   |---|---|
@@ -210,6 +210,7 @@ WebAuthn renvoie la **même erreur** (`NotAllowedError`) quand la personne annul
   | `renforcee` | `active`, `a-configurer` (libellé « Exigée, pas encore configurée »), `non` |
   | `derniere` | `30j`, `12m` (plus de 12 mois), `jamais` |
   | `methode` | `mot-de-passe`, `application`, `cle`, `aucune` (lien seulement) |
+  | `acces` | `oui` (peut se connecter, définition du compteur ci-dessus), `non` (ne peut pas se connecter) |
   | `adresse` | `bloquee` |
 
 - **Résultats** : 50 par page, triés par nom. Chaque ligne affiche les initiales ou la photo, le nom, l'adresse, le rôle et un badge (« Connexion renforcée » ou « Lien par e-mail seulement »). La dernière connexion est affichée au-dessus de 576 px.
@@ -263,7 +264,7 @@ WebAuthn renvoie la **même erreur** (`NotAllowedError`) quand la personne annul
 
 | Route | Action |
 |---|---|
-| `/admin/accounts/{id}/reinitialiser-mot-de-passe` | Reprend `MemberSignInService`. Libellé « Envoyer un lien pour définir un mot de passe » si le compte n'en a pas. |
+| `/admin/accounts/{id}/reinitialiser-mot-de-passe` | Reprend `MemberSignInService::resetPassword()` et ses effets (sessions fermées, clés, appareils synchronisés et de notification retirés, lien envoyé). Libellé « Envoyer un lien pour définir un mot de passe » si le compte n'en a pas. Boîte de confirmation dédiée (maquette, `dlg-reset`), avec le texte actuel de `_sign_in.html.twig`. |
 | `/admin/accounts/{id}/retirer-application` | Reprend #2261 |
 | `/admin/accounts/{id}/retirer-cle` | Nouvelle, avec le champ `credential_id` (l'`id` de `webauthn_credentials`, vérifié comme appartenant au compte) |
 | `/admin/accounts/{id}/fermer-sessions` | Lot D |
@@ -329,7 +330,7 @@ WebAuthn renvoie la **même erreur** (`NotAllowedError`) quand la personne annul
   L'accueil liste les étapes qui s'appliquent ; la clé est marquée « Si vous le souhaitez ». Le compteur « Étape x sur y » et la barre d'avancement ne comptent que les étapes obligatoires.
 - **Mot de passe** (R9) :
   - inclure `partials/password_field.html.twig` (`field_id`, `confirm_name`, `confirm_label: 'Confirmer le mot de passe'`), et charger `password-field.js` en module ;
-  - ajouter, avant le champ, un `<input type="email" autocomplete="username" value="{{ adresse }}" hidden>` (ou `visually-hidden`, `tabindex="-1"`, `aria-hidden="true"`) pour que les gestionnaires de mots de passe rattachent le mot de passe au bon compte ;
+  - ajouter, avant le champ, un `<input type="email" autocomplete="username" value="{{ email }}" hidden>` (ou `visually-hidden`, `tabindex="-1"`, `aria-hidden="true"`) pour que les gestionnaires de mots de passe rattachent le mot de passe au bon compte ;
   - le mot de passe n'est écrit qu'avec l'application, après le code juste, comme aujourd'hui.
 - **Installer** (R10) : les quatre liens, et la phrase « Un gestionnaire de mots de passe qui affiche des codes (Mots de passe d'Apple, 1Password, Bitwarden…) convient aussi. »
 - **Ajouter** (R8) :
@@ -362,9 +363,10 @@ WebAuthn renvoie la **même erreur** (`NotAllowedError`) quand la personne annul
 | `country_code` | CHAR(2), NULL | Lot F |
 | `created_at` | DATETIME, NOT NULL | |
 | `last_seen_at` | DATETIME, NOT NULL | |
+| `expires_at` | DATETIME, NOT NULL | La date d'expiration du cookie de cette session, mise à jour chaque fois que le site renvoie ce cookie (connexion, `markAuthenticatedNow()`, prolongation de l'application installée), c'est-à-dire aux mêmes dates que `SessionRevalidator` |
 | `revoked_at` | DATETIME, NULL | |
 
-- Index : `(user_account_id, revoked_at)` et `(last_seen_at)`.
+- Index : `(user_account_id, revoked_at)` et `(expires_at)`.
 - **Aucune IP, aucun user-agent brut, aucun identifiant de session PHP.**
 
 **Création** : dans `AuthSession::login()`, ou juste à côté dans `admit()`, pour chaque méthode.
@@ -378,19 +380,24 @@ WebAuthn renvoie la **même erreur** (`NotAllowedError`) quand la personne annul
 - Lire la ligne par `public_id`, comparer le hash du secret **en temps constant**, et exiger `revoked_at IS NULL`.
 - Sinon, la session est fermée comme une session expirée.
 - `last_seen_at` est mis à jour au plus **toutes les 5 minutes**, par un `UPDATE … WHERE id = ? AND last_seen_at < ?`.
-- **Adoption des sessions existantes** : une session authentifiée sans `public_id` reçoit une ligne à sa première requête, avec `method = unknown` et `created_at` = `issued_at` de la session. Aucune session n'est coupée par le déploiement.
+- **Adoption des sessions existantes** : une session authentifiée sans `public_id` reçoit une ligne à sa première requête, avec `method = unknown`, `created_at` = `issued_at` de la session et `expires_at` calculé comme le fait `SessionRevalidator`. Aucune session n'est coupée par le déploiement.
+- **Une session pas encore adoptée n'a pas de ligne à fermer.** Nouvelle colonne `user_accounts.unregistered_sessions_closed_at` (DATETIME NULL) :
+  - « Fermer toutes les autres sessions » et « Fermer toutes ses sessions » y écrivent l'heure courante, en plus de marquer les lignes ;
+  - l'adoption est **refusée**, et la session fermée, si son `issued_at` est antérieur à cette date ;
+  - la session courante a déjà sa ligne, elle n'est donc pas touchée.
 
 **Fermeture** :
 - une session : `revoked_at` ;
 - « toutes les autres » : toutes sauf la session courante ;
 - « toutes » (admin) : toutes, plus `sessions_valid_from`.
 - Chaque fermeture est un `UPDATE … WHERE revoked_at IS NULL`, donc sûre face aux accès concurrents.
-- « Déconnecter partout », `AccountAccessRevoker`, un changement de mot de passe et toute action de récupération marquent aussi toutes les lignes.
+- « Déconnecter partout », `AccountAccessRevoker` et toute action de récupération faite par le staff marquent **toutes** les lignes.
+- **Un changement de mot de passe par la personne** (Mon compte, premier mot de passe dans l'assistant) marque toutes les lignes **sauf celle de la session courante**, comme le code actuel garde cette session (`AccountController`, `StrongAuthController`).
 - Journal `security`, **sans** `public_id`.
 
 **Expiration et purge** :
-- une ligne est vivante si `revoked_at` est nul et que la session peut encore l'être : navigateur, `created_at` + 30 jours ; application installée, `last_seen_at` + 90 jours (D17) ;
-- une nouvelle tâche `PurgeAccountSessionsHandler`, quotidienne, supprime les lignes mortes depuis plus de 7 jours.
+- une ligne est vivante si `revoked_at` est nul et `expires_at` est dans le futur ; les dates suivent donc exactement celles de `SessionRevalidator` (30 jours dans un navigateur, renouvelés par une reconnexion ; 90 jours glissants dans l'application installée, D17) ;
+- une nouvelle tâche `PurgeAccountSessionsHandler`, quotidienne, supprime les lignes révoquées ou expirées depuis plus de sept jours.
 
 **Mon compte › Sécurité** (R11) : la carte « Vos sessions », après « Clés numériques ».
 - Chaque session vivante affiche son icône, son étiquette, « Maintenant » ou la durée depuis la dernière activité, la méthode, le pays « (estimé) », et le badge « Session actuelle ».
@@ -443,7 +450,7 @@ WebAuthn renvoie la **même erreur** (`NotAllowedError`) quand la personne annul
 - **Pays inhabituel** (observation seulement), après une connexion réussie :
   - si le pays est connu, **et** que le compte a au moins 3 connexions réussies avec pays connu dans les 90 derniers jours, **et** que ce pays n'en fait pas partie :
     - journal `login_new_country`, niveau `security` ;
-    - **notification de sécurité** (e-mail et notification par `AccountSecurityAlertService`, nouveau cas `AccountSecurityChange::NewCountrySignIn`) **seulement si** l'étiquette d'appareil est aussi nouvelle sur 90 jours ;
+    - **notification de sécurité** (e-mail et notification par `AccountSecurityAlertService`, nouveau cas `AccountSecurityChange::NewCountrySignIn`), que l'appareil soit nouveau ou non. L'étiquette d'appareil est un vocabulaire court (système et navigateur) : un attaquant sur « Windows · Chrome » aurait la même étiquette que sa victime, donc elle ne sert pas de condition ;
     - au plus **une alerte par pays et par 30 jours** (`security_alert_slots` ou `account_action_log`, portée `geo:XX`) ;
   - texte de l'alerte : « Une connexion à votre compte a eu lieu depuis [pays] (estimé d'après l'adresse IP), sur [appareil], par [méthode]. Si c'est vous, rien à faire. Sinon, vérifiez vos sessions dans Mon compte › Sécurité et changez votre mot de passe. » ;
   - jamais de blocage, jamais de facteur en plus ;
@@ -564,7 +571,9 @@ Règles d'affichage :
 ## 5. Tests à ajouter (au minimum)
 
 - **Comptes** :
-  - droits : `admin` et `superadmin` seulement, 403 sinon ; IDOR sur `/admin/accounts/{id}` et sur chaque action (un autre compte, un `credential_id` ou un `public_id` d'un autre compte donnent 404) ;
+  - droits : `admin` et `superadmin` seulement, 403 sinon ;
+  - un admin ouvre et gère le compte d'une autre personne (cas autorisé, testé à part) ;
+  - IDOR : un `{id}` inexistant donne 404 ; un `credential_id` ou un `public_id` qui n'appartient pas au compte de l'URL donne 404, y compris dans `/account/sessions/{public_id}/fermer` ;
   - refus sur soi ; D16 pour les superadmins ;
   - `RecentAuthentication` exigée ;
   - recherche par nom, prénom, adresse, accents et casse ; chaque filtre et chaque compteur, avec leurs définitions exactes ;
@@ -590,6 +599,8 @@ Règles d'affichage :
 - **Sessions** :
   - création pour chaque méthode ; secret jamais en base ; comparaison en temps constant ;
   - révocation effective à la requête suivante ; « toutes les autres » épargne la courante ;
+  - « toutes les autres » ferme aussi une session antérieure au déploiement, **pas encore adoptée**, qui revient ensuite (adoption refusée) ;
+  - un changement de mot de passe par la personne garde la session courante ; une reconnexion au 29e jour prolonge `expires_at`, et la ligne reste listée et n'est pas purgée ;
   - adoption d'une session antérieure ; `last_seen_at` limité à 5 minutes ;
   - expiration à 30 jours (navigateur) et 90 jours glissants (application installée) ; purge ;
   - « Déconnecter partout » et les actions de récupération marquent toutes les lignes ; `keep_password` ignoré ;
@@ -600,7 +611,7 @@ Règles d'affichage :
 - **Géolocalisation** :
   - IPv4, IPv6, IP privée ou inconnue ; fichier absent, périmé ou corrompu (aucune incidence sur la connexion) ;
   - tâche de mise à jour (succès, échec, remplacement atomique) ;
-  - pays inhabituel : seuil de 3 connexions, nouvel appareil requis pour notifier, déduplication à 30 jours, historique vide, pays inconnu ;
+  - pays inhabituel : seuil de 3 connexions, notification même sur un appareil déjà vu, déduplication à 30 jours, historique vide, pays inconnu ;
   - `REMOTE_ADDR` seulement (un `X-Forwarded-For` est ignoré).
 - **Métriques** :
   - parcours : erreurs puis réussite ; méthodes alternées sans double comptage ; en cours et expiré ; annulation de la clé facultative (jamais comptée comme un échec) ;
