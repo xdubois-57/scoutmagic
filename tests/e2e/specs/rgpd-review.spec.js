@@ -113,7 +113,9 @@ test('a change of the register asks for a review of the policy, and the confirma
         await expect(page.locator('#rgpd-review-changes')).toContainText(PROCESSING_NAME);
 
         await confirmReview(page);
-        const year = new Date().getFullYear();
+        // The year on the application clock (Europe/Brussels): the runner is in
+        // UTC, and the two disagree for an hour on New Year's Eve.
+        const year = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric' }).format(new Date());
         await expect(page.locator('#rgpd-review-state')).toContainText(`Revue ${year} confirmée`);
         await expect(page.locator('#rgpd-review-state')).toContainText('À jour');
         await expect(page.locator('#rgpd-review-changes')).not.toContainText(PROCESSING_NAME);
