@@ -439,7 +439,8 @@ WebAuthn renvoie la **même erreur** (`NotAllowedError`) quand la personne annul
 
 - **Base** : DB-IP « IP to Country Lite » au format MMDB, `https://download.db-ip.com/free/dbip-country-lite-AAAA-MM.mmdb.gz`.
   - Nouvelle tâche `UpdateGeoIpDatabaseHandler`, mensuelle (le 3 du mois), avec un nouvel essai quotidien en cas d'échec.
-  - Téléchargement en HTTPS, décompression dans un fichier temporaire, contrôle par une lecture d'essai, puis remplacement atomique (`rename`).
+  - Téléchargement par `Core\Http\BoundedHttpClient`, comme `DownloadBlocklistHandler` (#1529, #1900) : HTTPS seulement, délai de transfert explicite (60 secondes) et plafond `maxBytes` de 20 Mo pour le fichier compressé. La décompression est bornée elle aussi (50 Mo au plus, lecture par blocs), pour qu'une archive piégée ne remplisse ni la mémoire ni le disque.
+  - Décompression dans un fichier temporaire, contrôle par une lecture d'essai, puis remplacement atomique (`rename`).
   - L'ancien fichier est gardé tant que le nouveau n'est pas valide.
   - Emplacement : le dossier de données privé du site, hors de la racine web et **hors des sauvegardes** (il se retélécharge).
 - **Lecture** : la bibliothèque `maxmind-db/reader`, en PHP pur, Apache-2.0, à ajouter à Composer (justifier dans la PR, puis mettre à jour `NOTICE`). Service `Core\Security\Geo\CountryResolver::countryOf(string $ip): ?string`, IPv4 et IPv6, sur `REMOTE_ADDR` seulement.
