@@ -694,10 +694,17 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
     <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-close>Annuler</button><button type="button" class="btn btn-danger" data-close>Fermer la session</button></div>
   </div>
 </div>
+<div class="mk-modal-back" id="dlg-one-admin" hidden>
+  <div class="modal-content bg-body shadow" role="dialog" aria-modal="true" aria-labelledby="d1a-t">
+    <div class="modal-header"><h2 class="h5 modal-title" id="d1a-t">Fermer cette session ?</h2><button type="button" class="btn-close" aria-label="Fermer" data-close></button></div>
+    <div class="modal-body"><p>Cet appareil sera déconnecté à son prochain clic. Ses autres sessions restent ouvertes.</p><p class="small text-body-secondary mb-0">La personne reçoit un e-mail qui dit que vous l'avez fait. Si elle ne reconnaît pas cet appareil, conseillez-lui de changer son mot de passe.</p></div>
+    <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-close>Annuler</button><button type="button" class="btn btn-danger" data-close>Fermer la session</button></div>
+  </div>
+</div>
 <div class="mk-modal-back" id="dlg-all" hidden>
   <div class="modal-content bg-body shadow" role="dialog" aria-modal="true" aria-labelledby="da-t">
     <div class="modal-header"><h2 class="h5 modal-title" id="da-t">Fermer toutes les sessions de ce compte ?</h2><button type="button" class="btn-close" aria-label="Fermer" data-close></button></div>
-    <div class="modal-body"><p>Tous ses appareils devront se reconnecter. Ses appareils de notification sont retirés, comme avec « Déconnecter partout ».</p><p class="small text-body-secondary mb-0">La personne reçoit un e-mail qui dit que vous l'avez fait.</p></div>
+    <div class="modal-body"><p>Tous ses appareils devront se reconnecter. Ses clés numériques, ses appareils de notification et son carnet d'adresses ne changent pas.</p><p class="small text-body-secondary mb-0">La personne reçoit un e-mail qui dit que vous l'avez fait.</p></div>
     <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-close>Annuler</button><button type="button" class="btn btn-danger" data-close>Fermer ses sessions</button></div>
   </div>
 </div>
@@ -766,7 +773,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
     notes: ['on', 'off']
   };
   var state = { screen: 'login', login: 'link', wcase: 'nopw', wstep: 'intro', acc: 'claire', width: 'desk', notes: 'on' };
-  var DIALOGS = ['dlg-others', 'dlg-one', 'dlg-all', 'dlg-totp', 'dlg-key', 'dlg-resub', 'dlg-resub-self', 'dlg-reset'];
+  var DIALOGS = ['dlg-others', 'dlg-one', 'dlg-one-admin', 'dlg-all', 'dlg-totp', 'dlg-key', 'dlg-resub', 'dlg-resub-self', 'dlg-reset'];
   var STEP_LABELS = { password: 'Choisir un mot de passe', install: 'Installer une application sur votre téléphone', add: 'Y ajouter votre compte', code: 'Taper un code', key: 'Si vous le souhaitez : une clé numérique sur cet appareil' };
 
   function pick(k, v) { var l = LISTS[k]; return l.indexOf(v) >= 0 ? v : l[0]; }
@@ -888,7 +895,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
       if (s.current && !admin) { var b = el('span', 'badge text-bg-primary ms-1', 'Session actuelle'); t.appendChild(b); }
       txt.appendChild(t); txt.appendChild(el('div', 'small text-body-secondary', s.when + ' · ' + s.how + ' · ' + s.where + ' (estimé)'));
       left.appendChild(txt); li.appendChild(left);
-      if (!(s.current && !admin)) { var btn = el('button', 'btn btn-sm btn-outline-danger', 'Fermer'); btn.type = 'button'; btn.setAttribute('data-open', 'dlg-one'); btn.setAttribute('aria-label', 'Fermer la session ' + s.dev); li.appendChild(btn); }
+      if (!(s.current && !admin)) { var btn = el('button', 'btn btn-sm btn-outline-danger', 'Fermer'); btn.type = 'button'; btn.setAttribute('data-open', admin ? 'dlg-one-admin' : 'dlg-one'); btn.setAttribute('aria-label', 'Fermer la session ' + s.dev); li.appendChild(btn); }
       ul.appendChild(li);
     });
   }

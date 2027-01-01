@@ -85,7 +85,7 @@
 
 ### Restent en vigueur
 
-- D1 à D9, D11, D12, D14, D16 et D17 de #2261 ;
+- D1 à D9, D11, D12 et D14 à D19 de #2261 (D15 est complétée par la condition « le compte n'a aucune clé » du lot C) ;
 - les durées de session (D17) ;
 - aucun nouveau facteur (SMS, push, codes de secours) ;
 - pas de SSO ni d'OIDC (#895) ;
@@ -198,7 +198,7 @@ WebAuthn renvoie la **même erreur** (`NotAllowedError`) quand la personne annul
   |---|---|
   | Comptes qui peuvent se connecter | `is_active` et (au moins un membre actif le rattache, ou `is_super_admin`), selon la même règle que la barrière de connexion de `RoleResolver` |
   | Connexion renforcée pas encore configurée | exigée par le rôle, et `StrongAuthStatus::isIncomplete()` |
-  | Adresses bloquées (rebond) | `mail_bounce_states.blocked_at` non nul pour l'adresse du compte |
+  | Adresses bloquées (rebond) | compte actif (`is_active`) dont l'adresse a `mail_bounce_states.blocked_at` non nul ; même ensemble que le filtre `adresse=bloquee` et que le point d'attention (lot A2) |
   | Jamais connectés | `last_login_at` nul |
 
 - **Champ de recherche** : nom, prénom ou adresse. Le nom et le prénom sont ceux du compte, ou à défaut ceux du premier membre rattaché. La comparaison passe par `TextNormalizerService::fold()` (accents et casse ignorés), sous-chaîne, déchiffrement en PHP comme `MemberSearchService`.
@@ -211,7 +211,7 @@ WebAuthn renvoie la **même erreur** (`NotAllowedError`) quand la personne annul
   | `derniere` | `30j`, `12m` (plus de 12 mois), `jamais` |
   | `methode` | `mot-de-passe`, `application`, `cle`, `aucune` (lien seulement) |
   | `acces` | `oui` (peut se connecter, définition du compteur ci-dessus), `non` (ne peut pas se connecter) |
-  | `adresse` | `bloquee` |
+  | `adresse` | `bloquee` (comptes actifs dont l'adresse est bloquée après un rebond) |
 
 - **Résultats** : 50 par page, triés par nom. Chaque ligne affiche les initiales ou la photo, le nom, l'adresse, le rôle et un badge (« Connexion renforcée » ou « Lien par e-mail seulement »). La dernière connexion est affichée au-dessus de 576 px.
 - Pas d'export dans ce chantier.
@@ -269,7 +269,7 @@ WebAuthn renvoie la **même erreur** (`NotAllowedError`) quand la personne annul
 | `/admin/accounts/{id}/retirer-cle` | Nouvelle, avec le champ `credential_id` (l'`id` de `webauthn_credentials`, vérifié comme appartenant au compte) |
 | `/admin/accounts/{id}/fermer-sessions` | Lot D |
 | `/admin/accounts/{id}/sessions/{public_id}/fermer` | Lot D |
-| `/admin/accounts/{id}/retablir-e-mails-groupes` | Nouvelle, avec le champ `motif` (obligatoire, 5 à 500 caractères) |
+| `/admin/accounts/{id}/retablir-e-mails-groupes` | Nouvelle, avec le champ `reason` (obligatoire, 5 à 500 caractères) |
 
 - Les anciennes routes `POST /admin/members/{id}/connexion/{account_id}/…` sont **supprimées**, sans redirection, puisque ce sont des actions.
 
@@ -286,7 +286,7 @@ WebAuthn renvoie la **même erreur** (`NotAllowedError`) quand la personne annul
 - La boîte de confirmation reprend la maquette, avec un `textarea` « Quand et comment vous l'a-t-elle demandé ? », obligatoire.
 - Effets :
   - `EmailAddressReactivationService::restoreGroupMail($email, $actorId)` ;
-  - journal `security` avec `{actor, motif}` ;
+  - journal `security` avec `{actor, reason}` ;
   - e-mail à la personne, nouveau modèle **non modifiable** `group_mail_restored_by_staff`, dans `EmailTemplateRegistry`. Il dit qui a rétabli les e-mails groupés, reprend le motif, et explique comment se désinscrire de nouveau (le lien au bas de chaque e-mail groupé).
 - Le bouton n'apparaît que si `isSuppressed()`.
 
@@ -389,7 +389,7 @@ WebAuthn renvoie la **même erreur** (`NotAllowedError`) quand la personne annul
 **Fermeture** :
 - une session : `revoked_at` ;
 - « toutes les autres » : toutes sauf la session courante ;
-- « toutes » (admin) : toutes, plus `sessions_valid_from`.
+- « toutes » (admin, « Fermer toutes ses sessions ») : toutes, plus `sessions_valid_from` et `unregistered_sessions_closed_at`. **Rien d'autre** : ni clés, ni appareils de notification, ni carnet d'adresses (c'est la différence avec « Déconnecter partout » et la réinitialisation).
 - Chaque fermeture est un `UPDATE … WHERE revoked_at IS NULL`, donc sûre face aux accès concurrents.
 - « Déconnecter partout », `AccountAccessRevoker` et toute action de récupération faite par le staff marquent **toutes** les lignes.
 - **Un changement de mot de passe par la personne** (Mon compte, premier mot de passe dans l'assistant) marque toutes les lignes **sauf celle de la session courante**, comme le code actuel garde cette session (`AccountController`, `StrongAuthController`).
@@ -406,7 +406,7 @@ WebAuthn renvoie la **même erreur** (`NotAllowedError`) quand la personne annul
 - La mention « Pays estimé d'après l'adresse IP… » suivie du lien « IP Geolocation by DB-IP » (lot F ; tant que F n'est pas fusionné, la mention et le pays sont absents).
 - Routes `POST /account/sessions/{public_id}/fermer` et `POST /account/sessions/fermer-autres`, CSRF, `identified`, limitées à ses propres sessions (un `public_id` d'un autre compte donne 404).
 
-**Fiche du compte** : la carte « Sessions », avec le même rendu sans badge, et les routes du lot A2. Elle est visible du staff d'unité et du superadmin (R3).
+**Fiche du compte** : la carte « Sessions », avec le même rendu sans badge, et les routes du lot A2. Elle est visible du staff d'unité et du superadmin (R3). Les boîtes de confirmation sont celles de la maquette, à la troisième personne (`dlg-one-admin`, `dlg-all`) ; celles de Mon compte s'adressent à la personne (`dlg-one`, `dlg-others`).
 
 **« Déconnecter partout »** (R12) :
 - supprimer `keep_password` du template et du contrôleur (un champ reçu est ignoré) ;
