@@ -188,7 +188,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
       </div>
     </div></div>
 
-    <!-- écran distinct du code -->
+    <!-- separate code screen -->
     <div class="card narrow w-100 mk-new" data-when="login:totp,totpwrong,totpexpired"><div class="card-body">
       <div class="mk-tag mk-tag-new mb-2" data-note><i class="bi bi-plus-circle" aria-hidden="true"></i> Nouvel écran, après un mot de passe juste seulement</div>
       <div class="text-center mb-3">
@@ -479,7 +479,7 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
         <li class="list-group-item d-flex gap-3 align-items-center">
           <span class="avatar" aria-hidden="true">CL</span>
           <div class="flex-grow-1" style="min-width:0">
-            <a href="#" data-go="screen:account" class="fw-semibold">Claire Lambert</a>
+            <a href="#" data-go="screen:account" data-go2="acc:claire" class="fw-semibold">Claire Lambert</a>
             <div class="small text-body-secondary text-truncate">claire.lambert@example.be</div>
             <div class="d-flex gap-1 flex-wrap mt-1"><span class="badge text-bg-light border">Animatrice</span><span class="badge text-bg-success"><i class="bi bi-shield-check me-1" aria-hidden="true"></i>Connexion renforcée</span></div>
           </div>
@@ -936,12 +936,13 @@ body{background:var(--mk-bg)!important;padding-left:max(16px,env(safe-area-inset
   }
 
   // policy summary
-  var ROLE = { id: [183, 4, 141], int: [3, 0, 2], chief: [24, 19, 1], admin: [5, 4, 0], super: [2, 2, 0] };
+  // [accounts, configured, without password, chose it themselves]
+  var ROLE = { id: [183, 4, 141, 4], int: [3, 0, 2, 0], chief: [24, 19, 1, 6], admin: [5, 4, 0, 2], super: [2, 2, 0, 1] };
   function renderPolicy() {
     var total = 0, done = 0, nopw = 0, lifted = 0;
     document.querySelectorAll('[data-role]').forEach(function (cb) {
       var r = ROLE[cb.getAttribute('data-role')]; if (!r) return;
-      if (cb.checked) { total += r[0]; done += r[1]; nopw += r[2]; } else if (cb.getAttribute('data-role') === 'chief' || cb.getAttribute('data-role') === 'admin' || cb.getAttribute('data-role') === 'super') { lifted += r[0]; }
+      if (cb.checked) { total += r[0]; done += r[1]; nopw += r[2]; } else if (cb.getAttribute('data-role') === 'chief' || cb.getAttribute('data-role') === 'admin' || cb.getAttribute('data-role') === 'super') { lifted += r[0] - r[3]; }
     });
     var todo = Math.max(0, total - done);
     document.querySelector('[data-sum="total"]').textContent = String(total);
